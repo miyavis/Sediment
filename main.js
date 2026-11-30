@@ -10827,7 +10827,23 @@ var DashboardView = class extends import_obsidian29.ItemView {
     const renderTask = (task) => {
       var _a2;
       const row = list.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
-      const button = row.createEl("button", {
+      const main = row.createDiv({ cls: "sd-task-main" });
+      if (task.path) {
+        const checkbox = main.createEl("input", { type: "checkbox", cls: "sd-task-checkbox" });
+        checkbox.setAttribute("aria-label", t("\u5B8C\u6210"));
+        checkbox.onclick = () => {
+          checkbox.disabled = true;
+          void this.plugin.tasks.complete(task.path, task.line).then(() => {
+            new import_obsidian29.Notice(t("\u5F85\u529E\u5DF2\u5B8C\u6210"));
+            this.render();
+          }).catch((error) => {
+            checkbox.disabled = false;
+            checkbox.checked = false;
+            new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
+          });
+        };
+      }
+      const button = main.createEl("button", {
         cls: "sd-task-open",
         text: `${task.depth > 0 ? "\u2514 " : ""}${task.text}`,
         attr: { title: task.path || t("Agent \u4EFB\u52A1") }
@@ -10838,27 +10854,9 @@ var DashboardView = class extends import_obsidian29.ItemView {
         cls: "sd-task-meta",
         text: task.path ? `${task.date} \xB7 ${task.path.split("/").pop()}:${task.line}` : task.sourcePath ? `Agent \xB7 ${t("\u539F\u5F85\u529E")} ${task.sourcePath.split("/").pop()}:${(_a2 = task.sourceLine) != null ? _a2 : 1}` : `Agent \xB7 ${task.date}`
       });
-      const actions = row.createDiv({ cls: "sd-task-actions" });
-      if (task.path) {
-        const complete = actions.createEl("button", { text: t("\u5B8C\u6210") });
-        complete.onclick = () => {
-          complete.disabled = true;
-          void confirmAction(this.app, t("\u786E\u8BA4\u5C06\u6B64\u5F85\u529E\u6807\u8BB0\u4E3A\u5B8C\u6210\uFF1F")).then((ok) => {
-            if (!ok) {
-              complete.disabled = false;
-              return;
-            }
-            void this.plugin.tasks.complete(task.path, task.line).then(() => {
-              new import_obsidian29.Notice(t("\u5F85\u529E\u5DF2\u5B8C\u6210"));
-              this.render();
-            }).catch((error) => {
-              complete.disabled = false;
-              new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
-            });
-          });
-        };
-      } else if (task.memoId) {
+      if (!task.path && task.memoId) {
         const memoId = task.memoId;
+        const actions = row.createDiv({ cls: "sd-task-actions" });
         actions.createEl("button", { text: t("\u8BA4\u9886") }).onclick = () => {
           void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
             new import_obsidian29.Notice(t("\u4EFB\u52A1\u5DF2\u8BA4\u9886"));

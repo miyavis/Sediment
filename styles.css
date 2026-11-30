@@ -1282,6 +1282,22 @@ settings:
   background: var(--background-modifier-hover);
 }
 
+/* 待办行首复选框 + 文本并排，手感与 md 的 - [ ] 一致。 */
+.sd-task-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sd-task-checkbox {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--interactive-accent);
+  cursor: pointer;
+}
+
 .sd-task-item {
   display: flex;
   flex-direction: column;

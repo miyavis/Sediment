@@ -350,16 +350,36 @@ export class DashboardView extends ItemView {
     const list = card.createDiv({ cls: "sd-task-list" });
     list.createDiv({ cls: "sd-empty", text: t("加载中…") });
 
-    // 渲染一条任务行（保留原完成/认领逻辑），depth>0 的作为子项缩进展示。
+    // 渲染一条任务行：库内待办用复选框直勾完成（与 md 的 - [ ] 一致），Agent 任务用按钮。
     const renderTask = (task: TaskItem): void => {
       const row = list.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
-      const button = row.createEl("button", {
+      const main = row.createDiv({ cls: "sd-task-main" });
+
+      if (task.path) {
+        // 复选框：点一下直接完成，不弹确认（与日记里的复选框手感一致）。
+        const checkbox = main.createEl("input", { type: "checkbox", cls: "sd-task-checkbox" });
+        checkbox.setAttribute("aria-label", t("完成"));
+        checkbox.onclick = () => {
+          checkbox.disabled = true;
+          void this.plugin.tasks.complete(task.path, task.line).then(() => {
+            new Notice(t("待办已完成"));
+            this.render();
+          }).catch((error) => {
+            checkbox.disabled = false;
+            checkbox.checked = false;
+            new Notice(error instanceof Error ? error.message : t("操作失败"));
+          });
+        };
+      }
+
+      const button = main.createEl("button", {
         cls: "sd-task-open",
         text: `${task.depth > 0 ? "└ " : ""}${task.text}`,
         attr: { title: task.path || t("Agent 任务") },
       });
       if (task.path) button.onclick = () => void this.plugin.app.workspace.openLinkText(task.path, "", false);
       else if (task.sourcePath) button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
+
       row.createDiv({
         cls: "sd-task-meta",
         text: task.path
@@ -368,27 +388,11 @@ export class DashboardView extends ItemView {
             ? `Agent · ${t("原待办")} ${task.sourcePath.split("/").pop()}:${task.sourceLine ?? 1}`
             : `Agent · ${task.date}`,
       });
-      const actions = row.createDiv({ cls: "sd-task-actions" });
-      if (task.path) {
-        const complete = actions.createEl("button", { text: t("完成") });
-        complete.onclick = () => {
-          complete.disabled = true;
-          void confirmAction(this.app, t("确认将此待办标记为完成？")).then((ok) => {
-            if (!ok) {
-              complete.disabled = false;
-              return;
-            }
-            void this.plugin.tasks.complete(task.path, task.line).then(() => {
-              new Notice(t("待办已完成"));
-              this.render();
-            }).catch((error) => {
-              complete.disabled = false;
-              new Notice(error instanceof Error ? error.message : t("操作失败"));
-            });
-          });
-        };
-      } else if (task.memoId) {
+
+      // Agent 任务没有 md 复选框，保留按钮操作。
+      if (!task.path && task.memoId) {
         const memoId = task.memoId;
+        const actions = row.createDiv({ cls: "sd-task-actions" });
         actions.createEl("button", { text: t("认领") }).onclick = () => {
           void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
             new Notice(t("任务已认领"));
