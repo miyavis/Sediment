@@ -161,11 +161,7 @@ export class SedimentPlugin extends Plugin {
       id: "quick-memo",
       name: t("记一条速记"),
       callback: () =>
-        new QuickMemoModal(
-          this.app,
-          (text, tags) => void this.memos.add(text, tags),
-          (text, date, time) => void this.memos.addTask(text, date, time)
-        ).open(),
+        new QuickMemoModal(this.app, (text, tags) => void this.memos.add(text, tags)).open(),
     });
     this.addCommand({
       id: "weekly-review",

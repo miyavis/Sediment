@@ -40,7 +40,7 @@ import {
 } from "../../src/utils/dates";
 import { countWords, countCheckedTasks, noteDateKey, Tracker } from "../../src/tracker";
 import { PomodoroManager, type PomodoroStorage } from "../../src/features/pomodoro";
-import { MemoManager } from "../../src/features/memo";
+import { MemoManager, parseTodoPrefix } from "../../src/features/memo";
 import { buildWeeklyReview } from "../../src/features/review";
 import SedimentPlugin from "../../src/main";
 import { normalizeFolder } from "../../src/utils/vault";
@@ -476,6 +476,21 @@ test("reviewedChangeRows：已审查项归入变更历史，与待审行互补�
   assert.deepEqual(pending.map((r) => r.call.path), ["pending.md"]);
   assert.equal(history.length + pending.length, recentChangeRows(calls, reviewed, () => true).length);
   assert.ok(history.every((r) => r.reviewed), "历史行都是已审查");
+});
+
+test("parseTodoPrefix：速记框 #todo 前缀解析日期时间，缺省默认今天", () => {
+  assert.deepEqual(parseTodoPrefix("#todo 12-01 15:00 做某某事"), {
+    content: "做某某事", date: `${new Date().getFullYear()}-12-01`, time: "15:00",
+  });
+  assert.deepEqual(parseTodoPrefix("#todo 2027-01-05 9:30 开会"), {
+    content: "开会", date: "2027-01-05", time: "09:30",
+  });
+  const noDate = parseTodoPrefix("#todo 买菜");
+  assert.equal(noDate?.content, "买菜");
+  assert.equal(noDate?.time, "");
+  assert.ok(noDate?.date, "无日期默认今天");
+  assert.equal(parseTodoPrefix("普通速记"), null);
+  assert.equal(parseTodoPrefix("#todo"), null, "只有前缀无内容按普通速记");
 });
 
 test("SETTINGS_SECTIONS：基础区置顶，Agent 目录/黑名单归 Agent 区，键跨区不重复", () => {

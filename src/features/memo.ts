@@ -5,6 +5,41 @@ import { t } from "../i18n";
 import { dailyNotePath, dateKey, hhmm, parseKey } from "../utils/dates";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
 
+/** 解析速记框里的待办前缀：`#todo [YYYY-MM-DD|MM-DD] [HH:mm] 内容`。
+ *  日期/时间都可省略（默认今天/不写时间）；内容为空返回 null（按普通速记处理）。 */
+export function parseTodoPrefix(text: string): { content: string; date: string; time: string } | null {
+  const match = text.match(/^\s*#(?:todo|task)\b\s*(.*)$/i);
+  if (!match) return null;
+  let rest = match[1].trim();
+  const now = new Date();
+  let date = dateKey(now);
+  let time = "";
+
+  // 日期：YYYY-MM-DD 或 MM-DD（补当前年；若已过则补下一年）。
+  const full = rest.match(/^(\d{4})-(\d{2})-(\d{2})\s*(.*)$/);
+  const short = rest.match(/^(\d{2})-(\d{2})\s*(.*)$/);
+  if (full) {
+    date = `${full[1]}-${full[2]}-${full[3]}`;
+    rest = full[4].trim();
+  } else if (short) {
+    let year = now.getFullYear();
+    const candidate = `${year}-${short[1]}-${short[2]}`;
+    if (candidate < dateKey(now)) year += 1;
+    date = `${year}-${short[1]}-${short[2]}`;
+    rest = short[3].trim();
+  }
+
+  // 时间：HH:mm（支持 H:mm）。
+  const timeMatch = rest.match(/^(\d{1,2}):(\d{2})\s*(.*)$/);
+  if (timeMatch) {
+    time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+    rest = timeMatch[3].trim();
+  }
+
+  if (!rest) return null;
+  return { content: rest, date, time };
+}
+
 /** flomo 式速记：回车即记，写入当天日记的速记段落。 */
 export class MemoManager {
   constructor(private plugin: SedimentPlugin) {}
@@ -20,8 +55,24 @@ export class MemoManager {
   ): Promise<MemoRecord | null> {
     const clean = text.trim();
     if (!clean) return null;
-
     const now = new Date();
+
+    // 速记框写 #todo 前缀即自动转成待办，无需切换模式或额外输入框。
+    const todo = parseTodoPrefix(clean);
+    if (todo) {
+      await this.addTask(todo.content, todo.date, todo.time);
+      // 返回不入库的回执，让各入口照常清空输入框；速记列表读 store 不受影响。
+      return {
+        id: `task-${now.getTime().toString(36)}`,
+        date: todo.date,
+        time: todo.time || hhmm(new Date()),
+        text: todo.content,
+        tags: ["task"],
+        converted: true,
+        isTask: true,
+      };
+    }
+
     const memo: MemoRecord = {
       id: `${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       date: dateKey(now),

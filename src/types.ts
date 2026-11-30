@@ -147,6 +147,8 @@ export interface MemoRecord {
   /** 由原生待办转来时，记录原始复选框所在的笔记与行号 */
   sourcePath?: string;
   sourceLine?: number;
+  /** 速记框 #todo 前缀转成待办时的回执：不入库、不进速记列表，仅供调用方清空输入 */
+  isTask?: true;
 }
 
 /** Agent 一次工作会话的沉淀记录。 */

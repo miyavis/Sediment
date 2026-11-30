@@ -190,10 +190,6 @@ var EN = {
   "\u6253\u5F00\u901F\u8BB0\u9762\u677F": "Open memo panel",
   "\u8BB0\u4E00\u6761\u901F\u8BB0": "Add a memo",
   "\u5F85\u529E": "Task",
-  "\u8981\u505A\u4EC0\u4E48\uFF1F": "What needs to be done?",
-  "\u65F6\u95F4": "Time",
-  "\u8BF7\u9009\u62E9\u65E5\u671F": "Please choose a date",
-  "\u5F85\u529E\u5DF2\u52A0\u5165\u65E5\u8BB0": "Task added to daily note",
   "\u751F\u6210\u672C\u5468\u5DE5\u4F5C\u590D\u76D8": "Generate this week's review",
   "\u5F00\u59CB / \u6682\u505C\u4E13\u6CE8\u8BA1\u65F6": "Start / pause focus timer",
   "\u8DF3\u8FC7\u5F53\u524D\u4E13\u6CE8 / \u4F11\u606F": "Skip current focus / break",
@@ -5137,6 +5133,33 @@ var Store = class {
 
 // src/features/memo.ts
 var import_obsidian14 = require("obsidian");
+function parseTodoPrefix(text) {
+  const match = text.match(/^\s*#(?:todo|task)\b\s*(.*)$/i);
+  if (!match) return null;
+  let rest = match[1].trim();
+  const now = /* @__PURE__ */ new Date();
+  let date = dateKey(now);
+  let time = "";
+  const full = rest.match(/^(\d{4})-(\d{2})-(\d{2})\s*(.*)$/);
+  const short = rest.match(/^(\d{2})-(\d{2})\s*(.*)$/);
+  if (full) {
+    date = `${full[1]}-${full[2]}-${full[3]}`;
+    rest = full[4].trim();
+  } else if (short) {
+    let year = now.getFullYear();
+    const candidate = `${year}-${short[1]}-${short[2]}`;
+    if (candidate < dateKey(now)) year += 1;
+    date = `${year}-${short[1]}-${short[2]}`;
+    rest = short[3].trim();
+  }
+  const timeMatch = rest.match(/^(\d{1,2}):(\d{2})\s*(.*)$/);
+  if (timeMatch) {
+    time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+    rest = timeMatch[3].trim();
+  }
+  if (!rest) return null;
+  return { content: rest, date, time };
+}
 var MemoManager = class {
   constructor(plugin) {
     this.plugin = plugin;
@@ -5148,6 +5171,19 @@ var MemoManager = class {
     const clean = text.trim();
     if (!clean) return null;
     const now = /* @__PURE__ */ new Date();
+    const todo = parseTodoPrefix(clean);
+    if (todo) {
+      await this.addTask(todo.content, todo.date, todo.time);
+      return {
+        id: `task-${now.getTime().toString(36)}`,
+        date: todo.date,
+        time: todo.time || hhmm(/* @__PURE__ */ new Date()),
+        text: todo.content,
+        tags: ["task"],
+        converted: true,
+        isTask: true
+      };
+    }
     const memo = {
       id: `${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       date: dateKey(now),
@@ -6071,47 +6107,19 @@ async function rebuildHistory(store, vault) {
 // src/ui/quick-memo-modal.ts
 var import_obsidian16 = require("obsidian");
 var QuickMemoModal = class extends import_obsidian16.Modal {
-  constructor(app, onSubmit, onTask) {
+  constructor(app, onSubmit) {
     super(app);
     this.onSubmit = onSubmit;
-    this.onTask = onTask;
     this.text = "";
     this.tags = "";
-    this.kind = "memo";
-    this.date = dateKey(/* @__PURE__ */ new Date());
-    this.time = hhmm(/* @__PURE__ */ new Date());
   }
   onOpen() {
     const { contentEl } = this;
     contentEl.addClass("sd-modal");
     contentEl.createEl("h2", { text: t("\u8BB0\u4E00\u6761\u901F\u8BB0") });
-    const modeRow = contentEl.createDiv({ cls: "sd-modal-modes" });
-    for (const kind of ["memo", "task"]) {
-      const label = kind === "memo" ? t("\u901F\u8BB0") : t("\u5F85\u529E");
-      const btn = modeRow.createEl("button", { text: label });
-      if (kind === this.kind) btn.addClass("is-active");
-      btn.onclick = () => {
-        if (this.kind === kind) return;
-        this.kind = kind;
-        modeRow.querySelectorAll("button").forEach((node) => node.toggleClass("is-active", node === btn));
-        this.renderFields();
-      };
-    }
-    this.fields = contentEl.createDiv({ cls: "sd-modal-fields" });
-    this.renderFields();
-    const actions = contentEl.createDiv({ cls: "sd-modal-actions" });
-    const cancel = actions.createEl("button", { text: t("\u53D6\u6D88") });
-    cancel.onclick = () => this.close();
-    const save = actions.createEl("button", { cls: "mod-cta", text: t("\u4FDD\u5B58") });
-    save.onclick = () => this.doSubmit();
-  }
-  /** 待办模式多显示日期/时间两栏；切换时重建输入区（text/tags 状态保留）。 */
-  renderFields() {
-    this.fields.empty();
-    const area = this.fields.createEl("textarea", { cls: "sd-modal-input" });
-    area.placeholder = this.kind === "memo" ? t("\u60F3\u5230\u4EC0\u4E48\uFF0C\u968F\u624B\u8BB0\u4E0B\u2026") : t("\u8981\u505A\u4EC0\u4E48\uFF1F");
-    area.rows = 5;
-    area.value = this.text;
+    const area = contentEl.createEl("textarea", { cls: "sd-modal-input" });
+    area.placeholder = t("\u60F3\u5230\u4EC0\u4E48\uFF0C\u968F\u624B\u8BB0\u4E0B\u2026");
+    area.rows = 6;
     area.addEventListener("input", () => {
       this.text = area.value;
     });
@@ -6121,47 +6129,23 @@ var QuickMemoModal = class extends import_obsidian16.Modal {
         this.doSubmit();
       }
     });
-    if (this.kind === "task") {
-      const dt = this.fields.createDiv({ cls: "sd-modal-datetime" });
-      const dateLabel = dt.createDiv();
-      dateLabel.createSpan({ text: t("\u65E5\u671F") });
-      const dateInput = dateLabel.createEl("input", { type: "date" });
-      dateInput.value = this.date;
-      dateInput.addEventListener("input", () => {
-        this.date = dateInput.value;
-      });
-      const timeLabel = dt.createDiv();
-      timeLabel.createSpan({ text: t("\u65F6\u95F4") });
-      const timeInput = timeLabel.createEl("input", { type: "time" });
-      timeInput.value = this.time;
-      timeInput.addEventListener("input", () => {
-        this.time = timeInput.value;
-      });
-    } else {
-      const tagRow = this.fields.createDiv({ cls: "sd-modal-tags" });
-      tagRow.createSpan({ text: t("\u6807\u7B7E\uFF08\u7A7A\u683C\u5206\u9694\uFF09") });
-      const tagInput = tagRow.createEl("input", { type: "text", placeholder: t("\u7075\u611F \u9605\u8BFB") });
-      tagInput.value = this.tags;
-      tagInput.addEventListener("input", () => {
-        this.tags = tagInput.value;
-      });
-    }
+    const tagRow = contentEl.createDiv({ cls: "sd-modal-tags" });
+    tagRow.createSpan({ text: t("\u6807\u7B7E\uFF08\u7A7A\u683C\u5206\u9694\uFF09") });
+    const tagInput = tagRow.createEl("input", { type: "text", placeholder: t("\u7075\u611F \u9605\u8BFB") });
+    tagInput.addEventListener("input", () => {
+      this.tags = tagInput.value;
+    });
+    const actions = contentEl.createDiv({ cls: "sd-modal-actions" });
+    const cancel = actions.createEl("button", { text: t("\u53D6\u6D88") });
+    cancel.onclick = () => this.close();
+    const save = actions.createEl("button", { cls: "mod-cta", text: t("\u4FDD\u5B58") });
+    save.onclick = () => this.doSubmit();
     area.focus();
   }
   /** 空文本不静默丢弃：明确提示未保存，弹窗保持打开。 */
   doSubmit() {
-    var _a2;
     if (!this.text.trim()) {
       new import_obsidian16.Notice(t("\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u672A\u4FDD\u5B58"));
-      return;
-    }
-    if (this.kind === "task") {
-      if (!this.date) {
-        new import_obsidian16.Notice(t("\u8BF7\u9009\u62E9\u65E5\u671F"));
-        return;
-      }
-      (_a2 = this.onTask) == null ? void 0 : _a2.call(this, this.text.trim(), this.date, this.time);
-      this.close();
       return;
     }
     const tags = this.tags.split(/\s+/).map((tag) => tag.replace(/^#/, "")).filter(Boolean);
@@ -11527,11 +11511,7 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
     this.addCommand({
       id: "quick-memo",
       name: t("\u8BB0\u4E00\u6761\u901F\u8BB0"),
-      callback: () => new QuickMemoModal(
-        this.app,
-        (text, tags) => void this.memos.add(text, tags),
-        (text, date, time) => void this.memos.addTask(text, date, time)
-      ).open()
+      callback: () => new QuickMemoModal(this.app, (text, tags) => void this.memos.add(text, tags)).open()
     });
     this.addCommand({
       id: "weekly-review",
