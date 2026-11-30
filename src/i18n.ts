@@ -788,6 +788,8 @@ const EN: Record<string, string> = {
   "全部采纳同源({n})": "Approve all from source ({n})",
   "合并预览({n})": "Combined preview ({n})",
   "批量预览并审批({n})": "Preview & approve batch ({n})",
+  "文档 · {n} 条变更": "Document · {n} changes",
+  "同源变更": "Changes from one source",
   "全部采纳": "Approve all",
   "全部驳回": "Reject all",
   "查看该条改动": "View this change",

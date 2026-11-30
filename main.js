@@ -893,6 +893,8 @@ var EN = {
   "\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})": "Approve all from source ({n})",
   "\u5408\u5E76\u9884\u89C8({n})": "Combined preview ({n})",
   "\u6279\u91CF\u9884\u89C8\u5E76\u5BA1\u6279({n})": "Preview & approve batch ({n})",
+  "\u6587\u6863 \xB7 {n} \u6761\u53D8\u66F4": "Document \xB7 {n} changes",
+  "\u540C\u6E90\u53D8\u66F4": "Changes from one source",
   "\u5168\u90E8\u91C7\u7EB3": "Approve all",
   "\u5168\u90E8\u9A73\u56DE": "Reject all",
   "\u67E5\u770B\u8BE5\u6761\u6539\u52A8": "View this change",
@@ -8642,7 +8644,7 @@ async function rejectPendingBatch(view, ids) {
   view.render();
 }
 function renderPendingWrites(view, root) {
-  var _a2, _b, _c, _d, _e, _f;
+  var _a2, _b, _c, _d, _e, _f, _g;
   const pending = (_a2 = view.plugin.store.data.pendingWrites) != null ? _a2 : [];
   const sourceGroups = /* @__PURE__ */ new Map();
   for (const item of pending) {
@@ -8669,15 +8671,43 @@ function renderPendingWrites(view, root) {
   const list = card.createDiv({ cls: "sd-feed-list" });
   const collapsed = (_d = sourceCollapsed.get(view)) != null ? _d : /* @__PURE__ */ new Set();
   const renderedGroups = /* @__PURE__ */ new Set();
-  const renderItem = (item, isChild, groupIds) => {
+  const renderDocRow = (item, groupIds) => {
     var _a3;
-    const row = list.createDiv({
-      cls: `sd-feed-row sd-feed-row-audit${isChild ? " sd-feed-row-child" : ""}`
-    });
-    row.createSpan({
-      text: `${isChild ? "\u2514 " : ""}${localStamp(item.time).slice(5)} \xB7 ${item.agent} \xB7 ${item.path}`,
-      attr: { title: item.path }
-    });
+    const key = `${item.path}|${(_a3 = item.beforeHash) != null ? _a3 : ""}`;
+    const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit sd-feed-row-doc" });
+    row.createSpan({ text: item.path, attr: { title: item.path } });
+    const actions = row.createDiv({ cls: "sd-audit-actions" });
+    actions.createSpan({ cls: "sd-audit-badge", text: tf("\u6587\u6863 \xB7 {n} \u6761\u53D8\u66F4", { n: groupIds.length }) });
+    const isCollapsed = collapsed.has(key);
+    actions.createEl("button", {
+      text: isCollapsed ? tf("\u5C55\u5F00 {n} \u6761\u540C\u6E90\u5199\u5165", { n: groupIds.length }) : t("\u6536\u8D77\u540C\u6E90\u5199\u5165")
+    }).onclick = () => {
+      if (isCollapsed) collapsed.delete(key);
+      else collapsed.add(key);
+      sourceCollapsed.set(view, collapsed);
+      view.render();
+    };
+    const combined = combinedPatchResult(pending, groupIds);
+    actions.createEl("button", { cls: "mod-cta", text: tf("\u6279\u91CF\u9884\u89C8\u5E76\u5BA1\u6279({n})", { n: groupIds.length }) }).onclick = () => {
+      new DiffModal(
+        view.plugin.app,
+        `${item.path} \xB7 ${tf("\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761 patch \u4F9D\u6B21\u53E0\u52A0\u540E\u7684\u7ED3\u679C", { n: groupIds.length })}`,
+        item.before,
+        combined != null ? combined : item.after,
+        () => void rejectPendingBatch(view, groupIds),
+        () => void approvePendingBatch(view, groupIds),
+        {
+          restore: t("\u5168\u90E8\u9A73\u56DE"),
+          keep: t("\u5168\u90E8\u91C7\u7EB3"),
+          leftTitle: t("\u5F53\u524D\u5185\u5BB9\uFF08\u672A\u91C7\u7EB3\uFF09"),
+          rightTitle: t("\u5168\u90E8\u91C7\u7EB3\u540E\u5185\u5BB9")
+        }
+      ).open();
+    };
+  };
+  const renderChangeRow = (item) => {
+    const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit sd-feed-row-child" });
+    row.createSpan({ text: `\u2514 ${localStamp(item.time).slice(5)} \xB7 ${item.agent} \xB7 ${item.path}`, attr: { title: item.path } });
     const actions = row.createDiv({ cls: "sd-audit-actions" });
     actions.createSpan({
       cls: "sd-audit-badge",
@@ -8692,38 +8722,6 @@ function renderPendingWrites(view, root) {
         });
       };
       actions.createEl("button", { cls: "mod-cta", text: t("\u9A73\u56DE") }).onclick = () => void rejectPendingWrite(view, item.id);
-      return;
-    }
-    if (groupIds) {
-      const isCollapsed = collapsed.has(`${item.path}|${(_a3 = item.beforeHash) != null ? _a3 : ""}`);
-      actions.createEl("button", {
-        text: isCollapsed ? tf("\u5C55\u5F00 {n} \u6761\u540C\u6E90\u5199\u5165", { n: groupIds.length }) : t("\u6536\u8D77\u540C\u6E90\u5199\u5165")
-      }).onclick = () => {
-        var _a4;
-        const key = `${item.path}|${(_a4 = item.beforeHash) != null ? _a4 : ""}`;
-        if (isCollapsed) collapsed.delete(key);
-        else collapsed.add(key);
-        sourceCollapsed.set(view, collapsed);
-        view.render();
-      };
-      const combined = combinedPatchResult(pending, groupIds);
-      actions.createEl("button", { cls: "mod-cta", text: tf("\u6279\u91CF\u9884\u89C8\u5E76\u5BA1\u6279({n})", { n: groupIds.length }) }).onclick = () => {
-        const after = combined != null ? combined : item.after;
-        new DiffModal(
-          view.plugin.app,
-          `${item.path} \xB7 ${tf("\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761 patch \u4F9D\u6B21\u53E0\u52A0\u540E\u7684\u7ED3\u679C", { n: groupIds.length })}`,
-          item.before,
-          after,
-          () => void rejectPendingBatch(view, groupIds),
-          () => void approvePendingBatch(view, groupIds),
-          {
-            restore: t("\u5168\u90E8\u9A73\u56DE"),
-            keep: t("\u5168\u90E8\u91C7\u7EB3"),
-            leftTitle: t("\u5F53\u524D\u5185\u5BB9\uFF08\u672A\u91C7\u7EB3\uFF09"),
-            rightTitle: t("\u5168\u90E8\u91C7\u7EB3\u540E\u5185\u5BB9")
-          }
-        ).open();
-      };
       return;
     }
     actions.createEl("button", { cls: "mod-cta", text: t("\u9884\u89C8\u5E76\u5BA1\u6279") }).onclick = () => {
@@ -8747,18 +8745,34 @@ function renderPendingWrites(view, root) {
   for (const item of pending.slice(0, 20)) {
     const groupKey = `${item.path}|${(_e = item.beforeHash) != null ? _e : ""}`;
     const ids = (_f = sourceGroups.get(groupKey)) != null ? _f : [];
-    const isGroup = ids.length >= 2;
-    if (isGroup && renderedGroups.has(groupKey)) {
+    if (ids.length >= 2) {
+      if (renderedGroups.has(groupKey)) continue;
+      renderedGroups.add(groupKey);
+      const groupIds = (_g = batchFor(item)) != null ? _g : ids;
+      renderDocRow(item, groupIds);
+      if (!collapsed.has(groupKey)) {
+        for (const id of ids) {
+          const child = pending.find((p) => p.id === id);
+          if (child) renderChangeRow(child);
+        }
+      }
       continue;
     }
-    renderedGroups.add(groupKey);
-    const groupIds = isGroup ? batchFor(item) : null;
-    renderItem(item, false, groupIds);
-    if (isGroup && !collapsed.has(groupKey)) {
-      const rest = ids.filter((id) => id !== item.id).map((id) => pending.find((p) => p.id === id));
-      for (const child of rest) {
-        if (child) renderItem(child, true, null);
-      }
+    if (item.stale) {
+      const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit" });
+      row.createSpan({ text: `${localStamp(item.time).slice(5)} \xB7 ${item.agent} \xB7 ${item.path}`, attr: { title: item.path } });
+      const actions = row.createDiv({ cls: "sd-audit-actions" });
+      actions.createSpan({ cls: "sd-audit-badge", text: pendingToolLabel(item.tool) });
+      actions.createSpan({ cls: "sd-audit-badge is-stale", text: t("\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8") });
+      actions.createEl("button", { text: t("\u91CD\u65B0\u68C0\u67E5") }).onclick = () => {
+        void view.plugin.store.revalidatePendingStale(item.id).then((ok) => {
+          new import_obsidian27.Notice(t(ok ? "\u76EE\u6807\u4ECD\u5728\u4E14\u5185\u5BB9\u672A\u53D8\uFF0C\u5DF2\u6062\u590D\u5F85\u5BA1" : "\u76EE\u6807\u4ECD\u4E0D\u53EF\u7528\uFF0C\u65E0\u6CD5\u6062\u590D"));
+          view.render();
+        });
+      };
+      actions.createEl("button", { cls: "mod-cta", text: t("\u9A73\u56DE") }).onclick = () => void rejectPendingWrite(view, item.id);
+    } else {
+      renderChangeRow(item);
     }
   }
 }

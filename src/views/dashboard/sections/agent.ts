@@ -147,14 +147,45 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   // 同源组只渲染一次组头：组头带折叠、合并预览、全部采纳；展开后才列子项。
   const renderedGroups = new Set<string>();
 
-  const renderItem = (item: (typeof pending)[number], isChild: boolean, groupIds: string[] | null): void => {
-    const row = list.createDiv({
-      cls: `sd-feed-row sd-feed-row-audit${isChild ? " sd-feed-row-child" : ""}`,
-    });
-    row.createSpan({
-      text: `${isChild ? "└ " : ""}${localStamp(item.time).slice(5)} · ${item.agent} · ${item.path}`,
-      attr: { title: item.path },
-    });
+  /** 文档行：只显示文档路径 + 批量操作，下面再挂各条变更。 */
+  const renderDocRow = (item: (typeof pending)[number], groupIds: string[]): void => {
+    const key = `${item.path}|${item.beforeHash ?? ""}`;
+    const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit sd-feed-row-doc" });
+    row.createSpan({ text: item.path, attr: { title: item.path } });
+    const actions = row.createDiv({ cls: "sd-audit-actions" });
+    actions.createSpan({ cls: "sd-audit-badge", text: tf("文档 · {n} 条变更", { n: groupIds.length }) });
+    const isCollapsed = collapsed.has(key);
+    actions.createEl("button", {
+      text: isCollapsed ? tf("展开 {n} 条同源写入", { n: groupIds.length }) : t("收起同源写入"),
+    }).onclick = () => {
+      if (isCollapsed) collapsed.delete(key);
+      else collapsed.add(key);
+      sourceCollapsed.set(view, collapsed);
+      view.render();
+    };
+    const combined = combinedPatchResult(pending, groupIds);
+    actions.createEl("button", { cls: "mod-cta", text: tf("批量预览并审批({n})", { n: groupIds.length }) }).onclick = () => {
+      new DiffModal(
+        view.plugin.app,
+        `${item.path} · ${tf("合并预览：{n} 条 patch 依次叠加后的结果", { n: groupIds.length })}`,
+        item.before,
+        combined ?? item.after,
+        () => void rejectPendingBatch(view, groupIds),
+        () => void approvePendingBatch(view, groupIds),
+        {
+          restore: t("全部驳回"),
+          keep: t("全部采纳"),
+          leftTitle: t("当前内容（未采纳）"),
+          rightTitle: t("全部采纳后内容"),
+        }
+      ).open();
+    };
+  };
+
+  /** 变更行：显示一条 patch 的时间/agent/类型 + 单条操作。 */
+  const renderChangeRow = (item: (typeof pending)[number]): void => {
+    const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit sd-feed-row-child" });
+    row.createSpan({ text: `└ ${localStamp(item.time).slice(5)} · ${item.agent} · ${item.path}`, attr: { title: item.path } });
     const actions = row.createDiv({ cls: "sd-audit-actions" });
     actions.createSpan({
       cls: "sd-audit-badge",
@@ -172,39 +203,6 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         void rejectPendingWrite(view, item.id);
       return;
     }
-    // 父行（同源组头）：折叠 + 批量预览并审批，所有操作都在这一层批量完成。
-    if (groupIds) {
-      const isCollapsed = collapsed.has(`${item.path}|${item.beforeHash ?? ""}`);
-      actions.createEl("button", {
-        text: isCollapsed ? tf("展开 {n} 条同源写入", { n: groupIds.length }) : t("收起同源写入"),
-      }).onclick = () => {
-        const key = `${item.path}|${item.beforeHash ?? ""}`;
-        if (isCollapsed) collapsed.delete(key);
-        else collapsed.add(key);
-        sourceCollapsed.set(view, collapsed);
-        view.render();
-      };
-      const combined = combinedPatchResult(pending, groupIds);
-      actions.createEl("button", { cls: "mod-cta", text: tf("批量预览并审批({n})", { n: groupIds.length }) }).onclick = () => {
-        const after = combined ?? item.after;
-        new DiffModal(
-          view.plugin.app,
-          `${item.path} · ${tf("合并预览：{n} 条 patch 依次叠加后的结果", { n: groupIds.length })}`,
-          item.before,
-          after,
-          () => void rejectPendingBatch(view, groupIds),
-          () => void approvePendingBatch(view, groupIds),
-          {
-            restore: t("全部驳回"),
-            keep: t("全部采纳"),
-            leftTitle: t("当前内容（未采纳）"),
-            rightTitle: t("全部采纳后内容"),
-          }
-        ).open();
-      };
-      return;
-    }
-    // 子项与独立项都保留单条操作：预览并审批、驳回；父项另提供批量操作。
     actions.createEl("button", { cls: "mod-cta", text: t("预览并审批") }).onclick = () => {
       new DiffModal(
         view.plugin.app,
@@ -227,20 +225,37 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   for (const item of pending.slice(0, 20)) {
     const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
     const ids = sourceGroups.get(groupKey) ?? [];
-    const isGroup = ids.length >= 2;
-    if (isGroup && renderedGroups.has(groupKey)) {
-      // 同组子项已由组头在展开时一并渲染（含折叠判断），这里直接跳过，避免重复列行。
+    if (ids.length >= 2) {
+      // 同源组：文档行只渲染一次，下面挂全部变更（含这条）。
+      if (renderedGroups.has(groupKey)) continue;
+      renderedGroups.add(groupKey);
+      const groupIds = batchFor(item) ?? ids;
+      renderDocRow(item, groupIds);
+      if (!collapsed.has(groupKey)) {
+        for (const id of ids) {
+          const child = pending.find((p) => p.id === id);
+          if (child) renderChangeRow(child);
+        }
+      }
       continue;
     }
-    renderedGroups.add(groupKey);
-    const groupIds = isGroup ? batchFor(item) : null;
-    renderItem(item, false, groupIds);
-    // 展开时在同一组头下方列出其余子项。
-    if (isGroup && !collapsed.has(groupKey)) {
-      const rest = ids.filter((id) => id !== item.id).map((id) => pending.find((p) => p.id === id));
-      for (const child of rest) {
-        if (child) renderItem(child, true, null);
-      }
+    // 独立待审项（无同源组）：仍按单条变更行展示。
+    if (item.stale) {
+      const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit" });
+      row.createSpan({ text: `${localStamp(item.time).slice(5)} · ${item.agent} · ${item.path}`, attr: { title: item.path } });
+      const actions = row.createDiv({ cls: "sd-audit-actions" });
+      actions.createSpan({ cls: "sd-audit-badge", text: pendingToolLabel(item.tool) });
+      actions.createSpan({ cls: "sd-audit-badge is-stale", text: t("目标已删除/移动") });
+      actions.createEl("button", { text: t("重新检查") }).onclick = () => {
+        void view.plugin.store.revalidatePendingStale(item.id).then((ok) => {
+          new Notice(t(ok ? "目标仍在且内容未变，已恢复待审" : "目标仍不可用，无法恢复"));
+          view.render();
+        });
+      };
+      actions.createEl("button", { cls: "mod-cta", text: t("驳回") }).onclick = () =>
+        void rejectPendingWrite(view, item.id);
+    } else {
+      renderChangeRow(item);
     }
   }
 }
