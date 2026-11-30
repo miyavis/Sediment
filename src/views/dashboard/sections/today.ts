@@ -168,6 +168,24 @@ export function renderQuickMemo(view: DashboardView, root: HTMLElement): void {
   const draftKey = "sediment.quick-memo.draft";
   const savedDraft = view.plugin.app.loadLocalStorage(draftKey) as unknown;
   area.value = typeof savedDraft === "string" ? savedDraft : "";
+
+  // 常用标签快捷按钮：点击把标签插到文本开头，省去手打。
+  const shortcuts = card.createDiv({ cls: "sd-memo-shortcuts" });
+  for (const tag of ["todo", "to-agent", "idea"]) {
+    const btn = shortcuts.createEl("button", { text: `#${tag}`, attr: { title: t("点击插入标签") } });
+    btn.onclick = () => {
+      const text = area.value;
+      if (new RegExp(`(^|\\s)#${tag}\\b`).test(text)) {
+        area.focus();
+        return;
+      }
+      area.value = `#${tag} ${text}`;
+      area.dispatchEvent(new Event("input"));
+      area.focus();
+      area.setSelectionRange(0, 0);
+    };
+  }
+
   const status = card.createDiv({ cls: "sd-save-status", text: area.value ? t("草稿已恢复") : t("未保存") });
   area.oninput = () => {
     view.plugin.app.saveLocalStorage(draftKey, area.value || null);

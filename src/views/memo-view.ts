@@ -133,6 +133,22 @@ export class MemoView extends ItemView {
     const tagInput = row.createEl("input", { type: "text", placeholder: t("标签，空格分隔") });
     const submit = row.createEl("button", { cls: "mod-cta", text: t("记一条") });
 
+    // 常用标签快捷按钮：#todo 插正文开头（触发待办），其它标签加到标签框。
+    const shortcuts = form.createDiv({ cls: "sd-memo-shortcuts" });
+    for (const tag of ["todo", "to-agent", "idea"]) {
+      const btn = shortcuts.createEl("button", { text: `#${tag}`, attr: { title: t("点击插入标签") } });
+      btn.onclick = () => {
+        if (tag === "todo") {
+          if (!/^\s*#todo\b/i.test(area.value)) area.value = `#todo ${area.value}`;
+          area.focus();
+          area.setSelectionRange(0, 0);
+        } else if (!new RegExp(`(^|\\s)#${tag}\\b`).test(tagInput.value)) {
+          tagInput.value = `${tagInput.value.trim()} #${tag}`.trim();
+          tagInput.focus();
+        }
+      };
+    }
+
     area.addEventListener("paste", (event) => {
       const items = event.clipboardData?.items;
       if (!items) return;

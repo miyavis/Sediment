@@ -1905,6 +1905,30 @@ settings:
   margin-left: auto;
 }
 
+/* 常用标签快捷按钮：一行小胶囊，点击插入到速记输入框。 */
+.sd-memo-shortcuts {
+  display: flex;
+  gap: 6px;
+  margin: 2px 0 6px;
+}
+
+.sd-memo-shortcuts button {
+  display: inline-block;
+  margin-left: 0;
+  padding: 1px 8px;
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sd-memo-shortcuts button:hover {
+  color: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+}
+
 .sd-memo-view .sd-knowledge-item,
 .sd-knowledge-item {
   padding: 8px 10px;

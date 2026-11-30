@@ -10360,6 +10360,21 @@ function renderQuickMemo(view, root) {
   const draftKey = "sediment.quick-memo.draft";
   const savedDraft = view.plugin.app.loadLocalStorage(draftKey);
   area.value = typeof savedDraft === "string" ? savedDraft : "";
+  const shortcuts = card.createDiv({ cls: "sd-memo-shortcuts" });
+  for (const tag of ["todo", "to-agent", "idea"]) {
+    const btn = shortcuts.createEl("button", { text: `#${tag}`, attr: { title: t("\u70B9\u51FB\u63D2\u5165\u6807\u7B7E") } });
+    btn.onclick = () => {
+      const text = area.value;
+      if (new RegExp(`(^|\\s)#${tag}\\b`).test(text)) {
+        area.focus();
+        return;
+      }
+      area.value = `#${tag} ${text}`;
+      area.dispatchEvent(new Event("input"));
+      area.focus();
+      area.setSelectionRange(0, 0);
+    };
+  }
   const status = card.createDiv({ cls: "sd-save-status", text: area.value ? t("\u8349\u7A3F\u5DF2\u6062\u590D") : t("\u672A\u4FDD\u5B58") });
   area.oninput = () => {
     view.plugin.app.saveLocalStorage(draftKey, area.value || null);
@@ -11059,6 +11074,20 @@ var MemoView = class extends import_obsidian30.ItemView {
     const row = form.createDiv({ cls: "sd-memo-row" });
     const tagInput = row.createEl("input", { type: "text", placeholder: t("\u6807\u7B7E\uFF0C\u7A7A\u683C\u5206\u9694") });
     const submit = row.createEl("button", { cls: "mod-cta", text: t("\u8BB0\u4E00\u6761") });
+    const shortcuts = form.createDiv({ cls: "sd-memo-shortcuts" });
+    for (const tag of ["todo", "to-agent", "idea"]) {
+      const btn = shortcuts.createEl("button", { text: `#${tag}`, attr: { title: t("\u70B9\u51FB\u63D2\u5165\u6807\u7B7E") } });
+      btn.onclick = () => {
+        if (tag === "todo") {
+          if (!/^\s*#todo\b/i.test(area.value)) area.value = `#todo ${area.value}`;
+          area.focus();
+          area.setSelectionRange(0, 0);
+        } else if (!new RegExp(`(^|\\s)#${tag}\\b`).test(tagInput.value)) {
+          tagInput.value = `${tagInput.value.trim()} #${tag}`.trim();
+          tagInput.focus();
+        }
+      };
+    }
     area.addEventListener("paste", (event) => {
       var _a2;
       const items = (_a2 = event.clipboardData) == null ? void 0 : _a2.items;
