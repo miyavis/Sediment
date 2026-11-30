@@ -83,7 +83,8 @@ export class SedimentPlugin extends Plugin {
       element.createDiv({ cls: "sd-embed-today", text: todayLine(this.store) });
     });
 
-    await this.tracker.start();
+    // 基线并发预取，不阻塞插件启动；modify 事件会等基线就绪后再算 diff。
+    this.tracker.startDeferred();
 
     // 启动对账必须等 Obsidian 文件索引就绪：onload 阶段 getAbstractFileByPath
     // 可能返回 null，把目标仍在的待审写入误标为 stale（界面显示「目标已删除/移动」）。
@@ -95,7 +96,9 @@ export class SedimentPlugin extends Plugin {
     // Agent 通过 MCP 写入笔记后，自动刷新看板与速记面板。
     const vault = this.app.vault;
     const onVaultChange = (path: string): void => {
-      this.semantic.invalidate();
+      // 单文件增量更新语义索引，避免大库每次改动全量重建。
+      void this.semantic.invalidatePath(path);
+      this.tasks.invalidate(path);
       this.scheduleRefresh(path);
     };
     this.registerEvent(vault.on("create", (file) => onVaultChange(file.path)));
@@ -124,15 +127,6 @@ export class SedimentPlugin extends Plugin {
     this.registerObsidianProtocolHandler("sediment", (params) => {
       void this.handleProtocol(params);
     });
-
-    (window as Window & { Sediment?: unknown }).Sediment = {
-      api: this.agentApi,
-      store: this.store,
-      memos: this.memos,
-      pomodoro: this.pomodoro,
-      tasks: this.tasks,
-      plugin: this,
-    };
 
     this.addRibbonIcon(SEDIMENT_ICON_ID, t("Sediment：看板"), () => {
       void this.activateView(DASHBOARD_VIEW_TYPE);
@@ -287,7 +281,6 @@ export class SedimentPlugin extends Plugin {
     this.tracker?.stop();
     this.pomodoro?.shutdown();
     this.fileBridge?.stop();
-    delete (window as Window & { Sediment?: unknown }).Sediment;
     // Plugin.onunload 约定 void；异步收尾放到独立方法，按顺序关 HTTP 再冲刷保存。
     void this.shutdown();
   }
@@ -307,17 +300,31 @@ export class SedimentPlugin extends Plugin {
     }, 600);
   }
 
-  /** obsidian://sediment?action=memo&text=...&tags=... */
+  /** obsidian://sediment?action=memo&text=...&tags=...&open=1
+   *  外部网页可拉起，因此速记写入默认关闭且限制长度；只有 open=1 才打开面板。 */
   private async handleProtocol(params: Record<string, string>): Promise<void> {
     const action = (params.action ?? "").toLowerCase();
     if (action === "memo" && params.text) {
+      if (!this.store.settings.enableProtocolMemo) return;
+      const text = params.text.slice(0, 2000).trim();
+      if (!text) return;
       const tags = (params.tags ?? "")
+        .slice(0, 200)
         .split(/[,\s]+/)
         .map((tag) => tag.replace(/^#/, ""))
-        .filter(Boolean);
-      await this.memos.add(params.text, tags);
-      if (params.open === "1") await this.activateView(MEMO_VIEW_TYPE);
-    } else if (action === "dashboard" || action === "open") {
+        .filter(Boolean)
+        .slice(0, 10);
+      try {
+        await this.memos.add(text, tags);
+        if (params.open === "1") await this.activateView(MEMO_VIEW_TYPE);
+      } catch (error) {
+        new Notice(tf("外部协议写入失败：{error}", {
+          error: error instanceof Error ? error.message : String(error),
+        }));
+      }
+      return;
+    }
+    if (action === "dashboard" || action === "open") {
       await this.activateView(DASHBOARD_VIEW_TYPE);
     }
   }

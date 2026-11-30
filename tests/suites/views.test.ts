@@ -299,12 +299,66 @@ test("memo：id 锚点兜底——日记正文被手动改过后编辑仍同步�
   assert.ok(!after.includes("> original line"));
 });
 
+test("i18n：英文表覆盖源码中所有 t()/tf() 中文键", () => {
+  const root = process.cwd();
+  const srcDir = path.join(root, "src");
+  const keys = new Set<string>();
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".ts") && entry.name !== "i18n.ts") {
+        const text = fs.readFileSync(full, "utf8");
+        for (const match of text.matchAll(/\btf?\(\s*"((?:[^"\\]|\\.)*)"/g)) {
+          const key = match[1].replace(/\\n/g, "\n").replace(/\\t/g, "\t").replace(/\\"/g, '"');
+          if (/[\u4e00-\u9fff]/.test(key)) keys.add(key);
+        }
+      }
+    }
+  };
+  walk(srcDir);
+  const previous = getLocale();
+  setLocale("en");
+  const missing: string[] = [];
+  for (const key of keys) if (t(key) === key) missing.push(key);
+  setLocale(previous);
+  assert.deepEqual(missing, [], `EN 表缺少翻译：${missing.join(" | ")}`);
+});
+
 test("parseTodoItems：父事项 + 数字编号列表拆成父子待办", () => {
   assert.deepEqual(parseTodoItems("功能A: 1. 设计 2. 实现 3. 测试"), {
     parent: "功能A", items: ["设计", "实现", "测试"],
   });
   assert.deepEqual(parseTodoItems("1. 设计 2. 实现"), { items: ["设计", "实现"] });
   assert.deepEqual(parseTodoItems("买菜"), { items: ["买菜"] });
+  // 小数不是编号项
+  assert.deepEqual(parseTodoItems("3.5 小时"), { items: ["3.5 小时"] });
+  assert.deepEqual(parseTodoItems("1.5 倍速"), { items: ["1.5 倍速"] });
+});
+
+test("parseTodoPrefix：非法日期回退今天并标记，不静默归一化", () => {
+  const today = dateKey(new Date());
+  const parsed = parseTodoPrefix("#todo 2026-13-45 15:00 开会");
+  assert.equal(parsed?.date, today);
+  assert.equal(parsed?.invalidDate, true);
+  assert.equal(parsed?.content, "开会");
+  const valid = parseTodoPrefix("#todo 2027-01-05 9:30 开会");
+  assert.equal(valid?.date, "2027-01-05");
+  assert.equal(valid?.invalidDate, undefined);
+});
+
+test("memo：只匹配独占一行的二级标题，不插到 ### 待办 下面", async () => {
+  const h = memoHarness();
+  const path = "Sediment/daily/2026-12-03.md";
+  h.contents.set(path, "# 2026-12-03\n\n### 待办\n- [ ] 三级标题下的占位\n");
+  await h.manager.addTask("新待办", "2026-12-03", "");
+  const content = h.contents.get(path) ?? "";
+  assert.match(content, /^## 待办$/m);
+  const h2 = content.indexOf("## 待办");
+  const h3 = content.indexOf("### 待办");
+  assert.ok(h2 >= 0 && h3 >= 0);
+  assert.ok(content.slice(h2).includes("新待办"), "新待办应属于独立二级标题段落");
+  assert.ok(!content.slice(h3, h2).includes("新待办"), "不得插到三级标题下面");
 });
 
 test("memo：分组待办写成父项 + 缩进子项，各自带勾选框", async () => {

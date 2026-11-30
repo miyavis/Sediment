@@ -151,7 +151,15 @@ export class SedimentSettingTab extends PluginSettingTab {
           .setPlaceholder("YYYY-MM-DD")
           .setValue(settings.dailyNoteFormat)
           .onChange((value) => {
-            settings.dailyNoteFormat = value || "YYYY-MM-DD";
+            const next = value || "YYYY-MM-DD";
+            const unsupported = (next.match(/[A-Za-z_]+/g) ?? []).filter(
+              (token) => token !== "YYYY" && token !== "MM" && token !== "DD"
+            );
+            if (unsupported.length > 0) {
+              new Notice(tf("不支持的日期占位符：{tokens}", { tokens: unsupported.join(", ") }));
+              return;
+            }
+            settings.dailyNoteFormat = next;
             save();
           })
       );
@@ -214,6 +222,10 @@ export class SedimentSettingTab extends PluginSettingTab {
             save();
           })
       );
+
+    new Setting(containerEl)
+      .setName(t("数据保留上限"))
+      .setDesc(t("为保证流畅，速记保留最近 2000 条，调用/审批记录各 500 条，快照 200 条；超出后旧记录会被丢弃。速记同时双写日记，可从日记找回。"));
   }
 
   /** 迁移、实验性开关与显示相关的基础设置。 */
@@ -895,7 +907,7 @@ export class SedimentSettingTab extends PluginSettingTab {
     let tokenRevealed = false;
     const tokenSetting = new Setting(containerEl)
       .setName(t("访问令牌"))
-      .setDesc(t("HTTP 请求与 MCP 桥接都必须携带此令牌。"));
+      .setDesc(t("HTTP 请求与 MCP 桥接都必须携带此令牌。令牌等同密码：一键配置会明文写入客户端配置（Windows 无法收紧文件权限），但一键备份与恢复副本不含令牌。"));
     tokenSetting.addText((text) => {
       text.inputEl.type = "password";
       text
@@ -956,6 +968,16 @@ export class SedimentSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle.setValue(settings.fileBridgeEnabled).onChange((value) => {
           settings.fileBridgeEnabled = value;
+          save();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName(t("允许外部协议写入速记"))
+      .setDesc(t("允许网页通过 obsidian://sediment?action=memo&text= 写入，默认关闭；开启后单条最多 2000 字。"))
+      .addToggle((toggle) =>
+        toggle.setValue(settings.enableProtocolMemo).onChange((value) => {
+          settings.enableProtocolMemo = value;
           save();
         })
       );

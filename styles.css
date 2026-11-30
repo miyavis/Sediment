@@ -40,6 +40,8 @@ settings:
   --sediment-card-radius: 14px;
   --sediment-card-padding: 22px;
   --sediment-body-size: 13px;
+  /* 中文可读性下限：辅助文字不再低于 11px。 */
+  --sediment-caption-size: 11px;
   --sediment-cell-size: 15px;
   /* 吸顶导航栏高度：子页签与今日操作栏的 sticky 偏移统一引用此变量，避免硬编码 53px 漂移。 */
   --sediment-navbar-height: 53px;
@@ -477,6 +479,7 @@ settings:
 }
 
 /* ── Sediment 完整主视图 ───────────────────────────── */
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-dashboard {
   max-width: 1600px;
   margin: 0 auto;
@@ -512,6 +515,7 @@ settings:
   border-bottom: 1px solid var(--background-modifier-border);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-brand {
   display: inline-flex;
   align-items: center;
@@ -621,6 +625,7 @@ settings:
   background: var(--background-secondary);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-card {
   margin-bottom: 18px;
   padding: 20px 22px;
@@ -1005,7 +1010,7 @@ settings:
 }
 
 .sd-calendar-value {
-  font-size: 9px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -1221,6 +1226,7 @@ settings:
   color: var(--text-faint);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-knowledge-item {
   padding: 9px 11px;
   background: var(--background-secondary);
@@ -1241,14 +1247,14 @@ settings:
 }
 
 .sd-memo-view .sd-knowledge-path {
-  font-size: 9px;
+  font-size: var(--sediment-caption-size);
   word-break: break-all;
 }
 
 .sd-memo-source {
   margin-top: 6px;
   padding: 2px 8px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--interactive-accent);
   background: transparent;
   border: 1px solid var(--interactive-accent);
@@ -1273,9 +1279,9 @@ settings:
 .sd-task-group-head {
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  padding-bottom: 4px;
-  font-size: 11px;
+  gap: var(--sd-space-sm);
+  padding-bottom: var(--sd-space-xs);
+  font-size: var(--sediment-caption-size);
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.02em;
@@ -1285,23 +1291,28 @@ settings:
   color: var(--interactive-accent);
 }
 
+/* 逾期组用左侧细竖条 + 文字变色，不再多一个胶囊控件。 */
 .sd-task-group.is-overdue .sd-task-group-head {
+  position: relative;
+  padding-left: var(--sd-space-md);
   color: var(--text-error);
 }
 
-.sd-task-group-tag {
-  padding: 0 5px;
-  font-size: 9px;
-  font-weight: 500;
-  line-height: 15px;
-  color: var(--text-error);
-  background: var(--background-modifier-error);
-  border-radius: 999px;
+.sd-task-group.is-overdue .sd-task-group-head::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 1px;
+  bottom: 1px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--text-error);
 }
 
 .sd-task-group-count {
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
   color: var(--text-faint);
 }
@@ -1312,16 +1323,26 @@ settings:
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 8px;
-  padding: 5px 4px;
+  padding: var(--sd-space-xs);
   background: none;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   box-shadow: none;
   overflow: visible;
 }
 
 .sd-task-group .sd-task-item:hover {
   background: var(--background-modifier-hover);
+}
+
+/* 勾选后就地淡出，避免整页重绘导致的滚动/焦点跳动。 */
+.sd-task-group .sd-task-item.is-done {
+  opacity: 0.48;
+  transition: opacity 160ms ease;
+}
+
+.sd-task-group .sd-task-item.is-done .sd-task-open {
+  text-decoration: line-through;
 }
 
 .sd-task-group .sd-task-item.sd-task-top + .sd-task-item.sd-task-top {
@@ -1331,16 +1352,16 @@ settings:
 /* 子项：缩进 + 左侧竖线，像 md 里的嵌套列表。 */
 .sd-task-group .sd-task-item.sd-task-child {
   margin-left: 20px;
-  padding-left: 10px;
+  padding-left: var(--sd-space-lg);
   border-left: 1px solid var(--background-modifier-border);
-  border-radius: 0 5px 5px 0;
+  border-radius: 0 6px 6px 0;
 }
 
 /* 待办行首复选框 + 文本并排，手感与 md 的 - [ ] 一致。 */
 .sd-task-main {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sd-space-md);
   min-width: 0;
 }
 
@@ -1353,21 +1374,12 @@ settings:
   cursor: pointer;
 }
 
-.sd-task-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 7px 10px;
-  background: var(--background-secondary);
-  border-left: 3px solid var(--interactive-accent);
-  border-radius: 6px;
-}
-
 .sd-task-open {
   flex: 1;
   min-width: 0;
   padding: 0;
   font-size: 12px;
+  font-weight: 500;
   text-align: left;
   color: var(--text-normal);
   background: none;
@@ -1379,7 +1391,7 @@ settings:
 }
 
 .sd-task-group .sd-task-item.sd-task-child .sd-task-open {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -1389,9 +1401,15 @@ settings:
 }
 
 .sd-task-meta {
-  font-size: 9.5px;
+  font-size: var(--sediment-caption-size);
+  font-variant-numeric: tabular-nums;
   color: var(--text-faint);
   white-space: nowrap;
+}
+
+.sd-task-more {
+  margin-top: var(--sd-space-md);
+  font-size: var(--sediment-caption-size);
 }
 
 .sd-setup-hint {
@@ -1559,6 +1577,7 @@ settings:
 }
 
 /* ── Design polish: typography, surfaces, rhythm, states ── */
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-dashboard {
   --sd-ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
@@ -1651,19 +1670,7 @@ settings:
   font-size: 12px;
 }
 
-.sd-task-item {
-  padding: 9px 12px;
-  background: var(--background-secondary);
-  border: none;
-  border-radius: 9px;
-  box-shadow: inset 2px 0 0 var(--interactive-accent);
-}
-
-.sd-task-open {
-  font-size: 12px;
-  font-weight: 500;
-}
-
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-knowledge-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1675,12 +1682,14 @@ settings:
   box-shadow: inset 0 1px 0 var(--background-modifier-border-hover);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-knowledge-item:hover {
   background: var(--background-primary);
   box-shadow: inset 2px 0 0 var(--interactive-accent);
   transform: translateY(-1px);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-knowledge-open {
   font-size: 12px;
   font-weight: 600;
@@ -1690,6 +1699,7 @@ settings:
   text-overflow: ellipsis;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-knowledge-path {
   font-size: 10px;
   opacity: 0.72;
@@ -1698,12 +1708,14 @@ settings:
   text-overflow: ellipsis;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-category-badge {
   padding: 2px 8px;
   border-radius: 6px;
   font-size: 10px;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-empty {
   padding: 18px;
   text-align: center;
@@ -1712,10 +1724,12 @@ settings:
   border-radius: 10px;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-cell {
   transition: transform 0.16s var(--sd-ease);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-cell:not(.sd-future):hover {
   position: relative;
   z-index: 1;
@@ -1767,6 +1781,7 @@ settings:
   transition-duration: 0.01ms;
 }
 
+/* 768px 断点统一在此：状态格、速记页签、差异视图都在同一档折叠。 */
 @media (max-width: 768px) {
   .sd-status-grid .sd-status-item:first-child {
     grid-column: span 1;
@@ -1779,6 +1794,10 @@ settings:
 
   .sd-memo-tab {
     min-height: 40px;
+  }
+
+  .sd-diff-grid {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -1796,6 +1815,7 @@ settings:
 }
 
 /* ── Structural redesign ── */
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-banner {
   position: relative;
 }
@@ -1823,10 +1843,12 @@ settings:
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(0, 0, 0, 0.12));
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-navbar {
   z-index: 30;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-dashboard .sd-card {
   background-image: radial-gradient(
     120% 90% at 0% 0%,
@@ -1872,12 +1894,14 @@ settings:
   box-shadow: inset 0 1px 0 var(--background-modifier-border-hover);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-memo-tabs {
   gap: 2px;
   padding: 4px;
   border-radius: 999px;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-memo-tab {
   flex: 1;
   text-align: center;
@@ -1886,10 +1910,12 @@ settings:
   background: transparent;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-memo-tab.is-active {
   box-shadow: 0 1px 2px var(--background-modifier-border);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-memo-form {
   padding: 12px;
   border-radius: 12px;
@@ -1910,8 +1936,7 @@ settings:
 
 .sd-mini,
 .sd-draft-card,
-.sd-knowledge-item,
-.sd-task-item {
+.sd-knowledge-item {
   box-shadow: inset 0 1px 0 var(--background-modifier-border-hover);
 }
 
@@ -1924,10 +1949,12 @@ settings:
   }
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-bento {
   align-items: stretch;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-bento > .sd-card {
   height: 100%;
 }
@@ -1987,10 +2014,12 @@ settings:
 }
 
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-progress {
   height: 8px;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-progress-fill {
   background: linear-gradient(
     90deg,
@@ -2062,11 +2091,13 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
   opacity: 0.6;
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-dashboard .sd-card {
   border-radius: var(--sediment-card-radius);
   padding: var(--sediment-card-padding);
 }
 
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-review-preview {
   font-size: var(--sediment-body-size);
 }
@@ -2343,16 +2374,6 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
   justify-content: flex-end;
   gap: 8px;
   margin-top: 12px;
-}
-
-@media (max-width: 768px) {
-  .sd-diff-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.sd-task-item {
-  overflow: hidden;
 }
 
 .sd-task-actions,
@@ -2768,12 +2789,20 @@ button.sd-task-open:not(.clickable-icon):hover {
   --sd-accent: var(--sd-color-accent-3);
 }
 
-/* 卡片材质：主色描边顶缘 + 轻微磨砂与投影，随页签主色变化。 */
+/* 卡片材质：主色描边顶缘 + 半透明底色与轻投影。
+   旧版每张卡都加 backdrop-filter，大看板 GPU 开销明显；磨砂感交给半透明背景即可。 */
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-dashboard .sd-card {
   border-top: 2px solid color-mix(in srgb, var(--sd-accent, var(--interactive-accent)) 55%, transparent);
   background: color-mix(in srgb, var(--background-primary) 92%, transparent);
-  backdrop-filter: blur(4px);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+/* 键盘可达性：焦点态覆盖看板内所有可交互元素，不只按钮与热力格。 */
+.sd-dashboard :focus-visible,
+.sd-memo-view :focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
 }
 
 .sd-heatmap .sd-cell:focus-visible {
@@ -2801,6 +2830,7 @@ button.sd-task-open:not(.clickable-icon):hover {
 
 /* 地层页的专注采集控件 */
 .sd-strata-focus { display: flex; align-items: center; gap: var(--sd-space-md); flex-wrap: wrap; margin: var(--sd-space-xs) 0 var(--sd-space-md); }
+/* stylelint-disable-next-line no-duplicate-selectors */
 .sd-pomodoro-button { min-width: 160px; }
 
 /* 今日页审计摘要条：差异化信号前置 */

@@ -41,6 +41,8 @@ export class DashboardView extends ItemView {
   hasRendered = false;
   scrollRestoreToken = 0;
   pendingFocusDate: string | null = null;
+  /** 待办超过 30 条时由「还有 N 条」展开，重渲染后保持。 */
+  tasksExpanded = false;
   /** 一次 render 内的 Agent 工坊扫描缓存；render 开头清空。 */
   private agentScanCache: AgentScan | null = null;
 
@@ -363,12 +365,21 @@ export class DashboardView extends ItemView {
         checkbox.setAttribute("aria-label", t("完成"));
         checkbox.onclick = () => {
           checkbox.disabled = true;
-          void this.plugin.tasks.complete(task.path, task.line).then(() => {
+          checkbox.checked = true;
+          // 就地标记完成：不整页重建，滚动位置、焦点、展开态都保留。
+          row.addClass("is-done");
+          const group = row.closest<HTMLElement>(".sd-task-group");
+          const countEl = group?.querySelector<HTMLElement>(".sd-task-group-count");
+          const countText = countEl?.textContent ?? "";
+          const count = Number(countText.match(/\d+/)?.[0] ?? "0");
+          countEl?.setText(countText.replace(String(count), String(Math.max(0, count - 1))));
+          void this.plugin.tasks.complete(task.path, task.line, task.text).then(() => {
             new Notice(t("待办已完成"));
-            this.render();
           }).catch((error) => {
             checkbox.disabled = false;
             checkbox.checked = false;
+            row.removeClass("is-done");
+            if (countEl) countEl.setText(countText);
             new Notice(error instanceof Error ? error.message : t("操作失败"));
           });
         };
@@ -426,10 +437,11 @@ export class DashboardView extends ItemView {
 
     const load = agentOnly
       ? this.plugin.tasks.listGrouped().then(({ agent }) => filterAgentTasks(agent))
-      : this.plugin.tasks.listGrouped().then(({ today, overdue, future, agent }) => [
-          ...today.filter((task) => !task.checked),
+      : this.plugin.tasks.listGrouped().then(({ today, overdue, future, unscheduled, agent }) => [
+          ...today,
           ...overdue,
           ...future,
+          ...unscheduled,
           ...agent,
         ]);
     void load.then((items) => {
@@ -441,30 +453,60 @@ export class DashboardView extends ItemView {
       }
       // 按日期分组：一组一张卡片，组内保留缩进层级。
       const groups = new Map<string, TaskItem[]>();
-      for (const task of items.slice(0, 30)) {
-        const key = task.path ? task.date : t("Agent 任务");
+      for (const task of items) {
+        const key = task.path ? (task.undated ? t("未安排") : task.date) : t("Agent 任务");
         const group = groups.get(key) ?? [];
         group.push(task);
         groups.set(key, group);
       }
       const todayKey = dateKey(new Date());
       const tomorrowKey = dateKey(addDays(new Date(), 1));
+      const unscheduledKey = t("未安排");
+      const agentKey = t("Agent 任务");
+      const rank = (key: string): number => {
+        if (key === agentKey) return 4;
+        if (key === unscheduledKey) return 3;
+        if (key === todayKey) return 0;
+        return key < todayKey ? 1 : 2;
+      };
+      // 组按「今天 → 逾期近→远 → 未来近→远 → 未安排 → Agent」固定排序，不依赖文件扫描顺序。
+      const sorted = [...groups.entries()].sort(([a], [b]) => {
+        const diff = rank(a) - rank(b);
+        if (diff !== 0) return diff;
+        return rank(a) === 1 ? b.localeCompare(a) : a.localeCompare(b);
+      });
       const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
       const groupTitle = (key: string): string => {
         const weekday = weekdays[parseKey(key).getDay()] ?? "";
         const label = key === todayKey ? t("今天") : key === tomorrowKey ? t("明天") : key.slice(5);
         return `${label} · ${t(weekday)}`;
       };
-      for (const [date, group] of groups) {
+      const limit = this.tasksExpanded ? items.length : 30;
+      let rendered = 0;
+      for (const [date, group] of sorted) {
+        if (rendered >= limit) break;
+        const visible = group.slice(0, Math.max(0, limit - rendered));
         const isDay = /^\d{4}-\d{2}-\d{2}$/.test(date);
         const section = list.createDiv({ cls: "sd-task-group" });
         if (date === todayKey) section.addClass("is-today");
         else if (isDay && date < todayKey) section.addClass("is-overdue");
         const head = section.createDiv({ cls: "sd-task-group-head" });
-        head.createSpan({ text: isDay ? groupTitle(date) : date });
-        if (isDay && date < todayKey) head.createSpan({ cls: "sd-task-group-tag", text: t("逾期") });
+        const overdue = isDay && date < todayKey;
+        const title = isDay ? groupTitle(date) : date;
+        head.createSpan({ text: overdue ? `${title} · ${t("逾期")}` : title });
         head.createSpan({ cls: "sd-task-group-count", text: tf("{n} 项", { n: group.length }) });
-        for (const task of group) renderTask(section, task);
+        for (const task of visible) renderTask(section, task);
+        rendered += visible.length;
+      }
+      if (items.length > 30) {
+        const toggle = list.createEl("button", {
+          cls: "sd-task-more",
+          text: this.tasksExpanded ? t("收起待办") : tf("还有 {n} 条，展开全部", { n: items.length - 30 }),
+        });
+        toggle.onclick = () => {
+          this.tasksExpanded = !this.tasksExpanded;
+          this.render();
+        };
       }
     });
   }

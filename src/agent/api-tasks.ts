@@ -19,6 +19,12 @@ export interface TaskMethods {
   completeAgentTask(id: string, resultPath?: string, bypassAccess?: boolean, meta?: WriteMeta): Promise<MemoRecord | AgentPendingResult>;
 }
 
+function assertLine(line: number): void {
+  if (!Number.isInteger(line) || line < 1) {
+    throw new ApiError("INVALID_LINE", t("行号必须为正整数"), 400);
+  }
+}
+
 export const taskMethods: TaskMethods = {
   async listTasks(this: AgentApi, scope = "all") {
     const settings = this.plugin.store.settings;
@@ -28,6 +34,7 @@ export const taskMethods: TaskMethods = {
   },
 
   async completeTask(this: AgentApi, path: string, line: number, bypassConfirm = false, meta?: WriteMeta) {
+    assertLine(line);
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "patch");
     if (!bypassConfirm && this.isConfirmMode()) {
@@ -42,6 +49,7 @@ export const taskMethods: TaskMethods = {
   },
 
   async delegateTask(this: AgentApi, path: string, line: number, bypassConfirm = false, meta?: WriteMeta) {
+    assertLine(line);
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const daily = dailyNotePath(this.plugin.store.settings, new Date());

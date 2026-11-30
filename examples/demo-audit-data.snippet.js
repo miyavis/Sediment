@@ -4,7 +4,7 @@
  * 恢复：执行前数据已由维护者备份；截图后可删除这些 id 或恢复 data.json。
  */
 (() => {
-  const s = window.Sediment?.store;
+  const s = app.plugins?.plugins?.sediment?.store;
   if (!s) throw new Error("未找到 Sediment store，请确认插件已启用");
   const t = (h, m) => `2026-11-22T${h}:${m}:00.000Z`;
   const paths = [
@@ -33,7 +33,7 @@
   s.data.reviewedChanges[t("09","31") + "|" + paths[1]] = { decision: "kept", time: t("09","36") };
   s.data.reviewedChanges[t("10","05") + "|" + paths[0]] = { decision: "reverted", time: t("10","11") };
   void s.save().then(() => {
-    window.Sediment.plugin.refreshViews();
+    app.plugins.plugins.sediment.refreshViews();
     console.log("demo audit data injected");
   });
 })();

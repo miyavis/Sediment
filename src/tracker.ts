@@ -96,18 +96,43 @@ export class Tracker {
     this.startedAt = this.clock.now();
   }
 
+  /** 等待基线预取完成；非阻塞启动时 modify 事件会先等它再计算 diff。 */
+  private baselineReady: Promise<void> = Promise.resolve();
+
   async start(): Promise<void> {
+    this.registerEvents();
+    await this.snapshotBaseline();
+  }
+
+  /** 插件 onload 用：不 await 全库快照，先注册事件让启动更快。 */
+  startDeferred(): void {
+    this.registerEvents();
+    this.baselineReady = this.snapshotBaseline();
+  }
+
+  /** 并发 4 路预取基线，避免大库冷启动时逐个 cachedRead 阻塞。 */
+  private async snapshotBaseline(): Promise<void> {
     const vault = this.plugin.app.vault;
-    for (const file of vault.getMarkdownFiles()) {
-      this.baseline.set(file.path, await this.snapshot(file));
-    }
+    const queue = [...vault.getMarkdownFiles()];
+    const worker = async (): Promise<void> => {
+      while (queue.length > 0) {
+        const file = queue.shift();
+        if (!file || this.baseline.has(file.path)) continue;
+        this.baseline.set(file.path, await this.snapshot(file));
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
 
     // 恢复今天已计过的编辑会话，重启 Obsidian 不重复计分。
     const today = this.store.todayKey();
     for (const path of this.store.data.editSessions[today] ?? []) {
       this.countedSessions.add(`${today}|${path}`);
     }
+    this.ready = true;
+  }
 
+  private registerEvents(): void {
+    const vault = this.plugin.app.vault;
     this.plugin.registerEvent(
       vault.on("create", (file) => {
         if (file instanceof TFile) void this.onCreate(file);
@@ -154,8 +179,6 @@ export class Tracker {
         }
       })
     );
-
-    this.ready = true;
   }
 
   /** 停用插件时清理未执行的去抖修改任务与待结算的 Agent 窗口。 */
@@ -178,7 +201,8 @@ export class Tracker {
     if (previous !== undefined) this.clock.clearTimeout(previous);
     const timer = this.clock.setTimeout(() => {
       this.modifyTimers.delete(file.path);
-      void this.onModify(file);
+      // 启动预取未完成时先等基线，否则会把编辑后的内容当成基线而漏计。
+      void this.baselineReady.then(() => this.onModify(file));
     }, 120);
     this.modifyTimers.set(file.path, timer);
   }

@@ -89,6 +89,16 @@ export function detectAgents(): AgentTarget[] {
   return allAgentCandidates().filter((target) => fileExists(target.configPath));
 }
 
+/**
+ * 客户端配置备份（.bak）里不保留令牌：备份是普通文件，Windows 下 chmod 600 无效。
+ * 覆盖 JSON / TOML / YAML 三种写法；真实配置仍保留明文令牌以便 MCP 连接。
+ */
+export function redactConfigBackup(raw: string): string {
+  return String(raw ?? "")
+    .replace(/("?SEDIMENT_TOKEN"?\s*[:=]\s*)(["'])([^"']*)\2/g, "$1$2[REDACTED]$2")
+    .replace(/(SEDIMENT_TOKEN\s*:\s*)([^\s"',}\]]+)/g, "$1[REDACTED]");
+}
+
 function stripComments(raw: string): string {
   return raw.replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\/\*[\s\S]*?\*\//gm, "");
 }
@@ -238,7 +248,7 @@ export function configureAgent(plugin: SedimentPlugin, target: AgentTarget): voi
     const updated = target.format === "toml"
       ? upsertTomlServer(raw, "sediment", mcpEntry)
       : upsertYamlServer(raw, "sediment", mcpEntry);
-    writeTextFile(`${target.configPath}.bak`, raw, "utf8");
+    writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
     restrictFilePermissions(`${target.configPath}.bak`);
     writeTextFileAtomic(target.configPath, updated, "utf8");
     restrictFilePermissions(target.configPath);

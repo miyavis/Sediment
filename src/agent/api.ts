@@ -4,7 +4,7 @@ import type { PomodoroState } from "../features/pomodoro";
 import type { DayRecord, MemoRecord, PendingWriteRecord, ToolCallRecord, WorkLogRecord } from "../types";
 import { vaultGetFullPath } from "../utils/vault";
 import { logError } from "../utils/log-error";
-import { ensureDirectory, listDirectory, removeFile, realPath, writeTextFile } from "../utils/node";
+import { ensureDirectory, fileExists, listDirectory, removeFile, realPath, writeTextFile } from "../utils/node";
 import { tf } from "../i18n";
 import {
   inferCategory,
@@ -168,7 +168,8 @@ export function safeAgentPath(input: string, configDir: string): string {
 export function assertNoExternalSymlink(
   adapter: { getFullPath?: (path: string) => string } | undefined,
   relativePath: string,
-  resolveReal: (path: string) => string = realPath
+  resolveReal: (path: string) => string = realPath,
+  pathExists: (path: string) => boolean = fileExists
 ): void {
   if (!adapter?.getFullPath) return;
   let absolute: string;
@@ -179,12 +180,26 @@ export function assertNoExternalSymlink(
   } catch {
     return;
   }
-  let resolved: string;
+  let resolved = "";
   try {
     resolved = resolveReal(absolute);
   } catch {
-    return; // 目标不存在：由后续 create 流程处理。
+    // 目标尚不存在（create）：向上找最近的已存在祖先，父目录是指向库外的软链同样越界。
+    let candidate = absolute;
+    for (;;) {
+      const sep = Math.max(candidate.lastIndexOf("/"), candidate.lastIndexOf("\\"));
+      if (sep <= 0) return;
+      candidate = candidate.slice(0, sep);
+      if (!pathExists(candidate)) continue;
+      try {
+        resolved = resolveReal(candidate);
+        break;
+      } catch {
+        return;
+      }
+    }
   }
+  if (!resolved) return;
   const root = vaultRoot.replace(/[\\/]+$/, "").toLowerCase();
   const target = resolved.toLowerCase();
   if (target !== root && !target.startsWith(`${root}/`) && !target.startsWith(`${root}\\`)) {
@@ -206,7 +221,7 @@ interface BridgeDecisionSink {
 
 /**
  * 提供给 Agent / 脚本的高层知识库接口。
- * 同一实例同时挂在插件对象、window.Sediment 和本地 HTTP 服务上。
+ * 同一实例挂在插件对象与本地 HTTP 服务上；不再挂 window 全局写入面。
  */
 export class AgentApi {
   constructor(public plugin: SedimentPlugin) {}

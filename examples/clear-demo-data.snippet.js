@@ -1,6 +1,6 @@
 /** 在 Obsidian 开发者控制台粘贴执行，清除演示审计数据（不碰真实记录）。 */
 (() => {
-  const s = window.Sediment?.store;
+  const s = app.plugins?.plugins?.sediment?.store;
   if (!s) throw new Error("未找到 Sediment store");
   const demoIds = new Set(["demo-pw-1", "demo-snap-1", "demo-snap-2"]);
   const demoTimes = new Set([
@@ -19,7 +19,7 @@
     )
   );
   void s.save().then(() => {
-    window.Sediment.plugin.refreshViews();
+    app.plugins.plugins.sediment.refreshViews();
     console.log("demo audit data cleared");
   });
 })();

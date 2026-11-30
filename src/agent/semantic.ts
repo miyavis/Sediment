@@ -1,4 +1,4 @@
-import { requestUrl } from "obsidian";
+import { requestUrl, TFile } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import type { SedimentSettings } from "../types";
 import { tf } from "../i18n";
@@ -84,6 +84,8 @@ function expand(tokens: string[]): string[] {
  */
 export class SemanticIndex {
   private vectors = new Map<string, Map<string, number>>();
+  /** 原始词频：单文件变更时用于增量调整 DF，避免全库重建。 */
+  private tokenCounts = new Map<string, Map<string, number>>();
   private documentFrequency = new Map<string, number>();
   private documents = 0;
   private dirty = true;
@@ -107,8 +109,70 @@ export class SemanticIndex {
     }
   }
 
+  /**
+   * 单文件变更的增量更新：只重算该文件向量并调整 DF。
+   * TF-IDF 的 idf 会随 DF 轻微漂移，这里接受近似，避免每次库事件全量重读；
+   * embedding 模式已有按 hash 的增量缓存，仍走全量失效那条路径。
+   */
+  async invalidatePath(path: string): Promise<void> {
+    if (this.dirty || this.plugin.store.settings.semanticEngine === "embedding") {
+      this.invalidate();
+      return;
+    }
+    const had = this.tokenCounts.has(path);
+    const previous = this.tokenCounts.get(path);
+    if (previous) {
+      for (const token of previous.keys()) {
+        const count = (this.documentFrequency.get(token) ?? 0) - 1;
+        if (count <= 0) this.documentFrequency.delete(token);
+        else this.documentFrequency.set(token, count);
+      }
+    }
+    this.tokenCounts.delete(path);
+    this.vectors.delete(path);
+    this.embeddingVectors.delete(path);
+
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || !this.fileAllowed(file)) {
+      if (had) this.documents = Math.max(0, this.documents - 1);
+      return;
+    }
+    try {
+      const text = await this.plugin.app.vault.cachedRead(file);
+      const counts = new Map<string, number>();
+      for (const token of tokenizeSemanticText(text)) counts.set(token, (counts.get(token) ?? 0) + 1);
+      this.tokenCounts.set(path, counts);
+      for (const token of counts.keys()) {
+        this.documentFrequency.set(token, (this.documentFrequency.get(token) ?? 0) + 1);
+      }
+      if (!had) this.documents += 1;
+      const total = [...counts.values()].reduce((sum, count) => sum + count, 0) || 1;
+      const vector = new Map<string, number>();
+      for (const [token, count] of counts) {
+        const idf = Math.log(1 + this.documents / (1 + (this.documentFrequency.get(token) ?? 0)));
+        vector.set(token, (count / total) * idf);
+      }
+      this.vectors.set(path, vector);
+    } catch {
+      // 读取失败时保留已删除的旧向量，下次全量重建会纠正。
+    }
+  }
+
   private deniedTags(): string[] {
     return splitList(this.plugin.store.settings.deniedTags);
+  }
+
+  /** 索引准入：黑名单目录 + 禁止标签，与 buildOnce 同口径。 */
+  private fileAllowed(file: TFile): boolean {
+    if (!this.isReachable(file.path)) return false;
+    const denied = this.deniedTags();
+    if (denied.length === 0) return true;
+    const cache = this.plugin.app.metadataCache.getFileCache(file);
+    const tags = [...(cache?.tags ?? []).map((tag) => tag.tag.replace(/^#/, ""))];
+    const frontmatter = (cache?.frontmatter ?? {}) as Record<string, unknown>;
+    const frontmatterTags = frontmatter.tags;
+    if (Array.isArray(frontmatterTags)) tags.push(...frontmatterTags.map(String));
+    return !tags.some((tag) => denied.includes(tag.replace(/^#/, "")));
   }
 
   /** 语义索引必须与 Agent 访问策略同口径：黑名单目录 + 白名单模式统一走 access.ts。 */
@@ -118,18 +182,10 @@ export class SemanticIndex {
 
   private async buildOnce(): Promise<void> {
     const vault = this.plugin.app.vault;
-    const deniedTags = this.deniedTags();
-    const files = vault.getMarkdownFiles().filter((file) => {
-      if (!this.isReachable(file.path)) return false;
-      const cache = this.plugin.app.metadataCache.getFileCache(file);
-      const tags = [...(cache?.tags ?? []).map((tag) => tag.tag.replace(/^#/, ""))];
-      const frontmatter = (cache?.frontmatter ?? {}) as Record<string, unknown>;
-      const frontmatterTags = frontmatter.tags;
-      if (Array.isArray(frontmatterTags)) tags.push(...frontmatterTags.map(String));
-      return !tags.some((tag) => deniedTags.includes(tag.replace(/^#/, "")));
-    });
+    const files = vault.getMarkdownFiles().filter((file) => this.fileAllowed(file));
 
     this.vectors.clear();
+    this.tokenCounts.clear();
     this.documentFrequency.clear();
     this.documents = files.length;
     const rawCounts = new Map<string, Map<string, number>>();
@@ -139,6 +195,7 @@ export class SemanticIndex {
       const counts = new Map<string, number>();
       for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
       rawCounts.set(file.path, counts);
+      this.tokenCounts.set(file.path, counts);
       for (const token of counts.keys()) {
         this.documentFrequency.set(token, (this.documentFrequency.get(token) ?? 0) + 1);
       }
@@ -315,13 +372,18 @@ export class SemanticIndex {
   private async searchByTfIdf(query: string, cap: number): Promise<SemanticHit[]> {
     const queryVector = this.vectorFor(tokenizeSemanticText(query));
     if (queryVector.size === 0) return [];
-    const results: SemanticHit[] = [];
+    // 先算分再截断，最后只为命中的几条读正文；与 embedding 路径口径一致。
+    const scored: Array<{ path: string; score: number }> = [];
     for (const [path, documentVector] of this.vectors) {
       // 索引可能在设置收紧前建成；逐条再过一次门禁，宁可少不可漏。
       if (!this.isReachable(path)) continue;
       const score = this.cosine(documentVector, queryVector);
-      if (score <= 0) continue;
-      results.push({
+      if (score > 0) scored.push({ path, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const hits: SemanticHit[] = [];
+    for (const { path, score } of scored.slice(0, cap)) {
+      hits.push({
         path,
         score,
         snippet: await this.snippetFor(path, query),
@@ -329,7 +391,7 @@ export class SemanticIndex {
         matchSource: "tf-idf",
       });
     }
-    return results.sort((a, b) => b.score - a.score).slice(0, cap);
+    return hits;
   }
 
   private async snippetFor(path: string, query: string): Promise<string> {

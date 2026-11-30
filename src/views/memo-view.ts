@@ -173,6 +173,10 @@ export class MemoView extends ItemView {
         tagInput.value = "";
         this.walkId = memo.id;
         this.render();
+      }).catch((error: unknown) => {
+        new Notice(tf("速记写入失败：{error}", {
+          error: error instanceof Error ? error.message : String(error),
+        }));
       });
     };
     submit.onclick = doSubmit;
@@ -237,24 +241,45 @@ export class MemoView extends ItemView {
     }
   }
 
+  /** 粘贴图片：只接受常见位图且限制 10MB，失败要给用户提示而不是 unhandled rejection。 */
   private async attachImage(file: File | null): Promise<void> {
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    const extension = file.type.split("/")[1] || "png";
-    const name = `${Date.now()}.${extension}`;
-    const config = this.plugin.app.vault as unknown as {
-      getConfig?: (key: string) => string;
+    const types: Record<string, string> = {
+      "image/png": "png",
+      "image/jpeg": "jpg",
+      "image/gif": "gif",
+      "image/webp": "webp",
     };
-    const folder = normalizeFolder(config.getConfig?.("attachmentFolderPath") ?? "attachments");
-    await ensureFolder(this.plugin.app.vault, folder);
-    const path = folder ? `${folder}/${name}` : name;
-    await this.plugin.app.vault.createBinary(path, buffer);
-    const area = this.contentEl.querySelector<HTMLTextAreaElement>(".sd-memo-input");
-    if (area) {
-      area.value += ` ![[${name}]]`;
-      area.focus();
+    const extension = types[file.type.toLowerCase()];
+    if (!extension) {
+      new Notice(t("只支持 PNG / JPEG / GIF / WebP 图片"));
+      return;
     }
-    new Notice(t("图片已插入速记"));
+    if (file.size > 10 * 1024 * 1024) {
+      new Notice(t("图片超过 10MB，未插入"));
+      return;
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const name = `${Date.now()}.${extension}`;
+      const config = this.plugin.app.vault as unknown as {
+        getConfig?: (key: string) => string;
+      };
+      const folder = normalizeFolder(config.getConfig?.("attachmentFolderPath") ?? "attachments");
+      await ensureFolder(this.plugin.app.vault, folder);
+      const path = folder ? `${folder}/${name}` : name;
+      await this.plugin.app.vault.createBinary(path, buffer);
+      const area = this.contentEl.querySelector<HTMLTextAreaElement>(".sd-memo-input");
+      if (area) {
+        area.value += ` ![[${name}]]`;
+        area.focus();
+      }
+      new Notice(t("图片已插入速记"));
+    } catch (error) {
+      new Notice(tf("图片插入失败：{error}", {
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
   }
 
   private renderList(root: HTMLElement): void {
@@ -352,6 +377,10 @@ export class MemoView extends ItemView {
         void this.plugin.memos.edit(memo.id, area.value).then((updated) => {
           if (updated) this.render();
           else new Notice(t("内容为空，未保存"));
+        }).catch((error: unknown) => {
+          new Notice(tf("速记更新失败：{error}", {
+            error: error instanceof Error ? error.message : String(error),
+          }));
         });
       };
       cancel.onclick = () => this.render();
@@ -375,14 +404,18 @@ export class MemoView extends ItemView {
         t("删除这条速记？日记中对应的速记记录也会一并移除。")
       ).then((ok) => {
         if (!ok) return;
-        void this.plugin.memos.remove(memo.id).then(() => this.render());
+        void this.plugin.memos.remove(memo.id).then(() => this.render()).catch((error: unknown) => {
+          new Notice(tf("速记删除失败：{error}", {
+            error: error instanceof Error ? error.message : String(error),
+          }));
+        });
       });
     };
     if (!memo.tags.includes("to-agent") && !memo.converted) {
       actions.createEl("button", { text: t("转 Agent") }).onclick = () => {
         memo.tags.push("to-agent");
         this.plugin.store.scheduleSave();
-        void this.plugin.memos.syncTags(memo);
+        void this.plugin.memos.syncTags(memo).catch(() => new Notice(t("标签同步失败，日记未更新")));
         new Notice(t("已加入 Agent 待办"));
         this.render();
       };

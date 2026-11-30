@@ -908,10 +908,38 @@ test("TaskManager.listGrouped：一次全库扫描同时给出今日/遗留/Agen
     id: "m1", date: today, time: "10:00", text: "委派任务", tags: ["to-agent"], converted: false,
   });
   const groups = await ctx.tasks.listGrouped();
-  assert.deepEqual(groups.today.map((t) => t.text), ["今日", "已完成"]);
+  assert.deepEqual(groups.today.map((t) => t.text), ["今日"], "今日组在数据层过滤已完成项");
   assert.deepEqual(groups.overdue.map((t) => t.text), ["遗留"]);
+  assert.deepEqual(groups.unscheduled, []);
   assert.deepEqual(groups.agent.map((t) => t.text), ["委派任务"]);
   assert.equal((ctx.plugin as any).reads, 2, "两篇笔记各只读一次，而不是三次全库扫描");
+});
+
+test("待办：无日期的 #task 进「未安排」而非按文件创建时间逾期", async () => {
+  const ctx = fakeConfirmPlugin({}, { "项目/甲.md": "#task\n- [ ] 项目待办\n" });
+  const groups = await ctx.tasks.listGrouped();
+  assert.deepEqual(groups.overdue, []);
+  assert.deepEqual(groups.unscheduled.map((t) => t.text), ["项目待办"]);
+  assert.equal(groups.unscheduled[0].undated, true);
+});
+
+test("任务：行号漂移与非法行号不得误勾或假成功", async () => {
+  const ctx = fakeConfirmPlugin({}, { "daily/2026-11-30.md": "- [ ] 甲\n- [ ] 乙\n" });
+  const file = ctx.plugin.app.vault.getAbstractFileByPath("daily/2026-11-30.md") as any;
+  const original = "- [ ] 甲\n- [ ] 乙\n";
+  ctx.plugin.app.vault.cachedRead = async () => original;
+  ctx.plugin.app.vault.read = async () => original;
+  let current = original;
+  ctx.plugin.app.vault.process = async (_f: unknown, fn: (data: string) => string) => {
+    current = fn(current);
+    return current;
+  };
+  await assert.rejects(() => ctx.tasks.complete("daily/2026-11-30.md", 2, "甲"), /列表已变化/);
+  assert.equal(current, original, "复验失败时原文不变");
+  await assert.rejects(() => ctx.tasks.complete("daily/2026-11-30.md", 0), /行号必须为正整数/);
+  await ctx.tasks.complete("daily/2026-11-30.md", 1, "甲");
+  assert.match(current, /- \[x\] 甲/);
+  assert.ok(file);
 });
 
 test("待办来源：只扫日记与 #task 笔记，模板和知识笔记验收清单不进入待办", async () => {

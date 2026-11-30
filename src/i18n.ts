@@ -912,6 +912,42 @@ const EN: Record<string, string> = {
 
   // 阶段三 Task 15：embedding 回退诊断
   "Embedding 不可用，已回退 TF-IDF：{error}": "Embedding unavailable; fell back to TF-IDF: {error}",
+
+  // 评审补齐：此前漏译的键
+  "写入被拒绝：{path} 带有禁止访问的标签": "Write denied: {path} has a denied tag",
+  "待办已加入日记": "Task added to daily note",
+  "已驳回 {n} 条同源待审写入": "Rejected {n} pending writes from the same source",
+  "全部采纳后内容": "Content after approving all",
+  "点击插入标签": "Click to insert tag",
+  "令牌等同密码：一键配置会明文写入客户端配置（Windows 无法收紧文件权限），但一键备份与恢复副本不含令牌。":
+    "The token is like a password. One-click setup writes it in plaintext to client configs (Windows cannot tighten file permissions), but backups and recovery copies omit it.",
+  "HTTP 请求与 MCP 桥接都必须携带此令牌。令牌等同密码：一键配置会明文写入客户端配置（Windows 无法收紧文件权限），但一键备份与恢复副本不含令牌。":
+    "HTTP requests and the MCP bridge must carry this token. The token is like a password: one-click setup stores it in plaintext in client configs (Windows cannot tighten file permissions), but backups and recovery copies omit it.",
+  "允许外部协议写入速记": "Allow external protocol to add memos",
+  "允许网页通过 obsidian://sediment?action=memo&text= 写入，默认关闭；开启后单条最多 2000 字。":
+    "Allow web pages to write via obsidian://sediment?action=memo&text=. Off by default; max 2000 characters when enabled.",
+  "外部协议写入失败：{error}": "External protocol write failed: {error}",
+
+  // 评审修复 B 批：任务与速记边界文案
+  "日期无效，已按今天处理": "Invalid date; using today instead",
+  "行号必须为正整数": "Line number must be a positive integer",
+  "该行已不是待办，请刷新后重试": "That line is no longer a task; refresh and retry",
+  "列表已变化，请刷新后重试": "The list changed; refresh and retry",
+  "未安排": "Unscheduled",
+  "还有 {n} 条，展开全部": "{n} more · show all",
+  "收起待办": "Show fewer tasks",
+  "重试失败项（{n}）": "Retry failed items ({n})",
+  "不支持的日期占位符：{tokens}": "Unsupported date placeholder(s): {tokens}",
+  "速记写入失败：{error}": "Failed to save memo: {error}",
+  "只支持 PNG / JPEG / GIF / WebP 图片": "Only PNG / JPEG / GIF / WebP images are supported",
+  "图片超过 10MB，未插入": "Image exceeds 10 MB and was not inserted",
+  "图片插入失败：{error}": "Failed to insert image: {error}",
+  "速记更新失败：{error}": "Failed to update memo: {error}",
+  "速记删除失败：{error}": "Failed to delete memo: {error}",
+  "标签同步失败，日记未更新": "Tag sync failed; daily note was not updated",
+  "数据保留上限": "Data retention limits",
+  "为保证流畅，速记保留最近 2000 条，调用/审批记录各 500 条，快照 200 条；超出后旧记录会被丢弃。速记同时双写日记，可从日记找回。":
+    "To stay responsive, memos keep the latest 2000 entries, tool calls / review decisions 500 each, and snapshots 200. Older entries are dropped. Memos are also written into daily notes, so they can be recovered there.",
 };
 
 /** 取当前语言的文案；英文未收录时回退中文源串。 */

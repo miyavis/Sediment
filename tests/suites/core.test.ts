@@ -8,7 +8,7 @@ import path from "node:path";
 import net from "node:net";
 import { spawnSync } from "node:child_process";
 import { contentHash } from "../../src/utils/hash";
-import { configureAgent, configSnippet, isAgentConfigured, resolveBridgePath } from "../../src/agent/setup";
+import { configureAgent, configSnippet, isAgentConfigured, redactConfigBackup, resolveBridgePath } from "../../src/agent/setup";
 import * as setupNs from "../../src/agent/setup";
 import { BRIDGE_SOURCE } from "../../src/agent/bridge-source";
 import {
@@ -736,6 +736,16 @@ test("safeAgentPath：符号链接指向库外被拒绝（3.6）", () => {
   );
   // 无 getFullPath 的 adapter：跳过（交给 Obsidian 边界）。
   assert.doesNotThrow(() => assertNoExternalSymlink({}, "link.md", resolveReal));
+  // 新建文件本身不存在，但父目录软链到库外：检查最近的已存在祖先。
+  const realForAncestor = (p: string): string => {
+    if (p === "V:/vault/linked") return "V:/outside";
+    if (p === "V:/vault/linked/new.md") throw new Error("ENOENT");
+    return p;
+  };
+  assert.throws(
+    () => assertNoExternalSymlink(adapter, "linked/new.md", realForAncestor, (p) => p === "V:/vault/linked"),
+    (e: unknown) => e instanceof Error && e.message.includes("库外")
+  );
 });
 
 test("config-formats：removeTomlServer/removeYamlServer 精确移除目标段（F2）", () => {
@@ -1330,6 +1340,58 @@ test("Store.save：写失败退避重试，并发保存串行化不重叠", asyn
   await Promise.all([store.save(), store.save()]);
   assert.equal(maxInFlight, 1, "两次保存必须串行");
   assert.equal(calls, 4, "第一次写失败重试两次后成功，第二次一次成功");
+});
+
+test("Store.backupData：库内备份不写令牌，恢复副本同样脱敏", async () => {
+  const token = "SUPER-SECRET-BACKUP-TOKEN";
+  const { vault, written } = fakeVault();
+  const { plugin } = fakePluginWith(vault, {
+    version: 1,
+    days: {},
+    settings: { ...DEFAULT_SETTINGS, agentServerToken: token },
+  });
+  const store = new Store(plugin);
+  await store.load();
+  assert.equal(await store.backupData(true), 1);
+  const backup = written.find(([p]) => p.startsWith("Sediment/backups/") && p.endsWith(".json"));
+  assert.ok(backup, "备份文件已写入");
+  assert.ok(!backup![1].includes(token), "备份不得含令牌");
+  assert.match(backup![1], /"settings"/, "其它设置仍保留");
+});
+
+test("Store.restoreDataBackup：恢复数据域但保留当前令牌与设置", async () => {
+  const backupName = "data-2026-11-20-0800.json";
+  const backupPath = `Sediment/backups/${backupName}`;
+  const { vault, written } = fakeVault([{ path: backupPath }]);
+  written.push([backupPath, JSON.stringify({
+    version: 1,
+    days: { "2026-11-20": { wordsAdded: 77 } },
+    settings: { ...DEFAULT_SETTINGS, agentServerToken: "OLD-TOKEN", agentAllowDelete: true },
+  })]);
+  const { plugin, saved } = fakePluginWith(vault, {
+    version: 1,
+    days: {},
+    settings: { ...DEFAULT_SETTINGS, agentServerToken: "CURRENT-TOKEN", agentAllowDelete: false },
+  });
+  const store = new Store(plugin);
+  await store.load();
+  const result = await store.restoreDataBackup(backupName);
+  assert.equal(result.recovery, "saved");
+  const copy = written.find(([p]) => p === result.recoveryPath);
+  assert.ok(copy && !copy[1].includes("CURRENT-TOKEN"), "恢复副本也不含令牌");
+  const restored = saved[saved.length - 1] as { settings: { agentServerToken: string; agentAllowDelete: boolean } };
+  assert.equal(restored.settings.agentServerToken, "CURRENT-TOKEN");
+  assert.equal(restored.settings.agentAllowDelete, false, "旧备份的权限不得覆盖当前设置");
+  assert.equal(store.getDay("2026-11-20").wordsAdded, 77);
+});
+
+test("redactConfigBackup：JSON / TOML / YAML 备份均移除 SEDIMENT_TOKEN", () => {
+  assert.doesNotMatch(
+    redactConfigBackup('{"env": {"SEDIMENT_TOKEN": "abc12345"}}'),
+    /abc12345/
+  );
+  assert.doesNotMatch(redactConfigBackup('SEDIMENT_TOKEN = "abc12345"'), /abc12345/);
+  assert.doesNotMatch(redactConfigBackup("SEDIMENT_TOKEN: abc12345"), /abc12345/);
 });
 
 test("Store.listDataBackups：只列备份目录内 data 快照，按时间倒序", async () => {

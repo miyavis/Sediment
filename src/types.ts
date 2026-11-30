@@ -267,6 +267,8 @@ export interface SedimentSettings {
   focusTrackingEnabled: boolean;
   /** Agent HTTP API / MCP 访问令牌 */
   agentServerToken: string;
+  /** 允许 obsidian://sediment?action=memo 从外部写入速记；默认关闭 */
+  enableProtocolMemo: boolean;
 }
 
 /** 一次专注会话记录（番茄钟完成时写入，实测口径）。 */
@@ -401,6 +403,7 @@ export const DEFAULT_SETTINGS: SedimentSettings = {
   settingsDetail: "simple",
   focusTrackingEnabled: true,
   agentServerToken: "",
+  enableProtocolMemo: false,
 };
 
 export function createEmptyDay(): DayRecord {

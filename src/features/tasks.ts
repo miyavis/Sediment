@@ -1,7 +1,8 @@
 import { TFile } from "obsidian";
+import { t } from "../i18n";
 import type { SedimentPlugin } from "../main";
 import { dailyNotePath, dateKey } from "../utils/dates";
-import { ensureFolder, normalizeFolder } from "../utils/vault";
+import { ensureFolder, ensureParentFolder, normalizeFolder } from "../utils/vault";
 
 export interface TaskItem {
   path: string;
@@ -11,6 +12,8 @@ export interface TaskItem {
   checked: boolean;
   /** 缩进层级：0=顶层，1=子项（父项下挂），2=更深。用于前端分层展示。 */
   depth: number;
+  /** 路径中没有日期（如项目笔记里的 #task）：不按文件创建时间制造假逾期。 */
+  undated?: boolean;
   /** Agent 任务：来源复选框与速记 id */
   sourcePath?: string;
   sourceLine?: number;
@@ -40,12 +43,39 @@ export function toggleCheckboxLine(line: string): string {
 
 /** 扫描 vault 里的 Obsidian 原生待办，不另存一份数据。 */
 export class TaskManager {
+  /** 按路径 + mtime 缓存扫描结果：同一页签多次 list/listGrouped 不再重复 cachedRead。 */
+  private scanCache = new Map<string, { mtime: number; items: TaskItem[] }>();
+
   constructor(private plugin: SedimentPlugin) {}
 
-  private dateOf(file: TFile): string {
+  /** 文件变更后失效单条缓存；无路径时清空。 */
+  invalidate(path?: string): void {
+    if (path) this.scanCache.delete(path);
+    else this.scanCache.clear();
+  }
+
+  /** 先用 metadataCache 过滤非日记笔记，命中 #task/#todo 标签才读正文。 */
+  private mayContainTasks(path: string, dailyFolder: string): boolean {
+    if (inFolder(path, dailyFolder)) return true;
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) return false;
+    const metadata = this.plugin.app.metadataCache as
+      | { getFileCache?: (file: TFile) => { tags?: Array<{ tag?: string }>; frontmatter?: { tags?: unknown } } | null }
+      | undefined;
+    const cache = metadata?.getFileCache?.(file);
+    if (!metadata?.getFileCache || !cache) return true; // 元数据不可用/未就绪时宁可多读，不漏任务。
+    const tags = [
+      ...(cache.tags ?? []).map((item) => String(item.tag ?? "")),
+      ...(Array.isArray(cache.frontmatter?.tags) ? cache.frontmatter.tags.map(String) : []),
+    ];
+    return tags.some((tag) => TASK_TAG.test(tag.startsWith("#") ? tag : `#${tag}`));
+  }
+
+  private dateOf(file: TFile): { date: string; undated: boolean } {
     const match = file.path.match(/(\d{4}-\d{2}-\d{2})/);
-    if (match) return match[1];
-    return dateKey(new Date(file.stat.ctime));
+    if (match) return { date: match[1], undated: false };
+    // 没有日期的笔记（项目笔记里的 #task）不按创建时间算「逾期」，进入「未安排」组。
+    return { date: dateKey(new Date(file.stat.ctime)), undated: true };
   }
 
   /** 日记目录是默认任务源；其它笔记只有显式写 #task / #todo 才扫描。 */
@@ -77,38 +107,61 @@ export class TaskManager {
     const result: TaskItem[] = [];
     for (const file of this.plugin.app.vault.getMarkdownFiles()) {
       if (opts.accessible && !opts.accessible(file.path)) continue;
-      const text = await this.plugin.app.vault.cachedRead(file);
-      if (!this.isTaskSource(file.path, text, dailyFolder)) continue;
-      const date = this.dateOf(file);
-      const lines = text.split("\n");
-      for (let index = 0; index < lines.length; index += 1) {
-        const match = lines[index].match(CHECKBOX);
-        if (!match) continue;
-        // 缩进层级：Tab 或每 4 个空格算一级（Obsidian 原生列表缩进）。
-        const prefix = match[1];
-        const depth = prefix.split("").reduce((n, ch) => n + (ch === "\t" ? 4 : 1), 0) / 4 | 0;
-        result.push({
-          path: file.path,
-          line: index + 1,
-          text: match[3].trim(),
-          date,
-          checked: match[2].toLowerCase() === "x",
-          depth,
-        });
+      let items = this.scanCache.get(file.path)?.items;
+      if (!items || this.scanCache.get(file.path)?.mtime !== file.stat.mtime) {
+        if (!this.mayContainTasks(file.path, dailyFolder)) {
+          this.scanCache.delete(file.path);
+          continue;
+        }
+        const text = await this.plugin.app.vault.cachedRead(file);
+        if (!this.isTaskSource(file.path, text, dailyFolder)) {
+          this.scanCache.delete(file.path);
+          continue;
+        }
+        const { date, undated } = this.dateOf(file);
+        items = [];
+        const lines = text.split("\n");
+        for (let index = 0; index < lines.length; index += 1) {
+          const match = lines[index].match(CHECKBOX);
+          if (!match) continue;
+          // 缩进层级：Tab 或每 4 个空格算一级（Obsidian 原生列表缩进）。
+          const prefix = match[1];
+          const depth = prefix.split("").reduce((n, ch) => n + (ch === "\t" ? 4 : 1), 0) / 4 | 0;
+          items.push({
+            path: file.path,
+            line: index + 1,
+            text: match[3].trim(),
+            date,
+            undated,
+            checked: match[2].toLowerCase() === "x",
+            depth,
+          });
+        }
+        this.scanCache.set(file.path, { mtime: file.stat.mtime, items });
       }
+      result.push(...items);
     }
     return result;
   }
 
-  /** 今日/遗留/未来/Agent 四组一次扫描完成（今日页渲染专用）。 */
-  async listGrouped(opts: TaskReadOptions = {}): Promise<{ today: TaskItem[]; overdue: TaskItem[]; future: TaskItem[]; agent: TaskItem[] }> {
+  /** 今日/遗留/未来/未安排/Agent 五组一次扫描完成（今日页渲染专用）。
+   *  今日组在数据层过滤已完成项，调用方不必各自再 filter。 */
+  async listGrouped(opts: TaskReadOptions = {}): Promise<{
+    today: TaskItem[];
+    overdue: TaskItem[];
+    future: TaskItem[];
+    unscheduled: TaskItem[];
+    agent: TaskItem[];
+  }> {
     const all = await this.scanFileTasks(opts);
     const today = dateKey(new Date());
     return {
-      today: all.filter((task) => task.date === today),
-      overdue: all.filter((task) => !task.checked && task.date < today),
+      today: all.filter((task) => !task.checked && !task.undated && task.date === today),
+      overdue: all.filter((task) => !task.checked && !task.undated && task.date < today),
       // 未来待办（如「12-01 15:00 做某事」）也提前可见，不再要等到那天才出现。
-      future: all.filter((task) => !task.checked && task.date > today),
+      future: all.filter((task) => !task.checked && !task.undated && task.date > today),
+      // 项目笔记里写 #task 但没有日期的任务：既不是逾期也不是未来。
+      unscheduled: all.filter((task) => !task.checked && task.undated),
       agent: this.agentTasks(),
     };
   }
@@ -122,14 +175,22 @@ export class TaskManager {
     return all;
   }
 
-  async complete(path: string, line: number): Promise<void> {
+  /** 勾选待办。expectedText 来自扫描结果：落盘前复验该行，避免行号漂移勾错行/假成功。 */
+  async complete(path: string, line: number, expectedText?: string): Promise<void> {
+    if (!Number.isInteger(line) || line < 1) throw new Error(t("行号必须为正整数"));
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) throw new Error(`笔记不存在：${path}`);
     await this.plugin.app.vault.process(file, (data) => {
       const lines = data.split("\n");
       const index = line - 1;
       if (index < 0 || index >= lines.length) throw new Error(`行号超出范围：${line}`);
-      lines[index] = toggleCheckboxLine(lines[index]);
+      const target = lines[index];
+      if (!CHECKBOX.test(target)) throw new Error(t("该行已不是待办，请刷新后重试"));
+      if (expectedText !== undefined && target.match(CHECKBOX)![3].trim() !== expectedText.trim()) {
+        // 返回原文：vault.process 不会写盘，调用方据此提示用户刷新。
+        throw new Error(t("列表已变化，请刷新后重试"));
+      }
+      lines[index] = toggleCheckboxLine(target);
       return lines.join("\n");
     });
   }
@@ -158,6 +219,8 @@ export class TaskManager {
     const today = dateKey(date);
     const path = dailyNotePath(settings, date);
     await ensureFolder(this.plugin.app.vault, folder);
+    // dailyNoteFormat 可能含 `/`，父目录不止 dailyNoteFolder 一层。
+    await ensureParentFolder(this.plugin.app.vault, path);
     const existing = this.plugin.app.vault.getAbstractFileByPath(path);
     const file =
       existing instanceof TFile

@@ -197,6 +197,14 @@ export class AgentServer {
         const parsed = Number(value);
         return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
       };
+      // 行号非法直接 400，不能让 NaN 流到 process() 触发 500。
+      const taskLine = (value: unknown): number => {
+        const parsed = Number(value);
+        if (!Number.isInteger(parsed) || parsed < 1) {
+          throw new ApiError("INVALID_LINE", "行号必须为正整数", 400);
+        }
+        return parsed;
+      };
       const agent = str(query.get("agent"), "") || String(request.headers["x-agent"] ?? "");
       // revert 请求体只有 snapshotId，用它作审计路径占位，避免审计行 path 为空（3.4）。
       const loggedPath =
@@ -342,10 +350,10 @@ export class AgentServer {
           this.json(response, 200, await api.listTasks(str(query.get("scope"), "all")));
           return;
         case "POST /tasks/complete":
-          this.json(response, 200, await api.completeTask(str(body.path as string), Number(body.line), false, writeMeta));
+          this.json(response, 200, await api.completeTask(str(body.path as string), taskLine(body.line), false, writeMeta));
           return;
         case "POST /tasks/delegate":
-          this.json(response, 200, await api.delegateTask(str(body.path as string), Number(body.line), false, writeMeta));
+          this.json(response, 200, await api.delegateTask(str(body.path as string), taskLine(body.line), false, writeMeta));
           return;
         case "POST /tasks/snapshot":
           this.json(response, 200, await api.snapshotTasks(false, writeMeta));

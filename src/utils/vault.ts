@@ -52,6 +52,12 @@ export async function ensureFolder(vault: Vault, path: string): Promise<void> {
   }
 }
 
+/** 创建文件所在目录：支持 dailyNoteFormat 含 `/` 的多级日期路径。 */
+export async function ensureParentFolder(vault: Vault, filePath: string): Promise<void> {
+  const index = filePath.lastIndexOf("/");
+  if (index > 0) await ensureFolder(vault, filePath.slice(0, index));
+}
+
 /** metadataCache.frontmatter 的类型是 any；只接受对象，否则视为无 frontmatter。 */
 export function frontmatterOf(cache: { frontmatter?: unknown } | null | undefined): Record<string, unknown> | undefined {
   const value = cache?.frontmatter;

@@ -61,17 +61,21 @@ function auditEmptyCard(root: HTMLElement, title: string, message: string): void
   card.createDiv({ cls: "sd-card-sub", text: message });
 }
 
+/** 批量采纳失败项，渲染时提供「重试失败项」入口。 */
+const failedBatch = new WeakMap<DashboardView, string[]>();
+
 /** 批量采纳同源待审写入：按时间升序依次采纳，同源 patch 的基线会自动 rebase。 */
 async function approvePendingBatch(view: DashboardView, ids: string[]): Promise<void> {
   try {
     const result = await view.plugin.agentApi.approvePendingBatch(ids);
-    new Notice(
-      t(result.failed.length === 0
-        ? "同源待审写入已全部采纳"
-        : "批量采纳完成：{ok} 条成功，{fail} 条失败（锚点已变化，需驳回重发）")
-        .replace("{ok}", String(result.approved.length))
-        .replace("{fail}", String(result.failed.length))
-    );
+    if (result.failed.length === 0) failedBatch.delete(view);
+    else failedBatch.set(view, result.failed.map((item) => item.id));
+    new Notice(result.failed.length === 0
+      ? t("同源待审写入已全部采纳")
+      : tf("批量采纳完成：{ok} 条成功，{fail} 条失败（锚点已变化，需驳回重发）", {
+          ok: result.approved.length,
+          fail: result.failed.length,
+        }));
   } catch (error) {
     new Notice(error instanceof Error ? error.message : String(error));
   }
@@ -103,7 +107,8 @@ async function rejectPendingBatch(view: DashboardView, ids: string[]): Promise<v
     let ok = 0;
     for (const id of ids) {
       try {
-        await rejectPendingWrite(view, id);
+        // 批量期间静默：N 条驳回只渲染一次、只弹一次提示。
+        await rejectPendingWrite(view, id, true);
         ok += 1;
       } catch {
         // 某条已被处理（采纳/驳回）则跳过，其余继续。
@@ -142,6 +147,13 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   card.createDiv({ cls: "sd-card-sub", text: t("「确认后写入」档下，Agent 的写操作挂起在这里，采纳后才真正落盘；驳回则丢弃。") });
   card.createDiv({ cls: "sd-card-sub", text: t("文件若在挂起后被修改，采纳会因版本冲突失败；可驳回后让 Agent 重发。") });
   card.createDiv({ cls: "sd-card-sub", text: t("失效项（目标被删除/移动）只能驳回，让 Agent 重发。") });
+  const retryIds = (failedBatch.get(view) ?? []).filter((id) => pending.some((item) => item.id === id && !item.stale));
+  if (retryIds.length > 0) {
+    card.createEl("button", {
+      cls: "sd-retry-batch",
+      text: tf("重试失败项（{n}）", { n: retryIds.length }),
+    }).onclick = () => void approvePendingBatch(view, retryIds);
+  }
   const list = card.createDiv({ cls: "sd-feed-list" });
   const collapsed = sourceCollapsed.get(view) ?? new Set<string>();
   // 同源组只渲染一次组头：组头带折叠、合并预览、全部采纳；展开后才列子项。
@@ -287,14 +299,14 @@ async function approvePendingWrite(view: DashboardView, id: string): Promise<voi
   view.render();
 }
 
-async function rejectPendingWrite(view: DashboardView, id: string): Promise<void> {
+async function rejectPendingWrite(view: DashboardView, id: string, silent = false): Promise<void> {
   try {
     view.plugin.agentApi.rejectPendingWrite(id);
-    new Notice(t("已驳回，未写入任何内容"));
+    if (!silent) new Notice(t("已驳回，未写入任何内容"));
   } catch (error) {
-    new Notice(error instanceof Error ? error.message : String(error));
+    if (!silent) new Notice(error instanceof Error ? error.message : String(error));
   }
-  view.render();
+  if (!silent) view.render();
 }
 
 /** 来源未登记：知识目录内没有 source 属性的笔记（绕过 MCP 直写/手动新建的中性呈现）。 */

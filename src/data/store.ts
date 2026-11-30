@@ -43,6 +43,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+/**
+ * 写到库内普通目录前剥离凭据：备份/恢复副本会被 Obsidian Sync / iCloud / Git 同步，
+ * 不能把 agentServerToken 一起带出去。深拷贝避免影响内存态与正在保存的对象。
+ */
+function withoutSecrets<T>(value: T): T {
+  if (!isRecord(value)) return value;
+  const clone = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  const settings = clone.settings;
+  if (isRecord(settings)) delete settings.agentServerToken;
+  return clone as T;
+}
+
 function isStr(value: unknown): value is string {
   return typeof value === "string";
 }
@@ -195,7 +207,7 @@ export class Store {
       await ensureFolder(this.plugin.app.vault, recoveryDir);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const path = `${recoveryDir}/data-${stamp}.json`;
-      await adapter.write(path, JSON.stringify(raw, null, 2));
+      await adapter.write(path, JSON.stringify(withoutSecrets(raw), null, 2));
       return path;
     } catch (error) {
       logError(this, "恢复副本创建失败", error);
@@ -415,7 +427,8 @@ export class Store {
     // 毫秒 + 随机后缀：并发/同分钟内多次备份不写同名文件，避免互相覆盖。
     const stamp = `${dateKey(date)}-${String(date.getHours()).padStart(2, "0")}${String(date.getMinutes()).padStart(2, "0")}${String(date.getSeconds()).padStart(2, "0")}-${String(date.getMilliseconds()).padStart(3, "0")}-${Math.random().toString(36).slice(2, 6)}`;
     const path = folder ? `${folder}/data-${stamp}.json` : `data-${stamp}.json`;
-    await this.plugin.app.vault.adapter.write(path, JSON.stringify(data, null, 2));
+    // 备份写在库内普通目录（可能随同步外发），移除令牌；恢复时回填当前令牌。
+    await this.plugin.app.vault.adapter.write(path, JSON.stringify(withoutSecrets(data), null, 2));
     this.lastBackupAt = now;
 
     // 备份目录为库根目录（或空串）时只备份不清理，避免误删用户自有的 data-*.json 文件。
@@ -483,7 +496,13 @@ export class Store {
       recoveryPath = await this.preserveRecoveryCopy(currentRaw);
       recovery = recoveryPath ? "saved" : "failed";
     }
-    await this.plugin.saveData({ ...candidate, version: 1 });
+    // 只恢复数据域：settings（权限、白名单、目录、端口、令牌）保留当前值，
+    // 否则修统计会把旧权限/旧令牌一起回滚，令牌也会被备份里的空值覆盖成 401。
+    await this.plugin.saveData({
+      ...candidate,
+      version: 1,
+      settings: { ...this.data.settings, agentServerToken: this.data.settings.agentServerToken },
+    });
     this.persistenceBlocked = false;
     this.migrationWarning = null;
     this.recoveryCopyPath = null;

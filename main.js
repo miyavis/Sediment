@@ -71,6 +71,10 @@ async function ensureFolder(vault, path) {
     }
   }
 }
+async function ensureParentFolder(vault, filePath) {
+  const index = filePath.lastIndexOf("/");
+  if (index > 0) await ensureFolder(vault, filePath.slice(0, index));
+}
 function frontmatterOf(cache) {
   const value = cache == null ? void 0 : cache.frontmatter;
   return value && typeof value === "object" ? value : void 0;
@@ -1009,7 +1013,37 @@ var EN = {
   "\u9700\u5148 ollama pull\uFF0C\u4F8B\u5982 bge-m3\u3002\u66F4\u6362\u6A21\u578B\u4F1A\u91CD\u5EFA\u5411\u91CF\u3002": "Pull it first (e.g. ollama pull bge-m3). Changing the model rebuilds vectors.",
   "Embedding \u53EA\u53D1\u6587\u672C\u5230\u672C\u673A Ollama\uFF0C\u4E0D\u8BBF\u95EE\u5916\u7F51\uFF1B\u5173\u95ED\u5373\u56DE\u5230\u96F6\u4F9D\u8D56 TF-IDF\u3002": "Embedding only sends text to your local Ollama, never to the internet; turn it off to return to dependency-free TF-IDF.",
   // 阶段三 Task 15：embedding 回退诊断
-  "Embedding \u4E0D\u53EF\u7528\uFF0C\u5DF2\u56DE\u9000 TF-IDF\uFF1A{error}": "Embedding unavailable; fell back to TF-IDF: {error}"
+  "Embedding \u4E0D\u53EF\u7528\uFF0C\u5DF2\u56DE\u9000 TF-IDF\uFF1A{error}": "Embedding unavailable; fell back to TF-IDF: {error}",
+  // 评审补齐：此前漏译的键
+  "\u5199\u5165\u88AB\u62D2\u7EDD\uFF1A{path} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E": "Write denied: {path} has a denied tag",
+  "\u5F85\u529E\u5DF2\u52A0\u5165\u65E5\u8BB0": "Task added to daily note",
+  "\u5DF2\u9A73\u56DE {n} \u6761\u540C\u6E90\u5F85\u5BA1\u5199\u5165": "Rejected {n} pending writes from the same source",
+  "\u5168\u90E8\u91C7\u7EB3\u540E\u5185\u5BB9": "Content after approving all",
+  "\u70B9\u51FB\u63D2\u5165\u6807\u7B7E": "Click to insert tag",
+  "\u4EE4\u724C\u7B49\u540C\u5BC6\u7801\uFF1A\u4E00\u952E\u914D\u7F6E\u4F1A\u660E\u6587\u5199\u5165\u5BA2\u6237\u7AEF\u914D\u7F6E\uFF08Windows \u65E0\u6CD5\u6536\u7D27\u6587\u4EF6\u6743\u9650\uFF09\uFF0C\u4F46\u4E00\u952E\u5907\u4EFD\u4E0E\u6062\u590D\u526F\u672C\u4E0D\u542B\u4EE4\u724C\u3002": "The token is like a password. One-click setup writes it in plaintext to client configs (Windows cannot tighten file permissions), but backups and recovery copies omit it.",
+  "HTTP \u8BF7\u6C42\u4E0E MCP \u6865\u63A5\u90FD\u5FC5\u987B\u643A\u5E26\u6B64\u4EE4\u724C\u3002\u4EE4\u724C\u7B49\u540C\u5BC6\u7801\uFF1A\u4E00\u952E\u914D\u7F6E\u4F1A\u660E\u6587\u5199\u5165\u5BA2\u6237\u7AEF\u914D\u7F6E\uFF08Windows \u65E0\u6CD5\u6536\u7D27\u6587\u4EF6\u6743\u9650\uFF09\uFF0C\u4F46\u4E00\u952E\u5907\u4EFD\u4E0E\u6062\u590D\u526F\u672C\u4E0D\u542B\u4EE4\u724C\u3002": "HTTP requests and the MCP bridge must carry this token. The token is like a password: one-click setup stores it in plaintext in client configs (Windows cannot tighten file permissions), but backups and recovery copies omit it.",
+  "\u5141\u8BB8\u5916\u90E8\u534F\u8BAE\u5199\u5165\u901F\u8BB0": "Allow external protocol to add memos",
+  "\u5141\u8BB8\u7F51\u9875\u901A\u8FC7 obsidian://sediment?action=memo&text= \u5199\u5165\uFF0C\u9ED8\u8BA4\u5173\u95ED\uFF1B\u5F00\u542F\u540E\u5355\u6761\u6700\u591A 2000 \u5B57\u3002": "Allow web pages to write via obsidian://sediment?action=memo&text=. Off by default; max 2000 characters when enabled.",
+  "\u5916\u90E8\u534F\u8BAE\u5199\u5165\u5931\u8D25\uFF1A{error}": "External protocol write failed: {error}",
+  // 评审修复 B 批：任务与速记边界文案
+  "\u65E5\u671F\u65E0\u6548\uFF0C\u5DF2\u6309\u4ECA\u5929\u5904\u7406": "Invalid date; using today instead",
+  "\u884C\u53F7\u5FC5\u987B\u4E3A\u6B63\u6574\u6570": "Line number must be a positive integer",
+  "\u8BE5\u884C\u5DF2\u4E0D\u662F\u5F85\u529E\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5": "That line is no longer a task; refresh and retry",
+  "\u5217\u8868\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5": "The list changed; refresh and retry",
+  "\u672A\u5B89\u6392": "Unscheduled",
+  "\u8FD8\u6709 {n} \u6761\uFF0C\u5C55\u5F00\u5168\u90E8": "{n} more \xB7 show all",
+  "\u6536\u8D77\u5F85\u529E": "Show fewer tasks",
+  "\u91CD\u8BD5\u5931\u8D25\u9879\uFF08{n}\uFF09": "Retry failed items ({n})",
+  "\u4E0D\u652F\u6301\u7684\u65E5\u671F\u5360\u4F4D\u7B26\uFF1A{tokens}": "Unsupported date placeholder(s): {tokens}",
+  "\u901F\u8BB0\u5199\u5165\u5931\u8D25\uFF1A{error}": "Failed to save memo: {error}",
+  "\u53EA\u652F\u6301 PNG / JPEG / GIF / WebP \u56FE\u7247": "Only PNG / JPEG / GIF / WebP images are supported",
+  "\u56FE\u7247\u8D85\u8FC7 10MB\uFF0C\u672A\u63D2\u5165": "Image exceeds 10 MB and was not inserted",
+  "\u56FE\u7247\u63D2\u5165\u5931\u8D25\uFF1A{error}": "Failed to insert image: {error}",
+  "\u901F\u8BB0\u66F4\u65B0\u5931\u8D25\uFF1A{error}": "Failed to update memo: {error}",
+  "\u901F\u8BB0\u5220\u9664\u5931\u8D25\uFF1A{error}": "Failed to delete memo: {error}",
+  "\u6807\u7B7E\u540C\u6B65\u5931\u8D25\uFF0C\u65E5\u8BB0\u672A\u66F4\u65B0": "Tag sync failed; daily note was not updated",
+  "\u6570\u636E\u4FDD\u7559\u4E0A\u9650": "Data retention limits",
+  "\u4E3A\u4FDD\u8BC1\u6D41\u7545\uFF0C\u901F\u8BB0\u4FDD\u7559\u6700\u8FD1 2000 \u6761\uFF0C\u8C03\u7528/\u5BA1\u6279\u8BB0\u5F55\u5404 500 \u6761\uFF0C\u5FEB\u7167 200 \u6761\uFF1B\u8D85\u51FA\u540E\u65E7\u8BB0\u5F55\u4F1A\u88AB\u4E22\u5F03\u3002\u901F\u8BB0\u540C\u65F6\u53CC\u5199\u65E5\u8BB0\uFF0C\u53EF\u4ECE\u65E5\u8BB0\u627E\u56DE\u3002": "To stay responsive, memos keep the latest 2000 entries, tool calls / review decisions 500 each, and snapshots 200. Older entries are dropped. Memos are also written into daily notes, so they can be recovered there."
 };
 function t(zh) {
   var _a2;
@@ -1410,6 +1444,16 @@ function parseKey(key) {
   const [y, m, d] = key.split("-").map(Number);
   return new Date(y, (m || 1) - 1, d || 1);
 }
+function isValidDateKey(key) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
 function addDays(d, n) {
   const r = new Date(d);
   r.setDate(r.getDate() + n);
@@ -1506,18 +1550,40 @@ var Tracker = class {
     this.pendingAgent = /* @__PURE__ */ new Map();
     this.modifyTimers = /* @__PURE__ */ new Map();
     this.ready = false;
+    /** 等待基线预取完成；非阻塞启动时 modify 事件会先等它再计算 diff。 */
+    this.baselineReady = Promise.resolve();
     this.startedAt = this.clock.now();
   }
   async start() {
+    this.registerEvents();
+    await this.snapshotBaseline();
+  }
+  /** 插件 onload 用：不 await 全库快照，先注册事件让启动更快。 */
+  startDeferred() {
+    this.registerEvents();
+    this.baselineReady = this.snapshotBaseline();
+  }
+  /** 并发 4 路预取基线，避免大库冷启动时逐个 cachedRead 阻塞。 */
+  async snapshotBaseline() {
     var _a2;
     const vault = this.plugin.app.vault;
-    for (const file of vault.getMarkdownFiles()) {
-      this.baseline.set(file.path, await this.snapshot(file));
-    }
+    const queue = [...vault.getMarkdownFiles()];
+    const worker = async () => {
+      while (queue.length > 0) {
+        const file = queue.shift();
+        if (!file || this.baseline.has(file.path)) continue;
+        this.baseline.set(file.path, await this.snapshot(file));
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
     const today = this.store.todayKey();
     for (const path of (_a2 = this.store.data.editSessions[today]) != null ? _a2 : []) {
       this.countedSessions.add(`${today}|${path}`);
     }
+    this.ready = true;
+  }
+  registerEvents() {
+    const vault = this.plugin.app.vault;
     this.plugin.registerEvent(
       vault.on("create", (file) => {
         if (file instanceof import_obsidian.TFile) void this.onCreate(file);
@@ -1564,7 +1630,6 @@ var Tracker = class {
         }
       })
     );
-    this.ready = true;
   }
   /** 停用插件时清理未执行的去抖修改任务与待结算的 Agent 窗口。 */
   stop() {
@@ -1584,7 +1649,7 @@ var Tracker = class {
     if (previous !== void 0) this.clock.clearTimeout(previous);
     const timer = this.clock.setTimeout(() => {
       this.modifyTimers.delete(file.path);
-      void this.onModify(file);
+      void this.baselineReady.then(() => this.onModify(file));
     }, 120);
     this.modifyTimers.set(file.path, timer);
   }
@@ -2750,11 +2815,36 @@ function toggleCheckboxLine(line) {
 var TaskManager = class {
   constructor(plugin) {
     this.plugin = plugin;
+    /** 按路径 + mtime 缓存扫描结果：同一页签多次 list/listGrouped 不再重复 cachedRead。 */
+    this.scanCache = /* @__PURE__ */ new Map();
+  }
+  /** 文件变更后失效单条缓存；无路径时清空。 */
+  invalidate(path) {
+    if (path) this.scanCache.delete(path);
+    else this.scanCache.clear();
+  }
+  /** 先用 metadataCache 过滤非日记笔记，命中 #task/#todo 标签才读正文。 */
+  mayContainTasks(path, dailyFolder) {
+    var _a2, _b, _c;
+    if (inFolder(path, dailyFolder)) return true;
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof import_obsidian6.TFile)) return false;
+    const metadata = this.plugin.app.metadataCache;
+    const cache = (_a2 = metadata == null ? void 0 : metadata.getFileCache) == null ? void 0 : _a2.call(metadata, file);
+    if (!(metadata == null ? void 0 : metadata.getFileCache) || !cache) return true;
+    const tags = [
+      ...((_b = cache.tags) != null ? _b : []).map((item) => {
+        var _a3;
+        return String((_a3 = item.tag) != null ? _a3 : "");
+      }),
+      ...Array.isArray((_c = cache.frontmatter) == null ? void 0 : _c.tags) ? cache.frontmatter.tags.map(String) : []
+    ];
+    return tags.some((tag) => TASK_TAG.test(tag.startsWith("#") ? tag : `#${tag}`));
   }
   dateOf(file) {
     const match = file.path.match(/(\d{4}-\d{2}-\d{2})/);
-    if (match) return match[1];
-    return dateKey(new Date(file.stat.ctime));
+    if (match) return { date: match[1], undated: false };
+    return { date: dateKey(new Date(file.stat.ctime)), undated: true };
   }
   /** 日记目录是默认任务源；其它笔记只有显式写 #task / #todo 才扫描。 */
   isTaskSource(path, text, dailyFolder) {
@@ -2777,40 +2867,58 @@ var TaskManager = class {
   }
   /** 单次全库扫描：拿到所有原生复选框，后续按作用域分组，避免同一页签重复读库。 */
   async scanFileTasks(opts) {
+    var _a2, _b;
     const dailyFolder = normalizeFolder(this.plugin.store.settings.dailyNoteFolder);
     const result = [];
     for (const file of this.plugin.app.vault.getMarkdownFiles()) {
       if (opts.accessible && !opts.accessible(file.path)) continue;
-      const text = await this.plugin.app.vault.cachedRead(file);
-      if (!this.isTaskSource(file.path, text, dailyFolder)) continue;
-      const date = this.dateOf(file);
-      const lines = text.split("\n");
-      for (let index = 0; index < lines.length; index += 1) {
-        const match = lines[index].match(CHECKBOX);
-        if (!match) continue;
-        const prefix = match[1];
-        const depth = prefix.split("").reduce((n, ch) => n + (ch === "	" ? 4 : 1), 0) / 4 | 0;
-        result.push({
-          path: file.path,
-          line: index + 1,
-          text: match[3].trim(),
-          date,
-          checked: match[2].toLowerCase() === "x",
-          depth
-        });
+      let items = (_a2 = this.scanCache.get(file.path)) == null ? void 0 : _a2.items;
+      if (!items || ((_b = this.scanCache.get(file.path)) == null ? void 0 : _b.mtime) !== file.stat.mtime) {
+        if (!this.mayContainTasks(file.path, dailyFolder)) {
+          this.scanCache.delete(file.path);
+          continue;
+        }
+        const text = await this.plugin.app.vault.cachedRead(file);
+        if (!this.isTaskSource(file.path, text, dailyFolder)) {
+          this.scanCache.delete(file.path);
+          continue;
+        }
+        const { date, undated } = this.dateOf(file);
+        items = [];
+        const lines = text.split("\n");
+        for (let index = 0; index < lines.length; index += 1) {
+          const match = lines[index].match(CHECKBOX);
+          if (!match) continue;
+          const prefix = match[1];
+          const depth = prefix.split("").reduce((n, ch) => n + (ch === "	" ? 4 : 1), 0) / 4 | 0;
+          items.push({
+            path: file.path,
+            line: index + 1,
+            text: match[3].trim(),
+            date,
+            undated,
+            checked: match[2].toLowerCase() === "x",
+            depth
+          });
+        }
+        this.scanCache.set(file.path, { mtime: file.stat.mtime, items });
       }
+      result.push(...items);
     }
     return result;
   }
-  /** 今日/遗留/未来/Agent 四组一次扫描完成（今日页渲染专用）。 */
+  /** 今日/遗留/未来/未安排/Agent 五组一次扫描完成（今日页渲染专用）。
+   *  今日组在数据层过滤已完成项，调用方不必各自再 filter。 */
   async listGrouped(opts = {}) {
     const all = await this.scanFileTasks(opts);
     const today = dateKey(/* @__PURE__ */ new Date());
     return {
-      today: all.filter((task) => task.date === today),
-      overdue: all.filter((task) => !task.checked && task.date < today),
+      today: all.filter((task) => !task.checked && !task.undated && task.date === today),
+      overdue: all.filter((task) => !task.checked && !task.undated && task.date < today),
       // 未来待办（如「12-01 15:00 做某事」）也提前可见，不再要等到那天才出现。
-      future: all.filter((task) => !task.checked && task.date > today),
+      future: all.filter((task) => !task.checked && !task.undated && task.date > today),
+      // 项目笔记里写 #task 但没有日期的任务：既不是逾期也不是未来。
+      unscheduled: all.filter((task) => !task.checked && task.undated),
       agent: this.agentTasks()
     };
   }
@@ -2822,14 +2930,21 @@ var TaskManager = class {
     if (scope === "overdue") return all.filter((task) => !task.checked && task.date < today);
     return all;
   }
-  async complete(path, line) {
+  /** 勾选待办。expectedText 来自扫描结果：落盘前复验该行，避免行号漂移勾错行/假成功。 */
+  async complete(path, line, expectedText) {
+    if (!Number.isInteger(line) || line < 1) throw new Error(t("\u884C\u53F7\u5FC5\u987B\u4E3A\u6B63\u6574\u6570"));
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof import_obsidian6.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${path}`);
     await this.plugin.app.vault.process(file, (data) => {
       const lines = data.split("\n");
       const index = line - 1;
       if (index < 0 || index >= lines.length) throw new Error(`\u884C\u53F7\u8D85\u51FA\u8303\u56F4\uFF1A${line}`);
-      lines[index] = toggleCheckboxLine(lines[index]);
+      const target = lines[index];
+      if (!CHECKBOX.test(target)) throw new Error(t("\u8BE5\u884C\u5DF2\u4E0D\u662F\u5F85\u529E\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5"));
+      if (expectedText !== void 0 && target.match(CHECKBOX)[3].trim() !== expectedText.trim()) {
+        throw new Error(t("\u5217\u8868\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5"));
+      }
+      lines[index] = toggleCheckboxLine(target);
       return lines.join("\n");
     });
   }
@@ -2855,6 +2970,7 @@ var TaskManager = class {
     const today = dateKey(date);
     const path = dailyNotePath(settings, date);
     await ensureFolder(this.plugin.app.vault, folder);
+    await ensureParentFolder(this.plugin.app.vault, path);
     const existing = this.plugin.app.vault.getAbstractFileByPath(path);
     const file = existing instanceof import_obsidian6.TFile ? existing : await this.plugin.app.vault.create(path, `# ${today}
 
@@ -2877,6 +2993,11 @@ ${lines.join("\n")}`);
 };
 
 // src/agent/api-tasks.ts
+function assertLine(line) {
+  if (!Number.isInteger(line) || line < 1) {
+    throw new ApiError("INVALID_LINE", t("\u884C\u53F7\u5FC5\u987B\u4E3A\u6B63\u6574\u6570"), 400);
+  }
+}
 var taskMethods = {
   async listTasks(scope = "all") {
     const settings = this.plugin.store.settings;
@@ -2885,6 +3006,7 @@ var taskMethods = {
     });
   },
   async completeTask(path, line, bypassConfirm = false, meta) {
+    assertLine(line);
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "patch");
     if (!bypassConfirm && this.isConfirmMode()) {
@@ -2898,6 +3020,7 @@ var taskMethods = {
     return { ok: true };
   },
   async delegateTask(path, line, bypassConfirm = false, meta) {
+    assertLine(line);
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const daily = dailyNotePath(this.plugin.store.settings, /* @__PURE__ */ new Date());
@@ -3232,7 +3355,7 @@ function safeAgentPath(input, configDir) {
   if (!lower.endsWith(".md")) throw new ApiError("INVALID_EXTENSION", "\u53EA\u652F\u6301 .md \u7B14\u8BB0");
   return path;
 }
-function assertNoExternalSymlink(adapter, relativePath, resolveReal = realPath) {
+function assertNoExternalSymlink(adapter, relativePath, resolveReal = realPath, pathExists = fileExists) {
   if (!(adapter == null ? void 0 : adapter.getFullPath)) return;
   let absolute;
   let vaultRoot;
@@ -3242,12 +3365,25 @@ function assertNoExternalSymlink(adapter, relativePath, resolveReal = realPath) 
   } catch (e) {
     return;
   }
-  let resolved;
+  let resolved = "";
   try {
     resolved = resolveReal(absolute);
   } catch (e) {
-    return;
+    let candidate = absolute;
+    for (; ; ) {
+      const sep = Math.max(candidate.lastIndexOf("/"), candidate.lastIndexOf("\\"));
+      if (sep <= 0) return;
+      candidate = candidate.slice(0, sep);
+      if (!pathExists(candidate)) continue;
+      try {
+        resolved = resolveReal(candidate);
+        break;
+      } catch (e2) {
+        return;
+      }
+    }
   }
+  if (!resolved) return;
   const root = vaultRoot.replace(/[\\/]+$/, "").toLowerCase();
   const target = resolved.toLowerCase();
   if (target !== root && !target.startsWith(`${root}/`) && !target.startsWith(`${root}\\`)) {
@@ -3710,6 +3846,13 @@ var AgentServer = class {
         const parsed = Number(value);
         return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
       };
+      const taskLine = (value) => {
+        const parsed = Number(value);
+        if (!Number.isInteger(parsed) || parsed < 1) {
+          throw new ApiError("INVALID_LINE", "\u884C\u53F7\u5FC5\u987B\u4E3A\u6B63\u6574\u6570", 400);
+        }
+        return parsed;
+      };
       const agent = str(query.get("agent"), "") || String((_e = request.headers["x-agent"]) != null ? _e : "");
       const loggedPath = (typeof body.path === "string" ? body.path : "") || str(query.get("path"), "") || (typeof body.snapshotId === "string" ? `snapshot:${body.snapshotId}` : "");
       const tool = `${request.method} ${url.pathname}`;
@@ -3846,10 +3989,10 @@ var AgentServer = class {
           this.json(response, 200, await api.listTasks(str(query.get("scope"), "all")));
           return;
         case "POST /tasks/complete":
-          this.json(response, 200, await api.completeTask(str(body.path), Number(body.line), false, writeMeta));
+          this.json(response, 200, await api.completeTask(str(body.path), taskLine(body.line), false, writeMeta));
           return;
         case "POST /tasks/delegate":
-          this.json(response, 200, await api.delegateTask(str(body.path), Number(body.line), false, writeMeta));
+          this.json(response, 200, await api.delegateTask(str(body.path), taskLine(body.line), false, writeMeta));
           return;
         case "POST /tasks/snapshot":
           this.json(response, 200, await api.snapshotTasks(false, writeMeta));
@@ -4104,6 +4247,8 @@ var SemanticIndex = class {
     this.plugin = plugin;
     this.request = request;
     this.vectors = /* @__PURE__ */ new Map();
+    /** 原始词频：单文件变更时用于增量调整 DF，避免全库重建。 */
+    this.tokenCounts = /* @__PURE__ */ new Map();
     this.documentFrequency = /* @__PURE__ */ new Map();
     this.documents = 0;
     this.dirty = true;
@@ -4123,8 +4268,68 @@ var SemanticIndex = class {
       this.embeddingFailed = false;
     }
   }
+  /**
+   * 单文件变更的增量更新：只重算该文件向量并调整 DF。
+   * TF-IDF 的 idf 会随 DF 轻微漂移，这里接受近似，避免每次库事件全量重读；
+   * embedding 模式已有按 hash 的增量缓存，仍走全量失效那条路径。
+   */
+  async invalidatePath(path) {
+    var _a2, _b, _c, _d;
+    if (this.dirty || this.plugin.store.settings.semanticEngine === "embedding") {
+      this.invalidate();
+      return;
+    }
+    const had = this.tokenCounts.has(path);
+    const previous = this.tokenCounts.get(path);
+    if (previous) {
+      for (const token of previous.keys()) {
+        const count = ((_a2 = this.documentFrequency.get(token)) != null ? _a2 : 0) - 1;
+        if (count <= 0) this.documentFrequency.delete(token);
+        else this.documentFrequency.set(token, count);
+      }
+    }
+    this.tokenCounts.delete(path);
+    this.vectors.delete(path);
+    this.embeddingVectors.delete(path);
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof import_obsidian12.TFile) || !this.fileAllowed(file)) {
+      if (had) this.documents = Math.max(0, this.documents - 1);
+      return;
+    }
+    try {
+      const text = await this.plugin.app.vault.cachedRead(file);
+      const counts = /* @__PURE__ */ new Map();
+      for (const token of tokenizeSemanticText(text)) counts.set(token, ((_b = counts.get(token)) != null ? _b : 0) + 1);
+      this.tokenCounts.set(path, counts);
+      for (const token of counts.keys()) {
+        this.documentFrequency.set(token, ((_c = this.documentFrequency.get(token)) != null ? _c : 0) + 1);
+      }
+      if (!had) this.documents += 1;
+      const total = [...counts.values()].reduce((sum, count) => sum + count, 0) || 1;
+      const vector = /* @__PURE__ */ new Map();
+      for (const [token, count] of counts) {
+        const idf = Math.log(1 + this.documents / (1 + ((_d = this.documentFrequency.get(token)) != null ? _d : 0)));
+        vector.set(token, count / total * idf);
+      }
+      this.vectors.set(path, vector);
+    } catch (e) {
+    }
+  }
   deniedTags() {
     return splitList(this.plugin.store.settings.deniedTags);
+  }
+  /** 索引准入：黑名单目录 + 禁止标签，与 buildOnce 同口径。 */
+  fileAllowed(file) {
+    var _a2, _b;
+    if (!this.isReachable(file.path)) return false;
+    const denied = this.deniedTags();
+    if (denied.length === 0) return true;
+    const cache = this.plugin.app.metadataCache.getFileCache(file);
+    const tags = [...((_a2 = cache == null ? void 0 : cache.tags) != null ? _a2 : []).map((tag) => tag.tag.replace(/^#/, ""))];
+    const frontmatter = (_b = cache == null ? void 0 : cache.frontmatter) != null ? _b : {};
+    const frontmatterTags = frontmatter.tags;
+    if (Array.isArray(frontmatterTags)) tags.push(...frontmatterTags.map(String));
+    return !tags.some((tag) => denied.includes(tag.replace(/^#/, "")));
   }
   /** 语义索引必须与 Agent 访问策略同口径：黑名单目录 + 白名单模式统一走 access.ts。 */
   isReachable(path) {
@@ -4133,18 +4338,9 @@ var SemanticIndex = class {
   async buildOnce() {
     var _a2, _b, _c;
     const vault = this.plugin.app.vault;
-    const deniedTags = this.deniedTags();
-    const files = vault.getMarkdownFiles().filter((file) => {
-      var _a3, _b2;
-      if (!this.isReachable(file.path)) return false;
-      const cache = this.plugin.app.metadataCache.getFileCache(file);
-      const tags = [...((_a3 = cache == null ? void 0 : cache.tags) != null ? _a3 : []).map((tag) => tag.tag.replace(/^#/, ""))];
-      const frontmatter = (_b2 = cache == null ? void 0 : cache.frontmatter) != null ? _b2 : {};
-      const frontmatterTags = frontmatter.tags;
-      if (Array.isArray(frontmatterTags)) tags.push(...frontmatterTags.map(String));
-      return !tags.some((tag) => deniedTags.includes(tag.replace(/^#/, "")));
-    });
+    const files = vault.getMarkdownFiles().filter((file) => this.fileAllowed(file));
     this.vectors.clear();
+    this.tokenCounts.clear();
     this.documentFrequency.clear();
     this.documents = files.length;
     const rawCounts = /* @__PURE__ */ new Map();
@@ -4154,6 +4350,7 @@ var SemanticIndex = class {
       const counts = /* @__PURE__ */ new Map();
       for (const token of tokens) counts.set(token, ((_a2 = counts.get(token)) != null ? _a2 : 0) + 1);
       rawCounts.set(file.path, counts);
+      this.tokenCounts.set(file.path, counts);
       for (const token of counts.keys()) {
         this.documentFrequency.set(token, ((_b = this.documentFrequency.get(token)) != null ? _b : 0) + 1);
       }
@@ -4322,12 +4519,16 @@ var SemanticIndex = class {
   async searchByTfIdf(query, cap) {
     const queryVector = this.vectorFor(tokenizeSemanticText(query));
     if (queryVector.size === 0) return [];
-    const results = [];
+    const scored = [];
     for (const [path, documentVector] of this.vectors) {
       if (!this.isReachable(path)) continue;
       const score = this.cosine(documentVector, queryVector);
-      if (score <= 0) continue;
-      results.push({
+      if (score > 0) scored.push({ path, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const hits = [];
+    for (const { path, score } of scored.slice(0, cap)) {
+      hits.push({
         path,
         score,
         snippet: await this.snippetFor(path, query),
@@ -4335,7 +4536,7 @@ var SemanticIndex = class {
         matchSource: "tf-idf"
       });
     }
-    return results.sort((a, b) => b.score - a.score).slice(0, cap);
+    return hits;
   }
   async snippetFor(path, query) {
     var _a2;
@@ -4413,7 +4614,8 @@ var DEFAULT_SETTINGS = {
   multiArtStyle: false,
   settingsDetail: "simple",
   focusTrackingEnabled: true,
-  agentServerToken: ""
+  agentServerToken: "",
+  enableProtocolMemo: false
 };
 function createEmptyDay() {
   return {
@@ -4595,6 +4797,13 @@ function delay(ms) {
 function isRecord2(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
+function withoutSecrets(value) {
+  if (!isRecord2(value)) return value;
+  const clone = JSON.parse(JSON.stringify(value));
+  const settings = clone.settings;
+  if (isRecord2(settings)) delete settings.agentServerToken;
+  return clone;
+}
 function isStr(value) {
   return typeof value === "string";
 }
@@ -4703,7 +4912,7 @@ var Store = class {
       await ensureFolder(this.plugin.app.vault, recoveryDir);
       const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
       const path = `${recoveryDir}/data-${stamp}.json`;
-      await adapter.write(path, JSON.stringify(raw, null, 2));
+      await adapter.write(path, JSON.stringify(withoutSecrets(raw), null, 2));
       return path;
     } catch (error) {
       logError(this, "\u6062\u590D\u526F\u672C\u521B\u5EFA\u5931\u8D25", error);
@@ -4886,7 +5095,7 @@ var Store = class {
     const date = /* @__PURE__ */ new Date();
     const stamp = `${dateKey(date)}-${String(date.getHours()).padStart(2, "0")}${String(date.getMinutes()).padStart(2, "0")}${String(date.getSeconds()).padStart(2, "0")}-${String(date.getMilliseconds()).padStart(3, "0")}-${Math.random().toString(36).slice(2, 6)}`;
     const path = folder ? `${folder}/data-${stamp}.json` : `data-${stamp}.json`;
-    await this.plugin.app.vault.adapter.write(path, JSON.stringify(data, null, 2));
+    await this.plugin.app.vault.adapter.write(path, JSON.stringify(withoutSecrets(data), null, 2));
     this.lastBackupAt = now;
     if (!folder) return 1;
     const keep = Math.max(1, this.data.settings.backupKeep);
@@ -4933,7 +5142,11 @@ var Store = class {
       recoveryPath = await this.preserveRecoveryCopy(currentRaw);
       recovery = recoveryPath ? "saved" : "failed";
     }
-    await this.plugin.saveData({ ...candidate, version: 1 });
+    await this.plugin.saveData({
+      ...candidate,
+      version: 1,
+      settings: { ...this.data.settings, agentServerToken: this.data.settings.agentServerToken }
+    });
     this.persistenceBlocked = false;
     this.migrationWarning = null;
     this.recoveryCopyPath = null;
@@ -5185,11 +5398,19 @@ var Store = class {
 
 // src/features/memo.ts
 var import_obsidian14 = require("obsidian");
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function headingIndex(content, heading) {
+  var _a2;
+  const match = content.match(new RegExp(`^${escapeRegExp(heading)}[ \\t]*$`, "m"));
+  return (_a2 = match == null ? void 0 : match.index) != null ? _a2 : -1;
+}
 function parseTodoItems(text) {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const splitLine = (line) => {
-    const numbered = line.split(/(?:^|\s)(?:\d{1,2}[.、)]\s*)/).map((s) => s.trim()).filter(Boolean);
-    return numbered.length > 1 ? numbered : [line.replace(/^\d{1,2}[.、)]\s*/, "").trim()];
+    const numbered = line.split(/(?:^|\s)(?:\d{1,2}[.、)](?!\d)\s*)/).map((s) => s.trim()).filter(Boolean);
+    return numbered.length > 1 ? numbered : [line.replace(/^\d{1,2}[.、)](?!\d)\s*/, "").trim()];
   };
   const flat = lines.flatMap(splitLine).filter(Boolean);
   if (flat.length <= 1) return { items: flat };
@@ -5210,25 +5431,33 @@ function parseTodoPrefix(text) {
   const now = /* @__PURE__ */ new Date();
   let date = dateKey(now);
   let time = "";
+  let invalidDate = false;
+  const useDate = (candidate) => {
+    if (isValidDateKey(candidate)) date = candidate;
+    else {
+      date = dateKey(now);
+      invalidDate = true;
+    }
+  };
   const full = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$/);
   const short = rest.match(/^(\d{1,2})-(\d{1,2})\s*(.*)$/);
   const cnDay = rest.match(/^(\d{1,2})[月/](\d{1,2})[日号]?\s*(.*)$/);
   const relative = { \u4ECA\u5929: 0, \u660E\u65E5: 1, \u660E\u5929: 1, \u540E\u5929: 2, \u5927\u540E\u5929: 3 };
   const relMatch = rest.match(/^(今天|明日|明天|后天|大后天)\s*(.*)$/);
   if (full) {
-    date = `${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`;
+    useDate(`${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`);
     rest = full[4].trim();
   } else if (short) {
     let year = now.getFullYear();
     const candidate = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
-    if (candidate < dateKey(now)) year += 1;
-    date = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
+    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
+    useDate(`${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`);
     rest = short[3].trim();
   } else if (cnDay) {
     let year = now.getFullYear();
     const candidate = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
-    if (candidate < dateKey(now)) year += 1;
-    date = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
+    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
+    useDate(`${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`);
     rest = cnDay[3].trim();
   } else if (relMatch && relative[relMatch[1]] !== void 0) {
     const d = new Date(now);
@@ -5255,7 +5484,7 @@ function parseTodoPrefix(text) {
     rest = cnTime[4].trim();
   }
   if (!rest) return null;
-  return { content: rest, date, time };
+  return { content: rest, date, time, ...invalidDate ? { invalidDate: true } : {} };
 }
 var MemoManager = class {
   constructor(plugin) {
@@ -5270,8 +5499,10 @@ var MemoManager = class {
     const now = /* @__PURE__ */ new Date();
     const todo = parseTodoPrefix(clean);
     if (todo) {
+      if (todo.invalidDate) new import_obsidian14.Notice(t("\u65E5\u671F\u65E0\u6548\uFF0C\u5DF2\u6309\u4ECA\u5929\u5904\u7406"));
       const group = parseTodoItems(todo.content);
-      await this.addTasks(group, todo.date, todo.time);
+      const added = await this.addTasks(group, todo.date, todo.time);
+      if (!added) return null;
       return {
         id: `task-${now.getTime().toString(36)}`,
         date: todo.date,
@@ -5299,6 +5530,12 @@ var MemoManager = class {
   dailyNotePath(date) {
     return dailyNotePath(this.store.settings, parseKey(date));
   }
+  /** 自定义标题若漏写 # 则补成二级标题，保证按行精确匹配。 */
+  memoHeading() {
+    const raw = this.store.settings.memoHeading.trim();
+    if (!raw) return "## \u901F\u8BB0";
+    return /^#{1,6}\s/.test(raw) ? raw : `## ${raw}`;
+  }
   /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
    *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
    *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
@@ -5311,6 +5548,7 @@ var MemoManager = class {
     const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
     const path = this.dailyNotePath(date);
     await ensureFolder(vault, folder);
+    await ensureParentFolder(vault, path);
     const existing = vault.getAbstractFileByPath(path);
     const file = existing instanceof import_obsidian14.TFile ? existing : await vault.create(path, `# ${date}
 
@@ -5320,7 +5558,7 @@ var MemoManager = class {
     const lines = group.parent ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `	- [ ] ${stamp}${s}`)] : items.map((s) => `- [ ] ${stamp}${s}`);
     const block = lines.join("\n");
     const heading = "## \u5F85\u529E";
-    const index = content.indexOf(heading);
+    const index = headingIndex(content, heading);
     let next;
     if (index >= 0) {
       const lineEnd = content.indexOf("\n", index);
@@ -5348,16 +5586,17 @@ ${block}
     const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
     const path = this.dailyNotePath(memo.date);
     await ensureFolder(vault, folder);
+    await ensureParentFolder(vault, path);
     const existing = vault.getAbstractFileByPath(path);
     const file = existing instanceof import_obsidian14.TFile ? existing : await vault.create(path, `# ${memo.date}
 
 `);
     const content = await vault.read(file);
-    const heading = this.store.settings.memoHeading.trim() || "## \u901F\u8BB0";
+    const heading = this.memoHeading();
     const callout = `${this.calloutHeader(memo)}
 ${memo.text.split("\n").map((line) => `> ${line}`).join("\n")}
 `;
-    const index = content.indexOf(heading);
+    const index = headingIndex(content, heading);
     let next;
     if (index >= 0) {
       const lineEnd = content.indexOf("\n", index);
@@ -6881,6 +7120,9 @@ function allAgentCandidates(home = homeDirectory(), appdata = appDataDirectory()
 function detectAgents() {
   return allAgentCandidates().filter((target) => fileExists(target.configPath));
 }
+function redactConfigBackup(raw) {
+  return String(raw != null ? raw : "").replace(/("?SEDIMENT_TOKEN"?\s*[:=]\s*)(["'])([^"']*)\2/g, "$1$2[REDACTED]$2").replace(/(SEDIMENT_TOKEN\s*:\s*)([^\s"',}\]]+)/g, "$1[REDACTED]");
+}
 function stripComments(raw) {
   return raw.replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\/\*[\s\S]*?\*\//gm, "");
 }
@@ -7006,7 +7248,7 @@ function configureAgent(plugin, target) {
     const env = entry[target.envKey];
     const mcpEntry = { command: String(entry.command), args: entry.args, env };
     const updated = target.format === "toml" ? upsertTomlServer(raw, "sediment", mcpEntry) : upsertYamlServer(raw, "sediment", mcpEntry);
-    writeTextFile(`${target.configPath}.bak`, raw, "utf8");
+    writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
     restrictFilePermissions(`${target.configPath}.bak`);
     writeTextFileAtomic(target.configPath, updated, "utf8");
     restrictFilePermissions(target.configPath);
@@ -7080,14 +7322,14 @@ function removeFromClient(target) {
   if (target.format === "toml") {
     const updated = removeTomlServer(raw, "sediment");
     if (updated === raw) return false;
-    writeTextFile(`${target.configPath}.bak`, raw, "utf8");
+    writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
     writeTextFile(target.configPath, updated, "utf8");
     return true;
   }
   if (target.format === "yaml") {
     const updated = removeYamlServer(raw, "sediment");
     if (updated === raw) return false;
-    writeTextFile(`${target.configPath}.bak`, raw, "utf8");
+    writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
     writeTextFile(target.configPath, updated, "utf8");
     return true;
   }
@@ -7103,7 +7345,7 @@ function removeFromClient(target) {
     else root.servers = servers;
   }
   data[target.rootKey] = root;
-  writeTextFile(`${target.configPath}.bak`, raw, "utf8");
+  writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
   writeTextFile(target.configPath, JSON.stringify(data, null, 2), "utf8");
   return true;
 }
@@ -7710,7 +7952,16 @@ var SedimentSettingTab = class extends import_obsidian22.PluginSettingTab {
     );
     new import_obsidian22.Setting(containerEl).setName(t("\u65E5\u8BB0\u6587\u4EF6\u540D\u683C\u5F0F")).setDesc(t("\u652F\u6301 YYYY / MM / DD \u5360\u4F4D\u7B26\u3002")).addText(
       (text) => text.setPlaceholder("YYYY-MM-DD").setValue(settings.dailyNoteFormat).onChange((value) => {
-        settings.dailyNoteFormat = value || "YYYY-MM-DD";
+        var _a2;
+        const next = value || "YYYY-MM-DD";
+        const unsupported = ((_a2 = next.match(/[A-Za-z_]+/g)) != null ? _a2 : []).filter(
+          (token) => token !== "YYYY" && token !== "MM" && token !== "DD"
+        );
+        if (unsupported.length > 0) {
+          new import_obsidian22.Notice(tf("\u4E0D\u652F\u6301\u7684\u65E5\u671F\u5360\u4F4D\u7B26\uFF1A{tokens}", { tokens: unsupported.join(", ") }));
+          return;
+        }
+        settings.dailyNoteFormat = next;
         save();
       })
     );
@@ -7747,6 +7998,7 @@ var SedimentSettingTab = class extends import_obsidian22.PluginSettingTab {
         save();
       })
     );
+    new import_obsidian22.Setting(containerEl).setName(t("\u6570\u636E\u4FDD\u7559\u4E0A\u9650")).setDesc(t("\u4E3A\u4FDD\u8BC1\u6D41\u7545\uFF0C\u901F\u8BB0\u4FDD\u7559\u6700\u8FD1 2000 \u6761\uFF0C\u8C03\u7528/\u5BA1\u6279\u8BB0\u5F55\u5404 500 \u6761\uFF0C\u5FEB\u7167 200 \u6761\uFF1B\u8D85\u51FA\u540E\u65E7\u8BB0\u5F55\u4F1A\u88AB\u4E22\u5F03\u3002\u901F\u8BB0\u540C\u65F6\u53CC\u5199\u65E5\u8BB0\uFF0C\u53EF\u4ECE\u65E5\u8BB0\u627E\u56DE\u3002"));
   }
   /** 迁移、实验性开关与显示相关的基础设置。 */
   renderDisplaySettings(containerEl, settings, save) {
@@ -8226,7 +8478,7 @@ var SedimentSettingTab = class extends import_obsidian22.PluginSettingTab {
       })
     );
     let tokenRevealed = false;
-    const tokenSetting = new import_obsidian22.Setting(containerEl).setName(t("\u8BBF\u95EE\u4EE4\u724C")).setDesc(t("HTTP \u8BF7\u6C42\u4E0E MCP \u6865\u63A5\u90FD\u5FC5\u987B\u643A\u5E26\u6B64\u4EE4\u724C\u3002"));
+    const tokenSetting = new import_obsidian22.Setting(containerEl).setName(t("\u8BBF\u95EE\u4EE4\u724C")).setDesc(t("HTTP \u8BF7\u6C42\u4E0E MCP \u6865\u63A5\u90FD\u5FC5\u987B\u643A\u5E26\u6B64\u4EE4\u724C\u3002\u4EE4\u724C\u7B49\u540C\u5BC6\u7801\uFF1A\u4E00\u952E\u914D\u7F6E\u4F1A\u660E\u6587\u5199\u5165\u5BA2\u6237\u7AEF\u914D\u7F6E\uFF08Windows \u65E0\u6CD5\u6536\u7D27\u6587\u4EF6\u6743\u9650\uFF09\uFF0C\u4F46\u4E00\u952E\u5907\u4EFD\u4E0E\u6062\u590D\u526F\u672C\u4E0D\u542B\u4EE4\u724C\u3002"));
     tokenSetting.addText((text) => {
       text.inputEl.type = "password";
       text.setPlaceholder(t("\u70B9\u51FB\u53F3\u4FA7\u6309\u94AE\u751F\u6210")).setValue(settings.agentServerToken).onChange((value) => {
@@ -8271,6 +8523,12 @@ var SedimentSettingTab = class extends import_obsidian22.PluginSettingTab {
     ).addToggle(
       (toggle) => toggle.setValue(settings.fileBridgeEnabled).onChange((value) => {
         settings.fileBridgeEnabled = value;
+        save();
+      })
+    );
+    new import_obsidian22.Setting(containerEl).setName(t("\u5141\u8BB8\u5916\u90E8\u534F\u8BAE\u5199\u5165\u901F\u8BB0")).setDesc(t("\u5141\u8BB8\u7F51\u9875\u901A\u8FC7 obsidian://sediment?action=memo&text= \u5199\u5165\uFF0C\u9ED8\u8BA4\u5173\u95ED\uFF1B\u5F00\u542F\u540E\u5355\u6761\u6700\u591A 2000 \u5B57\u3002")).addToggle(
+      (toggle) => toggle.setValue(settings.enableProtocolMemo).onChange((value) => {
+        settings.enableProtocolMemo = value;
         save();
       })
     );
@@ -8784,12 +9042,16 @@ function auditEmptyCard(root, title, message) {
   card.createDiv({ cls: "sd-card-title", text: title });
   card.createDiv({ cls: "sd-card-sub", text: message });
 }
+var failedBatch = /* @__PURE__ */ new WeakMap();
 async function approvePendingBatch(view, ids) {
   try {
     const result = await view.plugin.agentApi.approvePendingBatch(ids);
-    new import_obsidian27.Notice(
-      t(result.failed.length === 0 ? "\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u5168\u90E8\u91C7\u7EB3" : "\u6279\u91CF\u91C7\u7EB3\u5B8C\u6210\uFF1A{ok} \u6761\u6210\u529F\uFF0C{fail} \u6761\u5931\u8D25\uFF08\u951A\u70B9\u5DF2\u53D8\u5316\uFF0C\u9700\u9A73\u56DE\u91CD\u53D1\uFF09").replace("{ok}", String(result.approved.length)).replace("{fail}", String(result.failed.length))
-    );
+    if (result.failed.length === 0) failedBatch.delete(view);
+    else failedBatch.set(view, result.failed.map((item) => item.id));
+    new import_obsidian27.Notice(result.failed.length === 0 ? t("\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u5168\u90E8\u91C7\u7EB3") : tf("\u6279\u91CF\u91C7\u7EB3\u5B8C\u6210\uFF1A{ok} \u6761\u6210\u529F\uFF0C{fail} \u6761\u5931\u8D25\uFF08\u951A\u70B9\u5DF2\u53D8\u5316\uFF0C\u9700\u9A73\u56DE\u91CD\u53D1\uFF09", {
+      ok: result.approved.length,
+      fail: result.failed.length
+    }));
   } catch (error) {
     new import_obsidian27.Notice(error instanceof Error ? error.message : String(error));
   }
@@ -8815,7 +9077,7 @@ async function rejectPendingBatch(view, ids) {
     let ok = 0;
     for (const id of ids) {
       try {
-        await rejectPendingWrite(view, id);
+        await rejectPendingWrite(view, id, true);
         ok += 1;
       } catch (e) {
       }
@@ -8827,7 +9089,7 @@ async function rejectPendingBatch(view, ids) {
   view.render();
 }
 function renderPendingWrites(view, root) {
-  var _a2, _b, _c, _d, _e, _f, _g;
+  var _a2, _b, _c, _d, _e, _f, _g, _h;
   const pending = (_a2 = view.plugin.store.data.pendingWrites) != null ? _a2 : [];
   const sourceGroups = /* @__PURE__ */ new Map();
   for (const item of pending) {
@@ -8851,8 +9113,15 @@ function renderPendingWrites(view, root) {
   card.createDiv({ cls: "sd-card-sub", text: t("\u300C\u786E\u8BA4\u540E\u5199\u5165\u300D\u6863\u4E0B\uFF0CAgent \u7684\u5199\u64CD\u4F5C\u6302\u8D77\u5728\u8FD9\u91CC\uFF0C\u91C7\u7EB3\u540E\u624D\u771F\u6B63\u843D\u76D8\uFF1B\u9A73\u56DE\u5219\u4E22\u5F03\u3002") });
   card.createDiv({ cls: "sd-card-sub", text: t("\u6587\u4EF6\u82E5\u5728\u6302\u8D77\u540E\u88AB\u4FEE\u6539\uFF0C\u91C7\u7EB3\u4F1A\u56E0\u7248\u672C\u51B2\u7A81\u5931\u8D25\uFF1B\u53EF\u9A73\u56DE\u540E\u8BA9 Agent \u91CD\u53D1\u3002") });
   card.createDiv({ cls: "sd-card-sub", text: t("\u5931\u6548\u9879\uFF08\u76EE\u6807\u88AB\u5220\u9664/\u79FB\u52A8\uFF09\u53EA\u80FD\u9A73\u56DE\uFF0C\u8BA9 Agent \u91CD\u53D1\u3002") });
+  const retryIds = ((_d = failedBatch.get(view)) != null ? _d : []).filter((id) => pending.some((item) => item.id === id && !item.stale));
+  if (retryIds.length > 0) {
+    card.createEl("button", {
+      cls: "sd-retry-batch",
+      text: tf("\u91CD\u8BD5\u5931\u8D25\u9879\uFF08{n}\uFF09", { n: retryIds.length })
+    }).onclick = () => void approvePendingBatch(view, retryIds);
+  }
   const list = card.createDiv({ cls: "sd-feed-list" });
-  const collapsed = (_d = sourceCollapsed.get(view)) != null ? _d : /* @__PURE__ */ new Set();
+  const collapsed = (_e = sourceCollapsed.get(view)) != null ? _e : /* @__PURE__ */ new Set();
   const renderedGroups = /* @__PURE__ */ new Set();
   const renderDocRow = (item, groupIds) => {
     var _a3;
@@ -8926,12 +9195,12 @@ function renderPendingWrites(view, root) {
     actions.createEl("button", { text: t("\u9A73\u56DE") }).onclick = () => void rejectPendingWrite(view, item.id);
   };
   for (const item of pending.slice(0, 20)) {
-    const groupKey = `${item.path}|${(_e = item.beforeHash) != null ? _e : ""}`;
-    const ids = (_f = sourceGroups.get(groupKey)) != null ? _f : [];
+    const groupKey = `${item.path}|${(_f = item.beforeHash) != null ? _f : ""}`;
+    const ids = (_g = sourceGroups.get(groupKey)) != null ? _g : [];
     if (ids.length >= 2) {
       if (renderedGroups.has(groupKey)) continue;
       renderedGroups.add(groupKey);
-      const groupIds = (_g = batchFor(item)) != null ? _g : ids;
+      const groupIds = (_h = batchFor(item)) != null ? _h : ids;
       renderDocRow(item, groupIds);
       if (!collapsed.has(groupKey)) {
         for (const id of ids) {
@@ -8983,14 +9252,14 @@ async function approvePendingWrite(view, id) {
   }
   view.render();
 }
-async function rejectPendingWrite(view, id) {
+async function rejectPendingWrite(view, id, silent = false) {
   try {
     view.plugin.agentApi.rejectPendingWrite(id);
-    new import_obsidian27.Notice(t("\u5DF2\u9A73\u56DE\uFF0C\u672A\u5199\u5165\u4EFB\u4F55\u5185\u5BB9"));
+    if (!silent) new import_obsidian27.Notice(t("\u5DF2\u9A73\u56DE\uFF0C\u672A\u5199\u5165\u4EFB\u4F55\u5185\u5BB9"));
   } catch (error) {
-    new import_obsidian27.Notice(error instanceof Error ? error.message : String(error));
+    if (!silent) new import_obsidian27.Notice(error instanceof Error ? error.message : String(error));
   }
-  view.render();
+  if (!silent) view.render();
 }
 function renderUnregisteredSources(view, root) {
   const plugin = view.plugin;
@@ -10557,6 +10826,8 @@ var DashboardView = class extends import_obsidian29.ItemView {
     this.hasRendered = false;
     this.scrollRestoreToken = 0;
     this.pendingFocusDate = null;
+    /** 待办超过 30 条时由「还有 N 条」展开，重渲染后保持。 */
+    this.tasksExpanded = false;
     /** 一次 render 内的 Agent 工坊扫描缓存；render 开头清空。 */
     this.agentScanCache = null;
     /** 热力图 tooltip 的笔记列表缓存：避免每划过一格就全库扫描。 */
@@ -10842,13 +11113,22 @@ var DashboardView = class extends import_obsidian29.ItemView {
         const checkbox = main.createEl("input", { type: "checkbox", cls: "sd-task-checkbox" });
         checkbox.setAttribute("aria-label", t("\u5B8C\u6210"));
         checkbox.onclick = () => {
+          var _a3, _b, _c;
           checkbox.disabled = true;
-          void this.plugin.tasks.complete(task.path, task.line).then(() => {
+          checkbox.checked = true;
+          row.addClass("is-done");
+          const group = row.closest(".sd-task-group");
+          const countEl = group == null ? void 0 : group.querySelector(".sd-task-group-count");
+          const countText = (_a3 = countEl == null ? void 0 : countEl.textContent) != null ? _a3 : "";
+          const count = Number((_c = (_b = countText.match(/\d+/)) == null ? void 0 : _b[0]) != null ? _c : "0");
+          countEl == null ? void 0 : countEl.setText(countText.replace(String(count), String(Math.max(0, count - 1))));
+          void this.plugin.tasks.complete(task.path, task.line, task.text).then(() => {
             new import_obsidian29.Notice(t("\u5F85\u529E\u5DF2\u5B8C\u6210"));
-            this.render();
           }).catch((error) => {
             checkbox.disabled = false;
             checkbox.checked = false;
+            row.removeClass("is-done");
+            if (countEl) countEl.setText(countText);
             new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
           });
         };
@@ -10894,10 +11174,11 @@ var DashboardView = class extends import_obsidian29.ItemView {
         };
       }
     };
-    const load = agentOnly ? this.plugin.tasks.listGrouped().then(({ agent }) => filterAgentTasks(agent)) : this.plugin.tasks.listGrouped().then(({ today, overdue, future, agent }) => [
-      ...today.filter((task) => !task.checked),
+    const load = agentOnly ? this.plugin.tasks.listGrouped().then(({ agent }) => filterAgentTasks(agent)) : this.plugin.tasks.listGrouped().then(({ today, overdue, future, unscheduled, agent }) => [
+      ...today,
       ...overdue,
       ...future,
+      ...unscheduled,
       ...agent
     ]);
     void load.then((items) => {
@@ -10909,14 +11190,27 @@ var DashboardView = class extends import_obsidian29.ItemView {
         return;
       }
       const groups = /* @__PURE__ */ new Map();
-      for (const task of items.slice(0, 30)) {
-        const key = task.path ? task.date : t("Agent \u4EFB\u52A1");
+      for (const task of items) {
+        const key = task.path ? task.undated ? t("\u672A\u5B89\u6392") : task.date : t("Agent \u4EFB\u52A1");
         const group = (_a2 = groups.get(key)) != null ? _a2 : [];
         group.push(task);
         groups.set(key, group);
       }
       const todayKey = dateKey(/* @__PURE__ */ new Date());
       const tomorrowKey = dateKey(addDays(/* @__PURE__ */ new Date(), 1));
+      const unscheduledKey = t("\u672A\u5B89\u6392");
+      const agentKey = t("Agent \u4EFB\u52A1");
+      const rank = (key) => {
+        if (key === agentKey) return 4;
+        if (key === unscheduledKey) return 3;
+        if (key === todayKey) return 0;
+        return key < todayKey ? 1 : 2;
+      };
+      const sorted = [...groups.entries()].sort(([a], [b]) => {
+        const diff = rank(a) - rank(b);
+        if (diff !== 0) return diff;
+        return rank(a) === 1 ? b.localeCompare(a) : a.localeCompare(b);
+      });
       const weekdays = ["\u5468\u65E5", "\u5468\u4E00", "\u5468\u4E8C", "\u5468\u4E09", "\u5468\u56DB", "\u5468\u4E94", "\u5468\u516D"];
       const groupTitle = (key) => {
         var _a3;
@@ -10924,16 +11218,32 @@ var DashboardView = class extends import_obsidian29.ItemView {
         const label = key === todayKey ? t("\u4ECA\u5929") : key === tomorrowKey ? t("\u660E\u5929") : key.slice(5);
         return `${label} \xB7 ${t(weekday)}`;
       };
-      for (const [date, group] of groups) {
+      const limit = this.tasksExpanded ? items.length : 30;
+      let rendered = 0;
+      for (const [date, group] of sorted) {
+        if (rendered >= limit) break;
+        const visible = group.slice(0, Math.max(0, limit - rendered));
         const isDay = /^\d{4}-\d{2}-\d{2}$/.test(date);
         const section = list.createDiv({ cls: "sd-task-group" });
         if (date === todayKey) section.addClass("is-today");
         else if (isDay && date < todayKey) section.addClass("is-overdue");
         const head = section.createDiv({ cls: "sd-task-group-head" });
-        head.createSpan({ text: isDay ? groupTitle(date) : date });
-        if (isDay && date < todayKey) head.createSpan({ cls: "sd-task-group-tag", text: t("\u903E\u671F") });
+        const overdue = isDay && date < todayKey;
+        const title = isDay ? groupTitle(date) : date;
+        head.createSpan({ text: overdue ? `${title} \xB7 ${t("\u903E\u671F")}` : title });
         head.createSpan({ cls: "sd-task-group-count", text: tf("{n} \u9879", { n: group.length }) });
-        for (const task of group) renderTask(section, task);
+        for (const task of visible) renderTask(section, task);
+        rendered += visible.length;
+      }
+      if (items.length > 30) {
+        const toggle = list.createEl("button", {
+          cls: "sd-task-more",
+          text: this.tasksExpanded ? t("\u6536\u8D77\u5F85\u529E") : tf("\u8FD8\u6709 {n} \u6761\uFF0C\u5C55\u5F00\u5168\u90E8", { n: items.length - 30 })
+        });
+        toggle.onclick = () => {
+          this.tasksExpanded = !this.tasksExpanded;
+          this.render();
+        };
       }
     });
   }
@@ -11222,6 +11532,10 @@ var MemoView = class extends import_obsidian30.ItemView {
         tagInput.value = "";
         this.walkId = memo.id;
         this.render();
+      }).catch((error) => {
+        new import_obsidian30.Notice(tf("\u901F\u8BB0\u5199\u5165\u5931\u8D25\uFF1A{error}", {
+          error: error instanceof Error ? error.message : String(error)
+        }));
       });
     };
     submit.onclick = doSubmit;
@@ -11278,23 +11592,44 @@ var MemoView = class extends import_obsidian30.ItemView {
       row.createDiv({ cls: "sd-knowledge-path", text: log.task });
     }
   }
+  /** 粘贴图片：只接受常见位图且限制 10MB，失败要给用户提示而不是 unhandled rejection。 */
   async attachImage(file) {
     var _a2, _b;
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    const extension = file.type.split("/")[1] || "png";
-    const name = `${Date.now()}.${extension}`;
-    const config = this.plugin.app.vault;
-    const folder = normalizeFolder((_b = (_a2 = config.getConfig) == null ? void 0 : _a2.call(config, "attachmentFolderPath")) != null ? _b : "attachments");
-    await ensureFolder(this.plugin.app.vault, folder);
-    const path = folder ? `${folder}/${name}` : name;
-    await this.plugin.app.vault.createBinary(path, buffer);
-    const area = this.contentEl.querySelector(".sd-memo-input");
-    if (area) {
-      area.value += ` ![[${name}]]`;
-      area.focus();
+    const types = {
+      "image/png": "png",
+      "image/jpeg": "jpg",
+      "image/gif": "gif",
+      "image/webp": "webp"
+    };
+    const extension = types[file.type.toLowerCase()];
+    if (!extension) {
+      new import_obsidian30.Notice(t("\u53EA\u652F\u6301 PNG / JPEG / GIF / WebP \u56FE\u7247"));
+      return;
     }
-    new import_obsidian30.Notice(t("\u56FE\u7247\u5DF2\u63D2\u5165\u901F\u8BB0"));
+    if (file.size > 10 * 1024 * 1024) {
+      new import_obsidian30.Notice(t("\u56FE\u7247\u8D85\u8FC7 10MB\uFF0C\u672A\u63D2\u5165"));
+      return;
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const name = `${Date.now()}.${extension}`;
+      const config = this.plugin.app.vault;
+      const folder = normalizeFolder((_b = (_a2 = config.getConfig) == null ? void 0 : _a2.call(config, "attachmentFolderPath")) != null ? _b : "attachments");
+      await ensureFolder(this.plugin.app.vault, folder);
+      const path = folder ? `${folder}/${name}` : name;
+      await this.plugin.app.vault.createBinary(path, buffer);
+      const area = this.contentEl.querySelector(".sd-memo-input");
+      if (area) {
+        area.value += ` ![[${name}]]`;
+        area.focus();
+      }
+      new import_obsidian30.Notice(t("\u56FE\u7247\u5DF2\u63D2\u5165\u901F\u8BB0"));
+    } catch (error) {
+      new import_obsidian30.Notice(tf("\u56FE\u7247\u63D2\u5165\u5931\u8D25\uFF1A{error}", {
+        error: error instanceof Error ? error.message : String(error)
+      }));
+    }
   }
   renderList(root) {
     const existing = root.querySelector(".sd-memo-list");
@@ -11379,6 +11714,10 @@ var MemoView = class extends import_obsidian30.ItemView {
         void this.plugin.memos.edit(memo.id, area.value).then((updated) => {
           if (updated) this.render();
           else new import_obsidian30.Notice(t("\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u672A\u4FDD\u5B58"));
+        }).catch((error) => {
+          new import_obsidian30.Notice(tf("\u901F\u8BB0\u66F4\u65B0\u5931\u8D25\uFF1A{error}", {
+            error: error instanceof Error ? error.message : String(error)
+          }));
         });
       };
       cancel.onclick = () => this.render();
@@ -11402,14 +11741,18 @@ var MemoView = class extends import_obsidian30.ItemView {
         t("\u5220\u9664\u8FD9\u6761\u901F\u8BB0\uFF1F\u65E5\u8BB0\u4E2D\u5BF9\u5E94\u7684\u901F\u8BB0\u8BB0\u5F55\u4E5F\u4F1A\u4E00\u5E76\u79FB\u9664\u3002")
       ).then((ok) => {
         if (!ok) return;
-        void this.plugin.memos.remove(memo.id).then(() => this.render());
+        void this.plugin.memos.remove(memo.id).then(() => this.render()).catch((error) => {
+          new import_obsidian30.Notice(tf("\u901F\u8BB0\u5220\u9664\u5931\u8D25\uFF1A{error}", {
+            error: error instanceof Error ? error.message : String(error)
+          }));
+        });
       });
     };
     if (!memo.tags.includes("to-agent") && !memo.converted) {
       actions.createEl("button", { text: t("\u8F6C Agent") }).onclick = () => {
         memo.tags.push("to-agent");
         this.plugin.store.scheduleSave();
-        void this.plugin.memos.syncTags(memo);
+        void this.plugin.memos.syncTags(memo).catch(() => new import_obsidian30.Notice(t("\u6807\u7B7E\u540C\u6B65\u5931\u8D25\uFF0C\u65E5\u8BB0\u672A\u66F4\u65B0")));
         new import_obsidian30.Notice(t("\u5DF2\u52A0\u5165 Agent \u5F85\u529E"));
         this.render();
       };
@@ -11634,13 +11977,14 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
     this.registerMarkdownCodeBlockProcessor("sediment-today", (_source, element) => {
       element.createDiv({ cls: "sd-embed-today", text: todayLine(this.store) });
     });
-    await this.tracker.start();
+    this.tracker.startDeferred();
     this.app.workspace.onLayoutReady(() => {
       this.store.reconcilePending((path) => this.app.vault.getAbstractFileByPath(path) !== null);
     });
     const vault = this.app.vault;
     const onVaultChange = (path) => {
-      this.semantic.invalidate();
+      void this.semantic.invalidatePath(path);
+      this.tasks.invalidate(path);
       this.scheduleRefresh(path);
     };
     this.registerEvent(vault.on("create", (file) => onVaultChange(file.path)));
@@ -11666,14 +12010,6 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
     this.registerObsidianProtocolHandler("sediment", (params) => {
       void this.handleProtocol(params);
     });
-    window.Sediment = {
-      api: this.agentApi,
-      store: this.store,
-      memos: this.memos,
-      pomodoro: this.pomodoro,
-      tasks: this.tasks,
-      plugin: this
-    };
     this.addRibbonIcon(SEDIMENT_ICON_ID, t("Sediment\uFF1A\u770B\u677F"), () => {
       void this.activateView(DASHBOARD_VIEW_TYPE);
     });
@@ -11813,7 +12149,6 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
     (_a2 = this.tracker) == null ? void 0 : _a2.stop();
     (_b = this.pomodoro) == null ? void 0 : _b.shutdown();
     (_c = this.fileBridge) == null ? void 0 : _c.stop();
-    delete window.Sediment;
     void this.shutdown();
   }
   async shutdown() {
@@ -11831,15 +12166,27 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
       void this.agentServer.applySettings();
     }, 600);
   }
-  /** obsidian://sediment?action=memo&text=...&tags=... */
+  /** obsidian://sediment?action=memo&text=...&tags=...&open=1
+   *  外部网页可拉起，因此速记写入默认关闭且限制长度；只有 open=1 才打开面板。 */
   async handleProtocol(params) {
     var _a2, _b;
     const action = ((_a2 = params.action) != null ? _a2 : "").toLowerCase();
     if (action === "memo" && params.text) {
-      const tags = ((_b = params.tags) != null ? _b : "").split(/[,\s]+/).map((tag) => tag.replace(/^#/, "")).filter(Boolean);
-      await this.memos.add(params.text, tags);
-      if (params.open === "1") await this.activateView(MEMO_VIEW_TYPE);
-    } else if (action === "dashboard" || action === "open") {
+      if (!this.store.settings.enableProtocolMemo) return;
+      const text = params.text.slice(0, 2e3).trim();
+      if (!text) return;
+      const tags = ((_b = params.tags) != null ? _b : "").slice(0, 200).split(/[,\s]+/).map((tag) => tag.replace(/^#/, "")).filter(Boolean).slice(0, 10);
+      try {
+        await this.memos.add(text, tags);
+        if (params.open === "1") await this.activateView(MEMO_VIEW_TYPE);
+      } catch (error) {
+        new import_obsidian31.Notice(tf("\u5916\u90E8\u534F\u8BAE\u5199\u5165\u5931\u8D25\uFF1A{error}", {
+          error: error instanceof Error ? error.message : String(error)
+        }));
+      }
+      return;
+    }
+    if (action === "dashboard" || action === "open") {
       await this.activateView(DASHBOARD_VIEW_TYPE);
     }
   }

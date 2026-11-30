@@ -2,8 +2,18 @@ import { Notice, TFile } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import type { MemoRecord } from "../types";
 import { t } from "../i18n";
-import { dailyNotePath, dateKey, hhmm, parseKey } from "../utils/dates";
-import { ensureFolder, normalizeFolder } from "../utils/vault";
+import { dailyNotePath, dateKey, hhmm, isValidDateKey, parseKey } from "../utils/dates";
+import { ensureFolder, ensureParentFolder, normalizeFolder } from "../utils/vault";
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 只匹配独占一行的标题，避免「### 待办」或正文里的「速记」二字被误命中。 */
+function headingIndex(content: string, heading: string): number {
+  const match = content.match(new RegExp(`^${escapeRegExp(heading)}[ \\t]*$`, "m"));
+  return match?.index ?? -1;
+}
 
 /** 待办分组：可选父事项名 + 多个子项。父项做分组标题（不带勾选框），子项带勾选框。 */
 export interface TodoItems {
@@ -16,8 +26,9 @@ export interface TodoItems {
 export function parseTodoItems(text: string): TodoItems {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const splitLine = (line: string): string[] => {
-    const numbered = line.split(/(?:^|\s)(?:\d{1,2}[.、)]\s*)/).map((s) => s.trim()).filter(Boolean);
-    return numbered.length > 1 ? numbered : [line.replace(/^\d{1,2}[.、)]\s*/, "").trim()];
+    // (?!\d) 防止把 3.5 小时 / 1.5 倍 这类小数拆成编号项。
+    const numbered = line.split(/(?:^|\s)(?:\d{1,2}[.、)](?!\d)\s*)/).map((s) => s.trim()).filter(Boolean);
+    return numbered.length > 1 ? numbered : [line.replace(/^\d{1,2}[.、)](?!\d)\s*/, "").trim()];
   };
   const flat = lines.flatMap(splitLine).filter(Boolean);
   if (flat.length <= 1) return { items: flat };
@@ -38,13 +49,27 @@ export function parseTodoItems(text: string): TodoItems {
  *  日期：YYYY-MM-DD / MM-DD / 今天 / 明天 / 后天 / 大后天 / 12月1日
  *  时间：15:00 / 下午3点 / 晚上8点 / 早上9点 / 中午12点半 / 3点半
  *  日期时间都可省略（默认今天/不写时间）；内容为空返回 null（按普通速记处理）。 */
-export function parseTodoPrefix(text: string): { content: string; date: string; time: string } | null {
+export function parseTodoPrefix(text: string): {
+  content: string;
+  date: string;
+  time: string;
+  invalidDate?: boolean;
+} | null {
   const match = text.match(/^\s*#(?:todo|task)\b\s*(.*)$/i);
   if (!match) return null;
   let rest = match[1].trim();
   const now = new Date();
   let date = dateKey(now);
   let time = "";
+  let invalidDate = false;
+  /** 日期解析后回验：非法日期退回今天，并让调用方提示，而不是被 JS 静默归一化。 */
+  const useDate = (candidate: string): void => {
+    if (isValidDateKey(candidate)) date = candidate;
+    else {
+      date = dateKey(now);
+      invalidDate = true;
+    }
+  };
 
   // ---- 日期 ----
   const full = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$/);
@@ -53,19 +78,19 @@ export function parseTodoPrefix(text: string): { content: string; date: string; 
   const relative: Record<string, number> = { 今天: 0, 明日: 1, 明天: 1, 后天: 2, 大后天: 3 };
   const relMatch = rest.match(/^(今天|明日|明天|后天|大后天)\s*(.*)$/);
   if (full) {
-    date = `${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`;
+    useDate(`${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`);
     rest = full[4].trim();
   } else if (short) {
     let year = now.getFullYear();
     const candidate = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
-    if (candidate < dateKey(now)) year += 1;
-    date = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
+    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
+    useDate(`${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`);
     rest = short[3].trim();
   } else if (cnDay) {
     let year = now.getFullYear();
     const candidate = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
-    if (candidate < dateKey(now)) year += 1;
-    date = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
+    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
+    useDate(`${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`);
     rest = cnDay[3].trim();
   } else if (relMatch && relative[relMatch[1]] !== undefined) {
     const d = new Date(now);
@@ -93,7 +118,7 @@ export function parseTodoPrefix(text: string): { content: string; date: string; 
   }
 
   if (!rest) return null;
-  return { content: rest, date, time };
+  return { content: rest, date, time, ...(invalidDate ? { invalidDate: true } : {}) };
 }
 
 /** flomo 式速记：回车即记，写入当天日记的速记段落。 */
@@ -116,9 +141,12 @@ export class MemoManager {
     // 速记框写 #todo 前缀即自动转成待办，无需切换模式或额外输入框。
     const todo = parseTodoPrefix(clean);
     if (todo) {
+      if (todo.invalidDate) new Notice(t("日期无效，已按今天处理"));
       const group = parseTodoItems(todo.content);
       // 一次输入多件事时，一次调用内展开：父项只写一次，子项各自带勾选框。
-      await this.addTasks(group, todo.date, todo.time);
+      // 空 items（如「#todo 1.」）不写入，返回 null 让入口保留输入。
+      const added = await this.addTasks(group, todo.date, todo.time);
+      if (!added) return null;
       // 返回不入库的回执，让各入口照常清空输入框；速记列表读 store 不受影响。
       return {
         id: `task-${now.getTime().toString(36)}`,
@@ -151,6 +179,13 @@ export class MemoManager {
     return dailyNotePath(this.store.settings, parseKey(date));
   }
 
+  /** 自定义标题若漏写 # 则补成二级标题，保证按行精确匹配。 */
+  private memoHeading(): string {
+    const raw = this.store.settings.memoHeading.trim();
+    if (!raw) return "## 速记";
+    return /^#{1,6}\s/.test(raw) ? raw : `## ${raw}`;
+  }
+
   /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
    *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
    *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
@@ -163,6 +198,7 @@ export class MemoManager {
     const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
     const path = this.dailyNotePath(date);
     await ensureFolder(vault, folder);
+    await ensureParentFolder(vault, path);
     const existing = vault.getAbstractFileByPath(path);
     const file: TFile =
       existing instanceof TFile ? existing : await vault.create(path, `# ${date}\n\n`);
@@ -173,7 +209,7 @@ export class MemoManager {
       : items.map((s) => `- [ ] ${stamp}${s}`);
     const block = lines.join("\n");
     const heading = "## 待办";
-    const index = content.indexOf(heading);
+    const index = headingIndex(content, heading);
     let next: string;
     if (index >= 0) {
       // 插到「## 待办」标题下一行（新的在前），与速记段落一致。
@@ -199,6 +235,7 @@ export class MemoManager {
     const path = this.dailyNotePath(memo.date);
 
     await ensureFolder(vault, folder);
+    await ensureParentFolder(vault, path);
     const existing = vault.getAbstractFileByPath(path);
     const file: TFile =
       existing instanceof TFile
@@ -206,13 +243,13 @@ export class MemoManager {
         : await vault.create(path, `# ${memo.date}\n\n`);
 
     const content = await vault.read(file);
-    const heading = this.store.settings.memoHeading.trim() || "## 速记";
+    const heading = this.memoHeading();
     const callout = `${this.calloutHeader(memo)}\n${memo.text
       .split("\n")
       .map((line) => `> ${line}`)
       .join("\n")}\n`;
 
-    const index = content.indexOf(heading);
+    const index = headingIndex(content, heading);
     let next: string;
     if (index >= 0) {
       const lineEnd = content.indexOf("\n", index);
