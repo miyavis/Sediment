@@ -701,7 +701,12 @@ export class Store {
    *  若不更新 beforeHash，其余会被 vault modify 事件误标 stale（「目标内容被修改」）。
    *  落盘仍走 replayPending 按原请求重新定位，因此只更新基线不影响补丁语义。
    *  after 预览仍是相对最初版本的结果，UI 需提示「同源批量写入」。 */
-  async rebasePendingAfterApprove(path: string, oldBeforeHash: string): Promise<number> {
+  async rebasePendingAfterApprove(
+    path: string,
+    oldBeforeHash: string,
+    /** 传入时用于重算 after 预览（基于当前内容 + 原 patch 请求），让「采纳后内容」显示全部叠加结果。 */
+    recomputeAfter?: (current: string, record: PendingWriteRecord) => string | null
+  ): Promise<number> {
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return 0;
     // 只 await 一次，之后同步更新全部，避免 modify 事件在更新中途误标 stale。
@@ -712,6 +717,11 @@ export class Store {
       if (record.path !== path || record.stale || record.beforeHash !== oldBeforeHash) continue;
       record.before = current;
       record.beforeHash = newHash;
+      // 重算预览：锚点仍在时 after = 当前内容 + 本条 patch；锚点丢了就保留旧预览（落盘也会失败）。
+      if (recomputeAfter) {
+        const next = recomputeAfter(current, record);
+        if (next !== null) record.after = next;
+      }
       rebased += 1;
     }
     if (rebased > 0) this.scheduleSave(2000);

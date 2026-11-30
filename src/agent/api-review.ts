@@ -6,6 +6,7 @@ import { contentHash } from "../utils/hash";
 import { findCallByPendingId } from "../features/change-timeline";
 import type { PendingWriteRecord } from "../types";
 import { bridgePendingId, type BridgeProposal } from "./bridge-schema";
+import { applyPatchToText, type PatchInput } from "./api-patch";
 import { ApiError } from "./errors";
 import type { AgentApi, AgentPendingResult, KnowledgeInput, WriteMeta } from "./api";
 
@@ -166,7 +167,13 @@ export const reviewMethods: ReviewMethods = {
       // 同源多条 patch 依次采纳：把其余同源项的基线推进到当前内容，
       // 否则 vault modify 事件会把它们误标 stale（「目标内容被修改」）。
       if (appliedHash) {
-        await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash);
+        await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
+          if (sibling.request.kind !== "patch_note") return null;
+          const input = sibling.request.args.input;
+          if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+          const preview = applyPatchToText(current, input as PatchInput);
+          return preview.ok ? preview.result : null;
+        });
       }
       this.settlePendingCall(record, true);
       this.plugin.store.recordWriteDecision?.(record, "approved", record.source === "bridge" ? "user_approved" : undefined);

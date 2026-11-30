@@ -892,11 +892,12 @@ test("Store.rebasePendingAfterApprove：同源 patch 采纳一条后其余基线
   const savedWindow = (globalThis as { window?: unknown }).window;
   (globalThis as { window?: unknown }).window = { setTimeout: () => 0, clearTimeout: () => {} };
   try {
-    const n = await store.rebasePendingAfterApprove("notes/a.md", oldHash);
+    const n = await store.rebasePendingAfterApprove("notes/a.md", oldHash, (current) => `${current}\n+新补丁`);
     assert.equal(n, 2, "只 rebase 同 path 同源且未 stale 的两条");
     assert.equal(store.data.pendingWrites[0].beforeHash, newHash);
     assert.equal(store.data.pendingWrites[1].beforeHash, newHash);
     assert.equal(store.data.pendingWrites[0].before, newContent);
+    assert.equal(store.data.pendingWrites[0].after, `${newContent}\n+新补丁`, "after 预览基于当前内容重算");
     assert.equal(store.data.pendingWrites[2].beforeHash, oldHash, "其它 path 不受影响");
     assert.equal(store.data.pendingWrites[3].beforeHash, oldHash, "已 stale 的不复活");
   } finally {

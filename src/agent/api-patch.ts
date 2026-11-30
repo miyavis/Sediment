@@ -8,7 +8,7 @@ import { ApiError } from "./errors";
 import { applyFrontmatterUpdate, findSection, lineChanges, simpleDiff, versionOf } from "./api-helpers";
 import type { AgentApi, WriteMeta } from "./api";
 
-interface PatchInput {
+export interface PatchInput {
   path: string;
   heading?: string;
   find?: string;
@@ -19,6 +19,54 @@ interface PatchInput {
   ifMatch?: string;
   expectedMtime?: number;
   dryRun?: boolean;
+}
+
+/** 把一次 patch 作用到给定文本上，返回新文本。纯函数、不触盘、不改参数。
+ *  patchNote 落盘与同源待审项的 after 重算共用同一套定位逻辑，避免两处漂移。
+ *  锚点丢失/歧义时返回失败原因，由调用方决定抛错还是保留旧预览。 */
+export type PatchPreview =
+  | { ok: true; result: string; createdHeading: boolean }
+  | { ok: false; code: "AMBIGUOUS_MATCH" | "NOT_FOUND" | "MISSING_ANCHOR"; count?: number };
+
+export function applyPatchToText(before: string, input: PatchInput): PatchPreview {
+  const content = String(input.content ?? "");
+  const mode = input.operation === "append_under_heading" ? "append"
+    : input.operation === "prepend_under_heading" ? "prepend"
+    : input.mode ?? "replace";
+
+  if (input.find) {
+    const positions: number[] = [];
+    let from = 0;
+    for (;;) {
+      const at = before.indexOf(input.find, from);
+      if (at < 0) break;
+      positions.push(at);
+      from = at + input.find.length;
+    }
+    if (positions.length > 1 && input.index === undefined) {
+      return { ok: false, code: "AMBIGUOUS_MATCH", count: positions.length };
+    }
+    const position = positions[input.index ?? 0];
+    if (position === undefined) return { ok: false, code: "NOT_FOUND" };
+    return { ok: true, result: before.slice(0, position) + content + before.slice(position + input.find.length), createdHeading: false };
+  }
+
+  if (input.heading) {
+    const section = findSection(before, input.heading, input.index ?? 0);
+    if (!section) {
+      return { ok: true, result: `${before.trimEnd()}\n\n${input.heading}\n${content}\n`, createdHeading: true };
+    }
+    const body = section.lines.slice(section.start, section.end);
+    const incoming = content.split("\n");
+    const nextBody = mode === "replace" ? incoming : mode === "append" ? [...body, "", ...incoming] : [...incoming, "", ...body];
+    return {
+      ok: true,
+      result: [...section.lines.slice(0, section.start), ...nextBody, ...section.lines.slice(section.end)].join("\n"),
+      createdHeading: false,
+    };
+  }
+
+  return { ok: false, code: "MISSING_ANCHOR" };
 }
 
 interface PatchResult {
@@ -71,43 +119,15 @@ export const patchMethods: PatchMethods = {
       return { ...result, mtime: file.stat.mtime, diffSummary: { addedLines: 0, removedLines: 0 } };
     }
 
-    const content = String(input.content ?? "");
-    const mode = input.operation === "append_under_heading" ? "append"
-      : input.operation === "prepend_under_heading" ? "prepend"
-      : input.mode ?? "replace";
-    let createdHeading = false;
-    let result = "";
-
-    if (input.find) {
-      const positions: number[] = [];
-      let from = 0;
-      for (;;) {
-        const at = before.indexOf(input.find, from);
-        if (at < 0) break;
-        positions.push(at);
-        from = at + input.find.length;
+    const applied = applyPatchToText(before, input);
+    if (!applied.ok) {
+      if (applied.code === "AMBIGUOUS_MATCH") {
+        throw new ApiError("AMBIGUOUS_MATCH", `文本片段在文中出现 ${applied.count} 次，请提供更多上下文或指定 index`);
       }
-      if (positions.length > 1 && input.index === undefined) {
-        throw new ApiError("AMBIGUOUS_MATCH", `文本片段在文中出现 ${positions.length} 次，请提供更多上下文或指定 index`);
-      }
-      const position = positions[input.index ?? 0];
-      if (position === undefined) throw new ApiError("NOT_FOUND", `未找到文本片段：${input.find}`, 404);
-      result = before.slice(0, position) + content + before.slice(position + input.find.length);
-    } else if (input.heading) {
-      const section = findSection(before, input.heading, input.index ?? 0);
-      if (!section) {
-        createdHeading = true;
-        result = `${before.trimEnd()}\n\n${input.heading}\n${content}\n`;
-      } else {
-        const body = section.lines.slice(section.start, section.end);
-        const incoming = content.split("\n");
-        const nextBody = mode === "replace" ? incoming : mode === "append" ? [...body, "", ...incoming] : [...incoming, "", ...body];
-        result = [...section.lines.slice(0, section.start), ...nextBody, ...section.lines.slice(section.end)].join("\n");
-      }
-    } else {
+      if (applied.code === "NOT_FOUND") throw new ApiError("NOT_FOUND", `未找到文本片段：${input.find}`, 404);
       throw new ApiError("MISSING_ANCHOR", "patch_note 需要 heading 或 find 参数");
     }
-
+    const { result, createdHeading } = applied;
     const diffSummary = lineChanges(before, result);
     if (input.dryRun) {
       return { path: safe, version: versionOf(result), mtime: file.stat.mtime, diffSummary, previewDiff: simpleDiff(before, result), createdHeading };
@@ -123,7 +143,7 @@ export const patchMethods: PatchMethods = {
     const snapshotId = this.backupNote(safe, before, meta);
     this.plugin.tracker.markAgentWrite(safe);
     await this.vault.process(file, () => result);
-    this.plugin.store.updateDay(this.plugin.store.todayKey(), (day) => { day.aiWordsAdded += countWords(content); });
+    this.plugin.store.updateDay(this.plugin.store.todayKey(), (day) => { day.aiWordsAdded += countWords(String(input.content ?? "")); });
     return { path: safe, version: versionOf(result), mtime: file.stat.mtime, snapshotId: snapshotId || undefined, diffSummary, createdHeading };
   },
 

@@ -1035,7 +1035,7 @@ function inferCategory(title, content, tags, categories) {
 }
 
 // src/agent/api-review.ts
-var import_obsidian = require("obsidian");
+var import_obsidian3 = require("obsidian");
 
 // src/utils/hash.ts
 function contentHash(text) {
@@ -1349,6 +1349,381 @@ function parseBridgeProposal(id, raw) {
   };
 }
 
+// src/agent/api-patch.ts
+var import_obsidian2 = require("obsidian");
+
+// src/tracker.ts
+var import_obsidian = require("obsidian");
+
+// src/utils/dates.ts
+function dateKey(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+function parseKey(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+function addDays(d, n) {
+  const r = new Date(d);
+  r.setDate(r.getDate() + n);
+  return r;
+}
+function startOfWeek(d, weekStart) {
+  const r = new Date(d);
+  r.setHours(0, 0, 0, 0);
+  const diff = (r.getDay() - weekStart + 7) % 7;
+  r.setDate(r.getDate() - diff);
+  return r;
+}
+function endOfWeek(d, weekStart) {
+  return addDays(startOfWeek(d, weekStart), 6);
+}
+function eachDay(start, end) {
+  const out = [];
+  const s = new Date(start);
+  s.setHours(0, 0, 0, 0);
+  const e = new Date(end);
+  e.setHours(0, 0, 0, 0);
+  for (let d = s; d <= e; d = addDays(d, 1)) out.push(dateKey(d));
+  return out;
+}
+function lastNDays(n, end = /* @__PURE__ */ new Date()) {
+  return Array.from({ length: n }, (_, i) => dateKey(addDays(end, -(n - 1 - i))));
+}
+function formatDailyNoteName(format, d) {
+  return format.replace(/YYYY/g, String(d.getFullYear())).replace(/MM/g, String(d.getMonth() + 1).padStart(2, "0")).replace(/DD/g, String(d.getDate()).padStart(2, "0"));
+}
+function dailyNotePath(settings, date) {
+  const folder = normalizeFolder(settings.dailyNoteFolder);
+  const name = formatDailyNoteName(settings.dailyNoteFormat || "YYYY-MM-DD", date);
+  return folder ? `${folder}/${name}.md` : `${name}.md`;
+}
+function hhmm(d) {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function localHHmm(iso) {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso : hhmm(d);
+}
+function localStamp(iso, withSeconds = false) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const base = `${dateKey(d)} ${hhmm(d)}`;
+  return withSeconds ? `${base}:${String(d.getSeconds()).padStart(2, "0")}` : base;
+}
+function isSameLocalDay(iso, key) {
+  const d = new Date(iso);
+  return !isNaN(d.getTime()) && dateKey(d) === key;
+}
+
+// src/tracker.ts
+var defaultClock = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimeout: (id) => window.clearTimeout(id)
+};
+function countWords(text) {
+  var _a2, _b;
+  const cjk = ((_a2 = text.match(/[\u3400-\u9fff]/g)) != null ? _a2 : []).length;
+  const latin = ((_b = text.replace(/[\u3400-\u9fff]/g, " ").match(/[A-Za-z0-9_'-]+/g)) != null ? _b : []).length;
+  return cjk + latin;
+}
+function countCheckedTasks(text) {
+  var _a2;
+  return ((_a2 = text.match(/^\s*[-*+]\s+\[(x|X)\]/gm)) != null ? _a2 : []).length;
+}
+function noteDateKey(text, fallback) {
+  const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (frontmatter) {
+    const field = frontmatter[1].match(/^(?:created|date)\s*:\s*["']?(\d{4}-\d{2}-\d{2})/m);
+    if (field) {
+      const [y, m, d] = field[1].split("-").map(Number);
+      const parsed = new Date(y, m - 1, d);
+      if (parsed.getFullYear() === y && parsed.getMonth() === m - 1 && parsed.getDate() === d) {
+        return field[1];
+      }
+    }
+  }
+  return dateKey(fallback);
+}
+var AGENT_WRITE_WINDOW_MS = 1e4;
+var Tracker = class {
+  constructor(plugin, store, clock = defaultClock) {
+    this.plugin = plugin;
+    this.store = store;
+    this.clock = clock;
+    this.baseline = /* @__PURE__ */ new Map();
+    this.countedSessions = /* @__PURE__ */ new Set();
+    this.activeBuckets = /* @__PURE__ */ new Set();
+    this.agentWrites = /* @__PURE__ */ new Map();
+    this.pendingAgent = /* @__PURE__ */ new Map();
+    this.modifyTimers = /* @__PURE__ */ new Map();
+    this.ready = false;
+    this.startedAt = this.clock.now();
+  }
+  async start() {
+    var _a2;
+    const vault = this.plugin.app.vault;
+    for (const file of vault.getMarkdownFiles()) {
+      this.baseline.set(file.path, await this.snapshot(file));
+    }
+    const today = this.store.todayKey();
+    for (const path of (_a2 = this.store.data.editSessions[today]) != null ? _a2 : []) {
+      this.countedSessions.add(`${today}|${path}`);
+    }
+    this.plugin.registerEvent(
+      vault.on("create", (file) => {
+        if (file instanceof import_obsidian.TFile) void this.onCreate(file);
+      })
+    );
+    this.plugin.registerEvent(
+      vault.on("modify", (file) => {
+        if (file instanceof import_obsidian.TFile) this.scheduleModify(file);
+      })
+    );
+    this.plugin.registerEvent(
+      vault.on("delete", (file) => {
+        this.baseline.delete(file.path);
+        const timer = this.modifyTimers.get(file.path);
+        if (timer !== void 0) this.clock.clearTimeout(timer);
+        this.modifyTimers.delete(file.path);
+        this.clearPendingAgent(file.path);
+      })
+    );
+    this.plugin.registerEvent(
+      vault.on("rename", (file, oldPath) => {
+        const snap = this.baseline.get(oldPath);
+        if (snap) {
+          this.baseline.delete(oldPath);
+          this.baseline.set(file.path, snap);
+        }
+        const timer = this.modifyTimers.get(oldPath);
+        if (timer !== void 0) {
+          this.clock.clearTimeout(timer);
+          this.modifyTimers.delete(oldPath);
+        }
+        const agentAt = this.agentWrites.get(oldPath);
+        if (agentAt !== void 0) {
+          this.agentWrites.delete(oldPath);
+          this.agentWrites.set(file.path, agentAt);
+        }
+        const pending = this.pendingAgent.get(oldPath);
+        if (pending) {
+          this.pendingAgent.delete(oldPath);
+          this.clock.clearTimeout(pending.timer);
+          const remaining = Math.max(0, pending.endsAt - this.clock.now());
+          pending.timer = this.clock.setTimeout(() => void this.settleAgentWindow(file.path), remaining);
+          this.pendingAgent.set(file.path, pending);
+        }
+      })
+    );
+    this.ready = true;
+  }
+  /** 停用插件时清理未执行的去抖修改任务与待结算的 Agent 窗口。 */
+  stop() {
+    for (const timer of this.modifyTimers.values()) this.clock.clearTimeout(timer);
+    this.modifyTimers.clear();
+    for (const path of [...this.pendingAgent.keys()]) this.clearPendingAgent(path);
+  }
+  clearPendingAgent(path) {
+    const pending = this.pendingAgent.get(path);
+    if (!pending) return;
+    this.clock.clearTimeout(pending.timer);
+    this.pendingAgent.delete(path);
+    this.agentWrites.delete(path);
+  }
+  scheduleModify(file) {
+    const previous = this.modifyTimers.get(file.path);
+    if (previous !== void 0) this.clock.clearTimeout(previous);
+    const timer = this.clock.setTimeout(() => {
+      this.modifyTimers.delete(file.path);
+      void this.onModify(file);
+    }, 120);
+    this.modifyTimers.set(file.path, timer);
+  }
+  /** Agent API 写入前调用：标记来源，随后触发的 vault 事件不计入人类统计。 */
+  markAgentWrite(path) {
+    const now = this.clock.now();
+    this.agentWrites.set(path, now);
+    for (const [key, at] of this.agentWrites) {
+      if (now - at > AGENT_WRITE_WINDOW_MS * 6) this.agentWrites.delete(key);
+    }
+    const existing = this.pendingAgent.get(path);
+    if (existing) {
+      existing.expectEvent = true;
+      existing.endsAt = now + AGENT_WRITE_WINDOW_MS;
+      this.clock.clearTimeout(existing.timer);
+      existing.timer = this.clock.setTimeout(() => void this.settleAgentWindow(path), AGENT_WRITE_WINDOW_MS);
+      return;
+    }
+    this.pendingAgent.set(path, {
+      frozen: this.baseline.get(path),
+      agentSnap: null,
+      expectEvent: true,
+      endsAt: now + AGENT_WRITE_WINDOW_MS,
+      timer: this.clock.setTimeout(() => void this.settleAgentWindow(path), AGENT_WRITE_WINDOW_MS)
+    });
+  }
+  isAgentWrite(path) {
+    const at = this.agentWrites.get(path);
+    return at !== void 0 && this.clock.now() - at <= AGENT_WRITE_WINDOW_MS;
+  }
+  /**
+   * 抑制窗口结束：按实际 diff 补计窗口内人的编辑。
+   * 基准优先取 Agent 写入事件的快照（Agent 的词不计入人类统计）；
+   * Agent 事件未到达（如写入前抛错）时回退冻结的人类基线，人的编辑照常补计。
+   */
+  async settleAgentWindow(path) {
+    var _a2, _b;
+    const pending = this.pendingAgent.get(path);
+    if (!pending) return;
+    this.pendingAgent.delete(path);
+    this.clock.clearTimeout(pending.timer);
+    this.agentWrites.delete(path);
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof import_obsidian.TFile)) {
+      this.baseline.delete(path);
+      return;
+    }
+    const final = await this.snapshot(file);
+    const base = (_b = (_a2 = pending.agentSnap) != null ? _a2 : pending.frozen) != null ? _b : final;
+    this.baseline.set(path, final);
+    if (!file.path.endsWith(".md") || this.isExcluded(file.path)) return;
+    const added = Math.max(0, final.words - base.words);
+    const removed = Math.max(0, base.words - final.words);
+    const tasks = Math.max(0, final.tasks - base.tasks);
+    if (added === 0 && removed === 0 && tasks === 0) return;
+    this.countEdit(file, added, removed, tasks);
+  }
+  async snapshot(file) {
+    try {
+      const text = await this.plugin.app.vault.cachedRead(file);
+      return { words: countWords(text), tasks: countCheckedTasks(text) };
+    } catch (e) {
+      return { words: 0, tasks: 0 };
+    }
+  }
+  /** 插件自身产出的目录（日记/复盘/工作日志/备份）不计入人类写作统计。 */
+  isExcluded(path) {
+    return isPathInFolders(path, pluginOwnedFolders(this.store.settings));
+  }
+  /** 单次写入计入的词数上限，防大段粘贴刷分；0 表示不封顶。 */
+  capWords(words) {
+    var _a2;
+    const cap = (_a2 = this.store.settings.wordsPerWriteCap) != null ? _a2 : 0;
+    return cap > 0 ? Math.min(words, cap) : words;
+  }
+  async onCreate(file) {
+    var _a2, _b;
+    if (!this.ready || !file.path.endsWith(".md") || this.isExcluded(file.path)) return;
+    if (file.stat.ctime < this.startedAt - 6e4) return;
+    let text = "";
+    try {
+      text = await this.plugin.app.vault.cachedRead(file);
+    } catch (e) {
+    }
+    const snap = { words: countWords(text), tasks: countCheckedTasks(text) };
+    this.baseline.set(file.path, snap);
+    if (this.isAgentWrite(file.path)) {
+      const pending = this.pendingAgent.get(file.path);
+      if (pending) {
+        pending.agentSnap = snap;
+        pending.expectEvent = false;
+      }
+      return;
+    }
+    if (snap.words > 0) {
+      const hour = new Date(this.clock.now()).getHours();
+      const folder = (_b = (_a2 = file.parent) == null ? void 0 : _a2.path) != null ? _b : "/";
+      const dayKey = noteDateKey(text, new Date(file.stat.ctime));
+      const words = this.capWords(snap.words);
+      this.store.updateDay(dayKey, (day) => {
+        var _a3, _b2;
+        day.notesCreated += 1;
+        day.wordsAdded += words;
+        day.capturedWords += words;
+        day.hourlyWords[hour] = ((_a3 = day.hourlyWords[hour]) != null ? _a3 : 0) + words;
+        day.folderWords[folder] = ((_b2 = day.folderWords[folder]) != null ? _b2 : 0) + words;
+      });
+      this.markSession(file.path);
+      this.markActive();
+    }
+  }
+  async onModify(file) {
+    if (!this.ready || !file.path.endsWith(".md") || this.isExcluded(file.path)) return;
+    const snap = await this.snapshot(file);
+    const pending = this.pendingAgent.get(file.path);
+    if (pending) {
+      if (this.clock.now() < pending.endsAt) {
+        if (pending.expectEvent) {
+          pending.agentSnap = snap;
+          pending.expectEvent = false;
+        }
+        return;
+      }
+      await this.settleAgentWindow(file.path);
+      return;
+    }
+    const prev = this.baseline.get(file.path);
+    this.baseline.set(file.path, snap);
+    if (!prev) return;
+    const added = Math.max(0, snap.words - prev.words);
+    const removed = Math.max(0, prev.words - snap.words);
+    const tasks = Math.max(0, snap.tasks - prev.tasks);
+    if (added === 0 && removed === 0 && tasks === 0) return;
+    this.countEdit(file, added, removed, tasks);
+  }
+  /** 把一次人类编辑 diff 计入当天指标。 */
+  countEdit(file, added, removed, tasks) {
+    var _a2, _b;
+    const hour = new Date(this.clock.now()).getHours();
+    const folder = (_b = (_a2 = file.parent) == null ? void 0 : _a2.path) != null ? _b : "/";
+    const counted = this.capWords(added);
+    const captured = counted >= 200 ? counted : 0;
+    this.store.updateDay(this.store.todayKey(), (day) => {
+      var _a3, _b2;
+      day.wordsAdded += counted;
+      day.wordsRemoved += removed;
+      day.tasksCompleted += tasks;
+      day.capturedWords += captured;
+      day.hourlyWords[hour] = ((_a3 = day.hourlyWords[hour]) != null ? _a3 : 0) + counted;
+      day.folderWords[folder] = ((_b2 = day.folderWords[folder]) != null ? _b2 : 0) + counted;
+    });
+    if (added > 0) this.markSession(file.path);
+    this.markActive();
+  }
+  /** 按 5 分钟桶估算交互活跃时间。 */
+  markActive() {
+    const now = new Date(this.clock.now());
+    const bucket = `${dateKey(now)}|${now.getHours()}:${Math.floor(now.getMinutes() / 5)}`;
+    if (this.activeBuckets.has(bucket)) return;
+    this.activeBuckets.add(bucket);
+    this.store.updateDay(this.store.todayKey(), (day) => {
+      day.activeMinutes += 5;
+    });
+  }
+  /** 同一文件同一天最多记一次有效编辑会话，避免连续键入刷分；去重表持久化。 */
+  markSession(path) {
+    var _a2;
+    if (!this.store.settings.trackEdits) return;
+    const today = dateKey(new Date(this.clock.now()));
+    const key = `${today}|${path}`;
+    if (this.countedSessions.has(key)) return;
+    this.countedSessions.add(key);
+    const list = (_a2 = this.store.data.editSessions[today]) != null ? _a2 : [];
+    if (!list.includes(path)) {
+      list.push(path);
+      this.store.data.editSessions[today] = list;
+    }
+    this.store.updateDay(this.store.todayKey(), (day) => {
+      day.edits += 1;
+    });
+  }
+};
+
 // src/agent/errors.ts
 var AGENT_API_VERSION = 1;
 var ApiError = class extends Error {
@@ -1356,6 +1731,222 @@ var ApiError = class extends Error {
     super(message);
     this.code = code;
     this.status = status;
+  }
+};
+
+// src/agent/api-helpers.ts
+function versionOf(text) {
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+function simpleDiff(before, after) {
+  const oldLines = before.split("\n");
+  const newLines = after.split("\n");
+  let start = 0;
+  while (start < oldLines.length && start < newLines.length && oldLines[start] === newLines[start]) {
+    start += 1;
+  }
+  let endOld = oldLines.length;
+  let endNew = newLines.length;
+  while (endOld > start && endNew > start && oldLines[endOld - 1] === newLines[endNew - 1]) {
+    endOld -= 1;
+    endNew -= 1;
+  }
+  const lines = ["--- before", "+++ after"];
+  for (let index = start; index < endOld; index += 1) lines.push(`-${oldLines[index]}`);
+  for (let index = start; index < endNew; index += 1) lines.push(`+${newLines[index]}`);
+  return lines.join("\n");
+}
+function lineChanges(before, after) {
+  const oldLines = before.split("\n");
+  const newLines = after.split("\n");
+  return {
+    addedLines: newLines.filter((line) => !oldLines.includes(line)).length,
+    removedLines: oldLines.filter((line) => !newLines.includes(line)).length
+  };
+}
+function findSection(text, heading, index) {
+  const lines = text.split("\n");
+  const headingMatch = heading.match(/^(#{1,6})\s+(.*)$/);
+  const level = headingMatch ? headingMatch[1].length : 0;
+  const target = headingMatch ? headingMatch[2].trim() : heading.trim();
+  const matches = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = lines[i].match(/^(#{1,6})\s+(.*)$/);
+    if (!match) continue;
+    if (match[2].trim() === target && (level === 0 || match[1].length === level)) {
+      matches.push({ line: i, level: match[1].length });
+    }
+  }
+  const chosen = matches[index];
+  if (!chosen) return null;
+  let end = lines.length;
+  for (let i = chosen.line + 1; i < lines.length; i += 1) {
+    const match = lines[i].match(/^(#{1,6})\s+/);
+    if (match && match[1].length <= chosen.level) {
+      end = i;
+      break;
+    }
+  }
+  return { start: chosen.line + 1, end, lines };
+}
+function applyFrontmatterUpdate(text, updates) {
+  var _a2;
+  const lines = text.split("\n");
+  let start = -1;
+  let end = -1;
+  if (((_a2 = lines[0]) == null ? void 0 : _a2.trim()) === "---") {
+    for (let i = 1; i < lines.length; i += 1) {
+      if (lines[i].trim() === "---") {
+        end = i;
+        break;
+      }
+    }
+    if (end < 0) throw new Error("frontmatter \u672A\u95ED\u5408");
+    start = 1;
+  }
+  const block = start >= 0 ? lines.slice(start, end) : [];
+  for (const [key, value] of Object.entries(updates)) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const targetIndex = block.findIndex((line) => new RegExp(`^${escaped}\\s*:`).test(line));
+    const replacement = Array.isArray(value) ? value.length ? [`${key}:`, ...value.map((item) => `  - ${JSON.stringify(String(item))}`)] : [`${key}: []`] : [`${key}: ${JSON.stringify(value)}`];
+    if (targetIndex >= 0) block.splice(targetIndex, 1, ...replacement);
+    else block.push(...replacement);
+  }
+  return start >= 0 ? [...lines.slice(0, start), ...block, ...lines.slice(end)].join("\n") : ["---", ...block, "---", "", ...lines].join("\n");
+}
+function stampAgentProvenance(content, agent, today) {
+  const head = content.match(/^---\r?\n[\s\S]*?\r?\n---/);
+  if (!head && /^---\r?\n/.test(content)) return content;
+  if (head && /^source\s*:/m.test(head[0])) return content;
+  const updates = { source: "agent", sediment_status: "draft", agent };
+  if (!head || !/^type\s*:/m.test(head[0])) updates.type = "knowledge";
+  if (!head || !/^date\s*:/m.test(head[0])) updates.date = today;
+  return applyFrontmatterUpdate(content, updates);
+}
+
+// src/agent/api-patch.ts
+function applyPatchToText(before, input) {
+  var _a2, _b, _c, _d;
+  const content = String((_a2 = input.content) != null ? _a2 : "");
+  const mode = input.operation === "append_under_heading" ? "append" : input.operation === "prepend_under_heading" ? "prepend" : (_b = input.mode) != null ? _b : "replace";
+  if (input.find) {
+    const positions = [];
+    let from = 0;
+    for (; ; ) {
+      const at = before.indexOf(input.find, from);
+      if (at < 0) break;
+      positions.push(at);
+      from = at + input.find.length;
+    }
+    if (positions.length > 1 && input.index === void 0) {
+      return { ok: false, code: "AMBIGUOUS_MATCH", count: positions.length };
+    }
+    const position = positions[(_c = input.index) != null ? _c : 0];
+    if (position === void 0) return { ok: false, code: "NOT_FOUND" };
+    return { ok: true, result: before.slice(0, position) + content + before.slice(position + input.find.length), createdHeading: false };
+  }
+  if (input.heading) {
+    const section = findSection(before, input.heading, (_d = input.index) != null ? _d : 0);
+    if (!section) {
+      return { ok: true, result: `${before.trimEnd()}
+
+${input.heading}
+${content}
+`, createdHeading: true };
+    }
+    const body = section.lines.slice(section.start, section.end);
+    const incoming = content.split("\n");
+    const nextBody = mode === "replace" ? incoming : mode === "append" ? [...body, "", ...incoming] : [...incoming, "", ...body];
+    return {
+      ok: true,
+      result: [...section.lines.slice(0, section.start), ...nextBody, ...section.lines.slice(section.end)].join("\n"),
+      createdHeading: false
+    };
+  }
+  return { ok: false, code: "MISSING_ANCHOR" };
+}
+var patchMethods = {
+  async patchNote(input, bypassConfirm = false, meta) {
+    var _a2;
+    const safe = safeAgentPath(input.path, this.vault.configDir);
+    this.assertPathAllowed(safe, "patch");
+    const file = this.vault.getAbstractFileByPath(safe);
+    if (!(file instanceof import_obsidian2.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
+    const before = await this.vault.read(file);
+    if (typeof input.expectedMtime === "number" && input.expectedMtime !== file.stat.mtime) {
+      throw new ApiError("VERSION_CONFLICT", `\u6587\u4EF6\u5DF2\u88AB\u4FEE\u6539\uFF1A${safe}\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u540E\u518D\u5199\u5165`, 409);
+    }
+    if (input.ifMatch && versionOf(before) !== input.ifMatch) {
+      throw new ApiError("VERSION_CONFLICT", `\u7248\u672C\u51B2\u7A81\uFF1A${safe} \u5DF2\u88AB\u4FEE\u6539\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u540E\u518D\u5199\u5165`, 409);
+    }
+    if (input.operation === "update_frontmatter") {
+      let updates;
+      try {
+        updates = JSON.parse(String((_a2 = input.content) != null ? _a2 : "{}"));
+      } catch (e) {
+        throw new ApiError("INVALID_JSON", "update_frontmatter \u7684 content \u5FC5\u987B\u662F JSON \u5BF9\u8C61\u5B57\u7B26\u4E32");
+      }
+      const result2 = await this.updateFrontmatter(safe, updates, input.ifMatch, bypassConfirm, meta);
+      return { ...result2, mtime: file.stat.mtime, diffSummary: { addedLines: 0, removedLines: 0 } };
+    }
+    const applied = applyPatchToText(before, input);
+    if (!applied.ok) {
+      if (applied.code === "AMBIGUOUS_MATCH") {
+        throw new ApiError("AMBIGUOUS_MATCH", `\u6587\u672C\u7247\u6BB5\u5728\u6587\u4E2D\u51FA\u73B0 ${applied.count} \u6B21\uFF0C\u8BF7\u63D0\u4F9B\u66F4\u591A\u4E0A\u4E0B\u6587\u6216\u6307\u5B9A index`);
+      }
+      if (applied.code === "NOT_FOUND") throw new ApiError("NOT_FOUND", `\u672A\u627E\u5230\u6587\u672C\u7247\u6BB5\uFF1A${input.find}`, 404);
+      throw new ApiError("MISSING_ANCHOR", "patch_note \u9700\u8981 heading \u6216 find \u53C2\u6570");
+    }
+    const { result, createdHeading } = applied;
+    const diffSummary = lineChanges(before, result);
+    if (input.dryRun) {
+      return { path: safe, version: versionOf(result), mtime: file.stat.mtime, diffSummary, previewDiff: simpleDiff(before, result), createdHeading };
+    }
+    if (!bypassConfirm && ((meta == null ? void 0 : meta.hold) || this.isConfirmMode())) {
+      return {
+        ...this.holdForConfirm("patch_note", safe, "patch_note", { input }, before, result, meta),
+        path: safe,
+        version: versionOf(result),
+        mtime: file.stat.mtime,
+        diffSummary,
+        createdHeading
+      };
+    }
+    const snapshotId = this.backupNote(safe, before, meta);
+    this.plugin.tracker.markAgentWrite(safe);
+    await this.vault.process(file, () => result);
+    this.plugin.store.updateDay(this.plugin.store.todayKey(), (day) => {
+      var _a3;
+      day.aiWordsAdded += countWords(String((_a3 = input.content) != null ? _a3 : ""));
+    });
+    return { path: safe, version: versionOf(result), mtime: file.stat.mtime, snapshotId: snapshotId || void 0, diffSummary, createdHeading };
+  },
+  async updateFrontmatter(path, updates, ifMatch, bypassConfirm = false, meta) {
+    const safe = safeAgentPath(path, this.vault.configDir);
+    this.assertPathAllowed(safe, "patch");
+    const file = this.vault.getAbstractFileByPath(safe);
+    if (!(file instanceof import_obsidian2.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
+    const before = await this.vault.read(file);
+    if (ifMatch && versionOf(before) !== ifMatch) {
+      throw new Error(`\u7248\u672C\u51B2\u7A81\uFF1A${safe} \u5DF2\u88AB\u4FEE\u6539\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u540E\u518D\u5199\u5165`);
+    }
+    const result = applyFrontmatterUpdate(before, updates);
+    if (!bypassConfirm && ((meta == null ? void 0 : meta.hold) || this.isConfirmMode())) {
+      return {
+        ...this.holdForConfirm("frontmatter", safe, "frontmatter", { path: safe, updates, ifMatch }, before, result, meta),
+        path: safe,
+        version: versionOf(result)
+      };
+    }
+    this.backupNote(safe, before, meta);
+    this.plugin.tracker.markAgentWrite(safe);
+    await this.vault.process(file, () => result);
+    return { path: safe, version: versionOf(result) };
   }
 };
 
@@ -1399,7 +1990,7 @@ var reviewMethods = {
     const message = tf("confirm \u6A21\u5F0F\u4E0B\u5199\u5165\u5DF2\u6302\u8D77\u5F85\u5BA1\uFF1A{path}", { path });
     this.plugin.store.logDiagnostic("storage", message, `${id} \xB7 ${tool}`);
     if (meta.source !== "bridge") {
-      new import_obsidian.Notice(`${t("\u5F85\u5BA1\u5199\u5165")}\uFF1A${path}`);
+      new import_obsidian3.Notice(`${t("\u5F85\u5BA1\u5199\u5165")}\uFF1A${path}`);
     }
     return { pending: true, pendingId: id, path, message };
   },
@@ -1440,7 +2031,7 @@ var reviewMethods = {
   async assertPendingUnchanged(record) {
     const file = this.vault.getAbstractFileByPath(record.path);
     if (record.expectAbsent) {
-      if (file instanceof import_obsidian.TFile) {
+      if (file instanceof import_obsidian3.TFile) {
         throw new ApiError(
           "CONTENT_CHANGED",
           tf("\u5F85\u5BA1\u76EE\u6807\u5728\u6302\u8D77\u540E\u88AB\u521B\u5EFA\uFF0C\u8BF7\u9A73\u56DE\u540E\u8BA9 Agent \u91CD\u53D1\uFF1A{path}", { path: record.path }),
@@ -1450,7 +2041,7 @@ var reviewMethods = {
       return;
     }
     if (record.before === "") return;
-    if (!(file instanceof import_obsidian.TFile)) {
+    if (!(file instanceof import_obsidian3.TFile)) {
       throw new ApiError(
         "STALE_PENDING",
         tf("\u5F85\u5BA1\u5199\u5165\u5DF2\u5931\u6548\uFF08\u76EE\u6807\u88AB\u5220\u9664\u6216\u79FB\u52A8\uFF09\uFF1A{path}\uFF0C\u8BF7\u9A73\u56DE\u540E\u8BA9 Agent \u91CD\u53D1", { path: record.path }),
@@ -1490,7 +2081,13 @@ var reviewMethods = {
       await this.replayPending(record.request, record.agent);
       this.plugin.store.removePendingWrite(id);
       if (appliedHash) {
-        await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash);
+        await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
+          if (sibling.request.kind !== "patch_note") return null;
+          const input = sibling.request.args.input;
+          if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+          const preview = applyPatchToText(current, input);
+          return preview.ok ? preview.result : null;
+        });
       }
       this.settlePendingCall(record, true);
       (_b = (_a2 = this.plugin.store).recordWriteDecision) == null ? void 0 : _b.call(_a2, record, "approved", record.source === "bridge" ? "user_approved" : void 0);
@@ -1643,71 +2240,7 @@ var reviewMethods = {
 };
 
 // src/agent/api-queries.ts
-var import_obsidian2 = require("obsidian");
-
-// src/utils/dates.ts
-function dateKey(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-function parseKey(key) {
-  const [y, m, d] = key.split("-").map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
-}
-function addDays(d, n) {
-  const r = new Date(d);
-  r.setDate(r.getDate() + n);
-  return r;
-}
-function startOfWeek(d, weekStart) {
-  const r = new Date(d);
-  r.setHours(0, 0, 0, 0);
-  const diff = (r.getDay() - weekStart + 7) % 7;
-  r.setDate(r.getDate() - diff);
-  return r;
-}
-function endOfWeek(d, weekStart) {
-  return addDays(startOfWeek(d, weekStart), 6);
-}
-function eachDay(start, end) {
-  const out = [];
-  const s = new Date(start);
-  s.setHours(0, 0, 0, 0);
-  const e = new Date(end);
-  e.setHours(0, 0, 0, 0);
-  for (let d = s; d <= e; d = addDays(d, 1)) out.push(dateKey(d));
-  return out;
-}
-function lastNDays(n, end = /* @__PURE__ */ new Date()) {
-  return Array.from({ length: n }, (_, i) => dateKey(addDays(end, -(n - 1 - i))));
-}
-function formatDailyNoteName(format, d) {
-  return format.replace(/YYYY/g, String(d.getFullYear())).replace(/MM/g, String(d.getMonth() + 1).padStart(2, "0")).replace(/DD/g, String(d.getDate()).padStart(2, "0"));
-}
-function dailyNotePath(settings, date) {
-  const folder = normalizeFolder(settings.dailyNoteFolder);
-  const name = formatDailyNoteName(settings.dailyNoteFormat || "YYYY-MM-DD", date);
-  return folder ? `${folder}/${name}.md` : `${name}.md`;
-}
-function hhmm(d) {
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-function localHHmm(iso) {
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? iso : hhmm(d);
-}
-function localStamp(iso, withSeconds = false) {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  const base = `${dateKey(d)} ${hhmm(d)}`;
-  return withSeconds ? `${base}:${String(d.getSeconds()).padStart(2, "0")}` : base;
-}
-function isSameLocalDay(iso, key) {
-  const d = new Date(iso);
-  return !isNaN(d.getTime()) && dateKey(d) === key;
-}
+var import_obsidian4 = require("obsidian");
 
 // src/features/review.ts
 var METRIC_ROWS = [
@@ -2017,7 +2550,7 @@ var queryMethods = {
     const safe = safeAgentPath(snapshot.path, this.vault.configDir);
     this.assertPathAllowed(safe, "overwrite");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian2.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
+    if (!(file instanceof import_obsidian4.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
     if (this.hasDeniedTag(file)) {
       throw new ApiError("FORBIDDEN", `\u64A4\u9500\u88AB\u62D2\u7EDD\uFF1A${safe} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E`, 403);
     }
@@ -2027,7 +2560,7 @@ var queryMethods = {
 };
 
 // src/agent/api-note-queries.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 var noteQueryMethods = {
   listNotes(folder = "", limit = 50) {
     const prefix = normalizeFolder(folder).toLowerCase();
@@ -2107,7 +2640,7 @@ var noteQueryMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian3.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
+    if (!(file instanceof import_obsidian5.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
     if (this.hasDeniedTag(file)) throw new Error(`\u8BBF\u95EE\u88AB\u62D2\u7EDD\uFF1A${safe} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E`);
     return { path: safe, content: await this.vault.read(file) };
   },
@@ -2116,7 +2649,7 @@ var noteQueryMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian3.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
+    if (!(file instanceof import_obsidian5.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
     const cache = this.plugin.app.metadataCache.getFileCache(file);
     return {
       path: safe,
@@ -2131,7 +2664,7 @@ var noteQueryMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian3.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
+    if (!(file instanceof import_obsidian5.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
     const resolved = (_a2 = this.plugin.app.metadataCache.resolvedLinks) != null ? _a2 : {};
     const allowed = (target) => !this.isDeniedPath(target) && target !== safe;
     const outgoing = include.includes("outgoing") ? Object.keys((_b = resolved[safe]) != null ? _b : {}).filter(allowed) : [];
@@ -2146,10 +2679,10 @@ var noteQueryMethods = {
 };
 
 // src/agent/api-tasks.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 
 // src/features/tasks.ts
-var import_obsidian4 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var CHECKBOX = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
 var TASK_TAG = /(^|\s)#(task|todo)\b/i;
 var TEMPLATE_FOLDER = /(^|\/)[Tt]emplates\//;
@@ -2231,7 +2764,7 @@ var TaskManager = class {
   }
   async complete(path, line) {
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian4.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${path}`);
+    if (!(file instanceof import_obsidian6.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${path}`);
     await this.plugin.app.vault.process(file, (data) => {
       const lines = data.split("\n");
       const index = line - 1;
@@ -2263,7 +2796,7 @@ var TaskManager = class {
     const path = dailyNotePath(settings, date);
     await ensureFolder(this.plugin.app.vault, folder);
     const existing = this.plugin.app.vault.getAbstractFileByPath(path);
-    const file = existing instanceof import_obsidian4.TFile ? existing : await this.plugin.app.vault.create(path, `# ${today}
+    const file = existing instanceof import_obsidian6.TFile ? existing : await this.plugin.app.vault.create(path, `# ${today}
 
 `);
     const grouped = /* @__PURE__ */ new Map();
@@ -2296,7 +2829,7 @@ var taskMethods = {
     this.assertPathAllowed(safe, "patch");
     if (!bypassConfirm && this.isConfirmMode()) {
       const file = this.vault.getAbstractFileByPath(safe);
-      const before = file instanceof import_obsidian5.TFile ? await this.vault.read(file) : "";
+      const before = file instanceof import_obsidian7.TFile ? await this.vault.read(file) : "";
       const after = before.split("\n").map((item, index) => index === line - 1 ? toggleCheckboxLine(item) : item).join("\n");
       return this.holdForConfirm("complete_task", safe, "task_complete", { path: safe, line }, before, after, meta);
     }
@@ -2308,7 +2841,7 @@ var taskMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const daily = dailyNotePath(this.plugin.store.settings, /* @__PURE__ */ new Date());
-    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof import_obsidian5.TFile;
+    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof import_obsidian7.TFile;
     this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
     if (!bypassConfirm && this.isConfirmMode()) {
       const tasks = await this.plugin.tasks.list("all");
@@ -2332,7 +2865,7 @@ ${task.text}
     const settings = this.plugin.store.settings;
     const now = /* @__PURE__ */ new Date();
     const path = dailyNotePath(settings, now);
-    const dailyExists = this.vault.getAbstractFileByPath(path) instanceof import_obsidian5.TFile;
+    const dailyExists = this.vault.getAbstractFileByPath(path) instanceof import_obsidian7.TFile;
     this.assertPathAllowed(path, dailyExists ? "patch" : "create");
     const accessible = (target) => isPathAllowedByMode(target, settings);
     if (!bypassConfirm && this.isConfirmMode()) {
@@ -2396,315 +2929,7 @@ ${task.text}
 };
 
 // src/agent/api-knowledge.ts
-var import_obsidian7 = require("obsidian");
-
-// src/tracker.ts
-var import_obsidian6 = require("obsidian");
-var defaultClock = {
-  now: () => Date.now(),
-  setTimeout: (fn, ms) => window.setTimeout(fn, ms),
-  clearTimeout: (id) => window.clearTimeout(id)
-};
-function countWords(text) {
-  var _a2, _b;
-  const cjk = ((_a2 = text.match(/[\u3400-\u9fff]/g)) != null ? _a2 : []).length;
-  const latin = ((_b = text.replace(/[\u3400-\u9fff]/g, " ").match(/[A-Za-z0-9_'-]+/g)) != null ? _b : []).length;
-  return cjk + latin;
-}
-function countCheckedTasks(text) {
-  var _a2;
-  return ((_a2 = text.match(/^\s*[-*+]\s+\[(x|X)\]/gm)) != null ? _a2 : []).length;
-}
-function noteDateKey(text, fallback) {
-  const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (frontmatter) {
-    const field = frontmatter[1].match(/^(?:created|date)\s*:\s*["']?(\d{4}-\d{2}-\d{2})/m);
-    if (field) {
-      const [y, m, d] = field[1].split("-").map(Number);
-      const parsed = new Date(y, m - 1, d);
-      if (parsed.getFullYear() === y && parsed.getMonth() === m - 1 && parsed.getDate() === d) {
-        return field[1];
-      }
-    }
-  }
-  return dateKey(fallback);
-}
-var AGENT_WRITE_WINDOW_MS = 1e4;
-var Tracker = class {
-  constructor(plugin, store, clock = defaultClock) {
-    this.plugin = plugin;
-    this.store = store;
-    this.clock = clock;
-    this.baseline = /* @__PURE__ */ new Map();
-    this.countedSessions = /* @__PURE__ */ new Set();
-    this.activeBuckets = /* @__PURE__ */ new Set();
-    this.agentWrites = /* @__PURE__ */ new Map();
-    this.pendingAgent = /* @__PURE__ */ new Map();
-    this.modifyTimers = /* @__PURE__ */ new Map();
-    this.ready = false;
-    this.startedAt = this.clock.now();
-  }
-  async start() {
-    var _a2;
-    const vault = this.plugin.app.vault;
-    for (const file of vault.getMarkdownFiles()) {
-      this.baseline.set(file.path, await this.snapshot(file));
-    }
-    const today = this.store.todayKey();
-    for (const path of (_a2 = this.store.data.editSessions[today]) != null ? _a2 : []) {
-      this.countedSessions.add(`${today}|${path}`);
-    }
-    this.plugin.registerEvent(
-      vault.on("create", (file) => {
-        if (file instanceof import_obsidian6.TFile) void this.onCreate(file);
-      })
-    );
-    this.plugin.registerEvent(
-      vault.on("modify", (file) => {
-        if (file instanceof import_obsidian6.TFile) this.scheduleModify(file);
-      })
-    );
-    this.plugin.registerEvent(
-      vault.on("delete", (file) => {
-        this.baseline.delete(file.path);
-        const timer = this.modifyTimers.get(file.path);
-        if (timer !== void 0) this.clock.clearTimeout(timer);
-        this.modifyTimers.delete(file.path);
-        this.clearPendingAgent(file.path);
-      })
-    );
-    this.plugin.registerEvent(
-      vault.on("rename", (file, oldPath) => {
-        const snap = this.baseline.get(oldPath);
-        if (snap) {
-          this.baseline.delete(oldPath);
-          this.baseline.set(file.path, snap);
-        }
-        const timer = this.modifyTimers.get(oldPath);
-        if (timer !== void 0) {
-          this.clock.clearTimeout(timer);
-          this.modifyTimers.delete(oldPath);
-        }
-        const agentAt = this.agentWrites.get(oldPath);
-        if (agentAt !== void 0) {
-          this.agentWrites.delete(oldPath);
-          this.agentWrites.set(file.path, agentAt);
-        }
-        const pending = this.pendingAgent.get(oldPath);
-        if (pending) {
-          this.pendingAgent.delete(oldPath);
-          this.clock.clearTimeout(pending.timer);
-          const remaining = Math.max(0, pending.endsAt - this.clock.now());
-          pending.timer = this.clock.setTimeout(() => void this.settleAgentWindow(file.path), remaining);
-          this.pendingAgent.set(file.path, pending);
-        }
-      })
-    );
-    this.ready = true;
-  }
-  /** 停用插件时清理未执行的去抖修改任务与待结算的 Agent 窗口。 */
-  stop() {
-    for (const timer of this.modifyTimers.values()) this.clock.clearTimeout(timer);
-    this.modifyTimers.clear();
-    for (const path of [...this.pendingAgent.keys()]) this.clearPendingAgent(path);
-  }
-  clearPendingAgent(path) {
-    const pending = this.pendingAgent.get(path);
-    if (!pending) return;
-    this.clock.clearTimeout(pending.timer);
-    this.pendingAgent.delete(path);
-    this.agentWrites.delete(path);
-  }
-  scheduleModify(file) {
-    const previous = this.modifyTimers.get(file.path);
-    if (previous !== void 0) this.clock.clearTimeout(previous);
-    const timer = this.clock.setTimeout(() => {
-      this.modifyTimers.delete(file.path);
-      void this.onModify(file);
-    }, 120);
-    this.modifyTimers.set(file.path, timer);
-  }
-  /** Agent API 写入前调用：标记来源，随后触发的 vault 事件不计入人类统计。 */
-  markAgentWrite(path) {
-    const now = this.clock.now();
-    this.agentWrites.set(path, now);
-    for (const [key, at] of this.agentWrites) {
-      if (now - at > AGENT_WRITE_WINDOW_MS * 6) this.agentWrites.delete(key);
-    }
-    const existing = this.pendingAgent.get(path);
-    if (existing) {
-      existing.expectEvent = true;
-      existing.endsAt = now + AGENT_WRITE_WINDOW_MS;
-      this.clock.clearTimeout(existing.timer);
-      existing.timer = this.clock.setTimeout(() => void this.settleAgentWindow(path), AGENT_WRITE_WINDOW_MS);
-      return;
-    }
-    this.pendingAgent.set(path, {
-      frozen: this.baseline.get(path),
-      agentSnap: null,
-      expectEvent: true,
-      endsAt: now + AGENT_WRITE_WINDOW_MS,
-      timer: this.clock.setTimeout(() => void this.settleAgentWindow(path), AGENT_WRITE_WINDOW_MS)
-    });
-  }
-  isAgentWrite(path) {
-    const at = this.agentWrites.get(path);
-    return at !== void 0 && this.clock.now() - at <= AGENT_WRITE_WINDOW_MS;
-  }
-  /**
-   * 抑制窗口结束：按实际 diff 补计窗口内人的编辑。
-   * 基准优先取 Agent 写入事件的快照（Agent 的词不计入人类统计）；
-   * Agent 事件未到达（如写入前抛错）时回退冻结的人类基线，人的编辑照常补计。
-   */
-  async settleAgentWindow(path) {
-    var _a2, _b;
-    const pending = this.pendingAgent.get(path);
-    if (!pending) return;
-    this.pendingAgent.delete(path);
-    this.clock.clearTimeout(pending.timer);
-    this.agentWrites.delete(path);
-    const file = this.plugin.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian6.TFile)) {
-      this.baseline.delete(path);
-      return;
-    }
-    const final = await this.snapshot(file);
-    const base = (_b = (_a2 = pending.agentSnap) != null ? _a2 : pending.frozen) != null ? _b : final;
-    this.baseline.set(path, final);
-    if (!file.path.endsWith(".md") || this.isExcluded(file.path)) return;
-    const added = Math.max(0, final.words - base.words);
-    const removed = Math.max(0, base.words - final.words);
-    const tasks = Math.max(0, final.tasks - base.tasks);
-    if (added === 0 && removed === 0 && tasks === 0) return;
-    this.countEdit(file, added, removed, tasks);
-  }
-  async snapshot(file) {
-    try {
-      const text = await this.plugin.app.vault.cachedRead(file);
-      return { words: countWords(text), tasks: countCheckedTasks(text) };
-    } catch (e) {
-      return { words: 0, tasks: 0 };
-    }
-  }
-  /** 插件自身产出的目录（日记/复盘/工作日志/备份）不计入人类写作统计。 */
-  isExcluded(path) {
-    return isPathInFolders(path, pluginOwnedFolders(this.store.settings));
-  }
-  /** 单次写入计入的词数上限，防大段粘贴刷分；0 表示不封顶。 */
-  capWords(words) {
-    var _a2;
-    const cap = (_a2 = this.store.settings.wordsPerWriteCap) != null ? _a2 : 0;
-    return cap > 0 ? Math.min(words, cap) : words;
-  }
-  async onCreate(file) {
-    var _a2, _b;
-    if (!this.ready || !file.path.endsWith(".md") || this.isExcluded(file.path)) return;
-    if (file.stat.ctime < this.startedAt - 6e4) return;
-    let text = "";
-    try {
-      text = await this.plugin.app.vault.cachedRead(file);
-    } catch (e) {
-    }
-    const snap = { words: countWords(text), tasks: countCheckedTasks(text) };
-    this.baseline.set(file.path, snap);
-    if (this.isAgentWrite(file.path)) {
-      const pending = this.pendingAgent.get(file.path);
-      if (pending) {
-        pending.agentSnap = snap;
-        pending.expectEvent = false;
-      }
-      return;
-    }
-    if (snap.words > 0) {
-      const hour = new Date(this.clock.now()).getHours();
-      const folder = (_b = (_a2 = file.parent) == null ? void 0 : _a2.path) != null ? _b : "/";
-      const dayKey = noteDateKey(text, new Date(file.stat.ctime));
-      const words = this.capWords(snap.words);
-      this.store.updateDay(dayKey, (day) => {
-        var _a3, _b2;
-        day.notesCreated += 1;
-        day.wordsAdded += words;
-        day.capturedWords += words;
-        day.hourlyWords[hour] = ((_a3 = day.hourlyWords[hour]) != null ? _a3 : 0) + words;
-        day.folderWords[folder] = ((_b2 = day.folderWords[folder]) != null ? _b2 : 0) + words;
-      });
-      this.markSession(file.path);
-      this.markActive();
-    }
-  }
-  async onModify(file) {
-    if (!this.ready || !file.path.endsWith(".md") || this.isExcluded(file.path)) return;
-    const snap = await this.snapshot(file);
-    const pending = this.pendingAgent.get(file.path);
-    if (pending) {
-      if (this.clock.now() < pending.endsAt) {
-        if (pending.expectEvent) {
-          pending.agentSnap = snap;
-          pending.expectEvent = false;
-        }
-        return;
-      }
-      await this.settleAgentWindow(file.path);
-      return;
-    }
-    const prev = this.baseline.get(file.path);
-    this.baseline.set(file.path, snap);
-    if (!prev) return;
-    const added = Math.max(0, snap.words - prev.words);
-    const removed = Math.max(0, prev.words - snap.words);
-    const tasks = Math.max(0, snap.tasks - prev.tasks);
-    if (added === 0 && removed === 0 && tasks === 0) return;
-    this.countEdit(file, added, removed, tasks);
-  }
-  /** 把一次人类编辑 diff 计入当天指标。 */
-  countEdit(file, added, removed, tasks) {
-    var _a2, _b;
-    const hour = new Date(this.clock.now()).getHours();
-    const folder = (_b = (_a2 = file.parent) == null ? void 0 : _a2.path) != null ? _b : "/";
-    const counted = this.capWords(added);
-    const captured = counted >= 200 ? counted : 0;
-    this.store.updateDay(this.store.todayKey(), (day) => {
-      var _a3, _b2;
-      day.wordsAdded += counted;
-      day.wordsRemoved += removed;
-      day.tasksCompleted += tasks;
-      day.capturedWords += captured;
-      day.hourlyWords[hour] = ((_a3 = day.hourlyWords[hour]) != null ? _a3 : 0) + counted;
-      day.folderWords[folder] = ((_b2 = day.folderWords[folder]) != null ? _b2 : 0) + counted;
-    });
-    if (added > 0) this.markSession(file.path);
-    this.markActive();
-  }
-  /** 按 5 分钟桶估算交互活跃时间。 */
-  markActive() {
-    const now = new Date(this.clock.now());
-    const bucket = `${dateKey(now)}|${now.getHours()}:${Math.floor(now.getMinutes() / 5)}`;
-    if (this.activeBuckets.has(bucket)) return;
-    this.activeBuckets.add(bucket);
-    this.store.updateDay(this.store.todayKey(), (day) => {
-      day.activeMinutes += 5;
-    });
-  }
-  /** 同一文件同一天最多记一次有效编辑会话，避免连续键入刷分；去重表持久化。 */
-  markSession(path) {
-    var _a2;
-    if (!this.store.settings.trackEdits) return;
-    const today = dateKey(new Date(this.clock.now()));
-    const key = `${today}|${path}`;
-    if (this.countedSessions.has(key)) return;
-    this.countedSessions.add(key);
-    const list = (_a2 = this.store.data.editSessions[today]) != null ? _a2 : [];
-    if (!list.includes(path)) {
-      list.push(path);
-      this.store.data.editSessions[today] = list;
-    }
-    this.store.updateDay(this.store.todayKey(), (day) => {
-      day.edits += 1;
-    });
-  }
-};
-
-// src/agent/api-knowledge.ts
+var import_obsidian8 = require("obsidian");
 function fmScalar(value) {
   return value.replace(/[\r\n]+/g, " ").trim();
 }
@@ -2726,7 +2951,7 @@ var knowledgeMethods = {
     };
     const folder = normalizeFolder(this.plugin.store.settings.workLogFolder);
     const path = folder ? `${folder}/${log.date}.md` : `${log.date}.md`;
-    const logExists = this.vault.getAbstractFileByPath(path) instanceof import_obsidian7.TFile;
+    const logExists = this.vault.getAbstractFileByPath(path) instanceof import_obsidian8.TFile;
     this.assertPathAllowed(path, logExists ? "patch" : "create");
     const block = [
       `## ${log.time} \xB7 ${log.agent}`,
@@ -2746,7 +2971,7 @@ var knowledgeMethods = {
     ].join("\n");
     if (!bypassConfirm && this.isConfirmMode()) {
       const abstract2 = this.vault.getAbstractFileByPath(path);
-      const exists = abstract2 instanceof import_obsidian7.TFile;
+      const exists = abstract2 instanceof import_obsidian8.TFile;
       const previous2 = exists ? await this.vault.read(abstract2) : "";
       const preview = exists ? previous2 : `# ${t("\u5DE5\u4F5C\u65E5\u5FD7")} ${log.date}
 
@@ -2757,7 +2982,7 @@ ${block}`, meta);
     }
     await ensureFolder(this.vault, folder);
     const abstract = this.vault.getAbstractFileByPath(path);
-    const file = abstract instanceof import_obsidian7.TFile ? abstract : await this.vault.create(path, `# ${t("\u5DE5\u4F5C\u65E5\u5FD7")} ${log.date}
+    const file = abstract instanceof import_obsidian8.TFile ? abstract : await this.vault.create(path, `# ${t("\u5DE5\u4F5C\u65E5\u5FD7")} ${log.date}
 
 `);
     const previous = await this.vault.read(file);
@@ -2862,104 +3087,7 @@ ${block}`);
 };
 
 // src/agent/api-note-writes.ts
-var import_obsidian8 = require("obsidian");
-
-// src/agent/api-helpers.ts
-function versionOf(text) {
-  let hash = 2166136261;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(16);
-}
-function simpleDiff(before, after) {
-  const oldLines = before.split("\n");
-  const newLines = after.split("\n");
-  let start = 0;
-  while (start < oldLines.length && start < newLines.length && oldLines[start] === newLines[start]) {
-    start += 1;
-  }
-  let endOld = oldLines.length;
-  let endNew = newLines.length;
-  while (endOld > start && endNew > start && oldLines[endOld - 1] === newLines[endNew - 1]) {
-    endOld -= 1;
-    endNew -= 1;
-  }
-  const lines = ["--- before", "+++ after"];
-  for (let index = start; index < endOld; index += 1) lines.push(`-${oldLines[index]}`);
-  for (let index = start; index < endNew; index += 1) lines.push(`+${newLines[index]}`);
-  return lines.join("\n");
-}
-function lineChanges(before, after) {
-  const oldLines = before.split("\n");
-  const newLines = after.split("\n");
-  return {
-    addedLines: newLines.filter((line) => !oldLines.includes(line)).length,
-    removedLines: oldLines.filter((line) => !newLines.includes(line)).length
-  };
-}
-function findSection(text, heading, index) {
-  const lines = text.split("\n");
-  const headingMatch = heading.match(/^(#{1,6})\s+(.*)$/);
-  const level = headingMatch ? headingMatch[1].length : 0;
-  const target = headingMatch ? headingMatch[2].trim() : heading.trim();
-  const matches = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const match = lines[i].match(/^(#{1,6})\s+(.*)$/);
-    if (!match) continue;
-    if (match[2].trim() === target && (level === 0 || match[1].length === level)) {
-      matches.push({ line: i, level: match[1].length });
-    }
-  }
-  const chosen = matches[index];
-  if (!chosen) return null;
-  let end = lines.length;
-  for (let i = chosen.line + 1; i < lines.length; i += 1) {
-    const match = lines[i].match(/^(#{1,6})\s+/);
-    if (match && match[1].length <= chosen.level) {
-      end = i;
-      break;
-    }
-  }
-  return { start: chosen.line + 1, end, lines };
-}
-function applyFrontmatterUpdate(text, updates) {
-  var _a2;
-  const lines = text.split("\n");
-  let start = -1;
-  let end = -1;
-  if (((_a2 = lines[0]) == null ? void 0 : _a2.trim()) === "---") {
-    for (let i = 1; i < lines.length; i += 1) {
-      if (lines[i].trim() === "---") {
-        end = i;
-        break;
-      }
-    }
-    if (end < 0) throw new Error("frontmatter \u672A\u95ED\u5408");
-    start = 1;
-  }
-  const block = start >= 0 ? lines.slice(start, end) : [];
-  for (const [key, value] of Object.entries(updates)) {
-    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const targetIndex = block.findIndex((line) => new RegExp(`^${escaped}\\s*:`).test(line));
-    const replacement = Array.isArray(value) ? value.length ? [`${key}:`, ...value.map((item) => `  - ${JSON.stringify(String(item))}`)] : [`${key}: []`] : [`${key}: ${JSON.stringify(value)}`];
-    if (targetIndex >= 0) block.splice(targetIndex, 1, ...replacement);
-    else block.push(...replacement);
-  }
-  return start >= 0 ? [...lines.slice(0, start), ...block, ...lines.slice(end)].join("\n") : ["---", ...block, "---", "", ...lines].join("\n");
-}
-function stampAgentProvenance(content, agent, today) {
-  const head = content.match(/^---\r?\n[\s\S]*?\r?\n---/);
-  if (!head && /^---\r?\n/.test(content)) return content;
-  if (head && /^source\s*:/m.test(head[0])) return content;
-  const updates = { source: "agent", sediment_status: "draft", agent };
-  if (!head || !/^type\s*:/m.test(head[0])) updates.type = "knowledge";
-  if (!head || !/^date\s*:/m.test(head[0])) updates.date = today;
-  return applyFrontmatterUpdate(content, updates);
-}
-
-// src/agent/api-note-writes.ts
+var import_obsidian9 = require("obsidian");
 var noteWriteMethods = {
   async writeNote(path, content, mode = "create", bypassConfirm = false, meta) {
     const safe = safeAgentPath(path, this.vault.configDir);
@@ -2970,8 +3098,8 @@ var noteWriteMethods = {
     const knowledgeBase = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
     const finalContent = mode === "create" && knowledgeBase.length > 0 && safe.startsWith(`${knowledgeBase}/`) ? stampAgentProvenance(content, (meta == null ? void 0 : meta.agent) || "agent", dateKey(/* @__PURE__ */ new Date())) : content;
     if (!bypassConfirm && ((meta == null ? void 0 : meta.hold) || this.isConfirmMode())) {
-      const previous = existing instanceof import_obsidian8.TFile ? await this.vault.read(existing) : "";
-      const after = mode === "append" && existing instanceof import_obsidian8.TFile ? `${previous.trimEnd()}
+      const previous = existing instanceof import_obsidian9.TFile ? await this.vault.read(existing) : "";
+      const after = mode === "append" && existing instanceof import_obsidian9.TFile ? `${previous.trimEnd()}
 
 ${finalContent}` : finalContent;
       return {
@@ -2981,13 +3109,13 @@ ${finalContent}` : finalContent;
     }
     await ensureFolder(this.vault, folder);
     this.plugin.tracker.markAgentWrite(safe);
-    if (mode === "append" && existing instanceof import_obsidian8.TFile) {
+    if (mode === "append" && existing instanceof import_obsidian9.TFile) {
       const previous = await this.vault.read(existing);
       this.backupNote(safe, previous, meta);
       await this.vault.modify(existing, `${previous.trimEnd()}
 
 ${finalContent}`);
-    } else if (existing instanceof import_obsidian8.TFile) {
+    } else if (existing instanceof import_obsidian9.TFile) {
       const previous = await this.vault.read(existing);
       this.backupNote(safe, previous, meta);
       await this.vault.modify(existing, finalContent);
@@ -3001,7 +3129,7 @@ ${finalContent}`);
   },
   async addMemo(text, tags = [], sourcePath, sourceLine, bypassConfirm = false, meta) {
     const daily = dailyNotePath(this.plugin.store.settings, /* @__PURE__ */ new Date());
-    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof import_obsidian8.TFile;
+    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof import_obsidian9.TFile;
     this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
     if (!bypassConfirm && this.isConfirmMode()) {
       const tagStr = tags.length ? `
@@ -3022,115 +3150,6 @@ ${String(text != null ? text : "").trim()}${tagStr}`,
       tags,
       sourcePath ? { path: sourcePath, line: sourceLine != null ? sourceLine : 1 } : void 0
     );
-  }
-};
-
-// src/agent/api-patch.ts
-var import_obsidian9 = require("obsidian");
-var patchMethods = {
-  async patchNote(input, bypassConfirm = false, meta) {
-    var _a2, _b, _c, _d, _e;
-    const safe = safeAgentPath(input.path, this.vault.configDir);
-    this.assertPathAllowed(safe, "patch");
-    const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian9.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
-    const before = await this.vault.read(file);
-    if (typeof input.expectedMtime === "number" && input.expectedMtime !== file.stat.mtime) {
-      throw new ApiError("VERSION_CONFLICT", `\u6587\u4EF6\u5DF2\u88AB\u4FEE\u6539\uFF1A${safe}\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u540E\u518D\u5199\u5165`, 409);
-    }
-    if (input.ifMatch && versionOf(before) !== input.ifMatch) {
-      throw new ApiError("VERSION_CONFLICT", `\u7248\u672C\u51B2\u7A81\uFF1A${safe} \u5DF2\u88AB\u4FEE\u6539\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u540E\u518D\u5199\u5165`, 409);
-    }
-    if (input.operation === "update_frontmatter") {
-      let updates;
-      try {
-        updates = JSON.parse(String((_a2 = input.content) != null ? _a2 : "{}"));
-      } catch (e) {
-        throw new ApiError("INVALID_JSON", "update_frontmatter \u7684 content \u5FC5\u987B\u662F JSON \u5BF9\u8C61\u5B57\u7B26\u4E32");
-      }
-      const result2 = await this.updateFrontmatter(safe, updates, input.ifMatch, bypassConfirm, meta);
-      return { ...result2, mtime: file.stat.mtime, diffSummary: { addedLines: 0, removedLines: 0 } };
-    }
-    const content = String((_b = input.content) != null ? _b : "");
-    const mode = input.operation === "append_under_heading" ? "append" : input.operation === "prepend_under_heading" ? "prepend" : (_c = input.mode) != null ? _c : "replace";
-    let createdHeading = false;
-    let result = "";
-    if (input.find) {
-      const positions = [];
-      let from = 0;
-      for (; ; ) {
-        const at = before.indexOf(input.find, from);
-        if (at < 0) break;
-        positions.push(at);
-        from = at + input.find.length;
-      }
-      if (positions.length > 1 && input.index === void 0) {
-        throw new ApiError("AMBIGUOUS_MATCH", `\u6587\u672C\u7247\u6BB5\u5728\u6587\u4E2D\u51FA\u73B0 ${positions.length} \u6B21\uFF0C\u8BF7\u63D0\u4F9B\u66F4\u591A\u4E0A\u4E0B\u6587\u6216\u6307\u5B9A index`);
-      }
-      const position = positions[(_d = input.index) != null ? _d : 0];
-      if (position === void 0) throw new ApiError("NOT_FOUND", `\u672A\u627E\u5230\u6587\u672C\u7247\u6BB5\uFF1A${input.find}`, 404);
-      result = before.slice(0, position) + content + before.slice(position + input.find.length);
-    } else if (input.heading) {
-      const section = findSection(before, input.heading, (_e = input.index) != null ? _e : 0);
-      if (!section) {
-        createdHeading = true;
-        result = `${before.trimEnd()}
-
-${input.heading}
-${content}
-`;
-      } else {
-        const body = section.lines.slice(section.start, section.end);
-        const incoming = content.split("\n");
-        const nextBody = mode === "replace" ? incoming : mode === "append" ? [...body, "", ...incoming] : [...incoming, "", ...body];
-        result = [...section.lines.slice(0, section.start), ...nextBody, ...section.lines.slice(section.end)].join("\n");
-      }
-    } else {
-      throw new ApiError("MISSING_ANCHOR", "patch_note \u9700\u8981 heading \u6216 find \u53C2\u6570");
-    }
-    const diffSummary = lineChanges(before, result);
-    if (input.dryRun) {
-      return { path: safe, version: versionOf(result), mtime: file.stat.mtime, diffSummary, previewDiff: simpleDiff(before, result), createdHeading };
-    }
-    if (!bypassConfirm && ((meta == null ? void 0 : meta.hold) || this.isConfirmMode())) {
-      return {
-        ...this.holdForConfirm("patch_note", safe, "patch_note", { input }, before, result, meta),
-        path: safe,
-        version: versionOf(result),
-        mtime: file.stat.mtime,
-        diffSummary,
-        createdHeading
-      };
-    }
-    const snapshotId = this.backupNote(safe, before, meta);
-    this.plugin.tracker.markAgentWrite(safe);
-    await this.vault.process(file, () => result);
-    this.plugin.store.updateDay(this.plugin.store.todayKey(), (day) => {
-      day.aiWordsAdded += countWords(content);
-    });
-    return { path: safe, version: versionOf(result), mtime: file.stat.mtime, snapshotId: snapshotId || void 0, diffSummary, createdHeading };
-  },
-  async updateFrontmatter(path, updates, ifMatch, bypassConfirm = false, meta) {
-    const safe = safeAgentPath(path, this.vault.configDir);
-    this.assertPathAllowed(safe, "patch");
-    const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian9.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
-    const before = await this.vault.read(file);
-    if (ifMatch && versionOf(before) !== ifMatch) {
-      throw new Error(`\u7248\u672C\u51B2\u7A81\uFF1A${safe} \u5DF2\u88AB\u4FEE\u6539\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u540E\u518D\u5199\u5165`);
-    }
-    const result = applyFrontmatterUpdate(before, updates);
-    if (!bypassConfirm && ((meta == null ? void 0 : meta.hold) || this.isConfirmMode())) {
-      return {
-        ...this.holdForConfirm("frontmatter", safe, "frontmatter", { path: safe, updates, ifMatch }, before, result, meta),
-        path: safe,
-        version: versionOf(result)
-      };
-    }
-    this.backupNote(safe, before, meta);
-    this.plugin.tracker.markAgentWrite(safe);
-    await this.vault.process(file, () => result);
-    return { path: safe, version: versionOf(result) };
   }
 };
 
@@ -5045,7 +5064,7 @@ var Store = class {
    *  若不更新 beforeHash，其余会被 vault modify 事件误标 stale（「目标内容被修改」）。
    *  落盘仍走 replayPending 按原请求重新定位，因此只更新基线不影响补丁语义。
    *  after 预览仍是相对最初版本的结果，UI 需提示「同源批量写入」。 */
-  async rebasePendingAfterApprove(path, oldBeforeHash) {
+  async rebasePendingAfterApprove(path, oldBeforeHash, recomputeAfter) {
     var _a2;
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof import_obsidian13.TFile)) return 0;
@@ -5056,6 +5075,10 @@ var Store = class {
       if (record.path !== path || record.stale || record.beforeHash !== oldBeforeHash) continue;
       record.before = current;
       record.beforeHash = newHash;
+      if (recomputeAfter) {
+        const next = recomputeAfter(current, record);
+        if (next !== null) record.after = next;
+      }
       rebased += 1;
     }
     if (rebased > 0) this.scheduleSave(2e3);

@@ -460,7 +460,11 @@ export function fakeConfirmPlugin(partial: Partial<SedimentSettings> = {}, files
       const index = pendingWrites.findIndex((item) => item.id === id);
       return index < 0 ? undefined : pendingWrites.splice(index, 1)[0];
     },
-    rebasePendingAfterApprove: async (path: string, oldHash: string) => {
+    rebasePendingAfterApprove: async (
+      path: string,
+      oldHash: string,
+      recomputeAfter?: (current: string, record: Record<string, any>) => string | null
+    ) => {
       const file = vault.getAbstractFileByPath(path) as { path: string } | null;
       if (!file) return 0;
       const current = fileStore.get(path) ?? "";
@@ -470,6 +474,10 @@ export function fakeConfirmPlugin(partial: Partial<SedimentSettings> = {}, files
         if (r.path === path && !r.stale && r.beforeHash === oldHash) {
           r.before = current;
           r.beforeHash = newHash;
+          if (recomputeAfter) {
+            const next = recomputeAfter(current, r);
+            if (next !== null) r.after = next;
+          }
           n += 1;
         }
       }
