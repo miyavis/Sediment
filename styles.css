@@ -2074,13 +2074,28 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
   background-color: rgb(0 0 0 / 55%);
 }
 
-.sd-diff-modal {
+/* 真正限制弹窗宽度的是 .modal，不是 contentEl(.sd-diff-modal)。
+   只给 contentEl 设宽会被 .modal 裁切：标题开头丢失、底部出现横向滚动条。 */
+.modal-container:has(.sd-diff-modal) .modal {
   width: min(94vw, 1400px) !important;
-  max-width: 94vw !important;
+  max-width: min(94vw, 1400px) !important;
   max-height: 92vh !important;
+}
+
+.sd-diff-modal {
+  width: 100%;
+  max-width: none;
+  max-height: 92vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* 合并预览标题很长，允许换行，避免单行溢出被裁。 */
+.sd-diff-modal > h2 {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 1.15em;
 }
 
 .sd-diff-modal > h2,
