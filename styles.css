@@ -2097,6 +2097,8 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
    只放大内部的 .modal 窗口，遮罩仍铺满整个 Obsidian 窗口并调暗。 */
 .modal-container:has(.sd-diff-modal) .modal-background {
   background-color: rgb(0 0 0 / 55%);
+  /* 毛玻璃：模糊弹窗背后的壁纸与列表，让审批更聚焦（参考 Obsidian 中文论坛 CSS snippets）。 */
+  backdrop-filter: blur(4px);
 }
 
 /* 真正限制弹窗宽度的是 .modal，不是 contentEl(.sd-diff-modal)。
