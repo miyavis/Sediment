@@ -329,6 +329,11 @@ var EN = {
   "Sediment \u770B\u677F": "Sediment dashboard",
   "{n} \u5206": "{n} pts",
   "\u5199\u4F5C {words} / {goal} \u5B57": "Writing {words} / {goal} words",
+  "\u4ECA\u65E5 Agent {n} \u6B21": "{n} Agent calls today",
+  "\u5F85\u5BA1 {n} \xB7 \u91C7\u7EB3 {n} \xB7 \u9A73\u56DE {n}": "Pending {n} \xB7 approved {n} \xB7 rejected {n}",
+  "AI \u5199\u5165 {n} \u5B57": "{n} AI-written words",
+  "\u5BA1\u6279\u5B8C\u6210\u7387": "Review completion",
+  "\u95ED\u73AF\u8FDB\u5EA6\uFF1A\u91C7\u7EB3 {ok} / \u5F85\u5904\u7406 {total}": "Closure: {ok} approved / {total} to handle",
   "\u8FDE\u7EED {streak} \u5929 \xB7 \u6700\u957F {longest} \u5929": "Streak {streak} days \xB7 best {longest}",
   "\u8FD1": "Last",
   "\u8FD1 53 \u5468": "Last 53 weeks",
@@ -10322,34 +10327,44 @@ function renderHints(view, root) {
   };
 }
 function renderTodayCard(view, root) {
+  var _a2, _b, _c, _d;
   const today = dateKey(/* @__PURE__ */ new Date());
   const day = view.plugin.store.getDay(today);
   const streak = view.currentStreak();
-  const goal = view.plugin.store.settings.dailyWordGoal || 1e3;
+  const data = view.plugin.store.data;
+  const calls = ((_a2 = data.toolCalls) != null ? _a2 : []).filter((call) => isSameLocalDay(call.time, today)).length;
+  const pending = ((_b = data.pendingWrites) != null ? _b : []).length;
+  const decisions = ((_c = data.writeDecisions) != null ? _c : []).filter((d) => isSameLocalDay(d.time, today));
+  const approved = decisions.filter((d) => d.decision === "approved").length;
+  const rejected = decisions.filter((d) => d.decision === "rejected" || d.decision === "stale").length;
+  const handled = approved + rejected;
+  const total = handled + pending;
+  const ratio = total > 0 ? Math.round(handled / total * 100) : 0;
   const card = root.createDiv({ cls: "sd-card sd-today" });
   const head = card.createDiv({ cls: "sd-today-head" });
   head.createDiv({ cls: "sd-today-title", text: t("\u4ECA\u5929") });
-  head.createDiv({ cls: "sd-pill", text: day.contribution > 0 ? tf("{n} \u5206", { n: day.contribution }) : t("\u8FD8\u6CA1\u5F00\u59CB") });
-  const goalRing2 = head.createDiv({ cls: "sd-goal-ring" });
-  appendSvg(goalRing2, goalRing(day.wordsAdded, goal));
+  head.createDiv({ cls: "sd-pill", text: tf("\u4ECA\u65E5 Agent {n} \u6B21", { n: calls }) });
+  const goalRing2 = head.createDiv({ cls: "sd-goal-ring", attr: { title: t("\u5BA1\u6279\u5B8C\u6210\u7387") } });
+  appendSvg(goalRing2, goalRing(handled, Math.max(1, total), t("\u95ED\u73AF\u8FDB\u5EA6\uFF1A\u91C7\u7EB3 {ok} / \u5F85\u5904\u7406 {total}").replace("{ok}", String(handled)).replace("{total}", String(total))));
   head.createEl("button", { cls: "sd-share-today", text: t("\u6218\u62A5\u56FE\u7247") }).onclick = () => {
+    var _a3;
     exportTodayReport({
       date: today,
       contribution: day.contribution,
       words: day.wordsAdded,
       streak,
       longest: view.longestStreak(),
-      memos: view.plugin.store.data.memos.filter((memo) => memo.date === today).length,
-      agentCalls: view.plugin.store.data.toolCalls.filter((call) => isSameLocalDay(call.time, today)).length
+      memos: ((_a3 = data.memos) != null ? _a3 : []).filter((memo) => memo.date === today).length,
+      agentCalls: calls
     });
   };
   const row = card.createDiv({ cls: "sd-today-row" });
-  row.createSpan({ text: tf("\u5199\u4F5C {words} / {goal} \u5B57", { words: day.wordsAdded, goal: goal.toLocaleString() }) });
-  row.createSpan({ text: tf("\u8FDE\u7EED {streak} \u5929 \xB7 \u6700\u957F {longest} \u5929", { streak, longest: view.longestStreak() }) });
-  const progress = card.createDiv({ cls: "sd-progress" });
-  progress.createDiv({ cls: "sd-progress-fill" }).setCssStyles({
-    width: `${Math.min(100, day.wordsAdded / goal * 100)}%`
+  row.createSpan({
+    text: tf("\u5F85\u5BA1 {n} \xB7 \u91C7\u7EB3 {n} \xB7 \u9A73\u56DE {n}", { n: pending }).replace("{n}", String(pending)).replace("{n}", String(approved)).replace("{n}", String(rejected))
   });
+  row.createSpan({ text: tf("AI \u5199\u5165 {n} \u5B57", { n: (_d = day.aiWordsAdded) != null ? _d : 0 }) });
+  const progress = card.createDiv({ cls: "sd-progress" });
+  progress.createDiv({ cls: "sd-progress-fill" }).setCssStyles({ width: `${Math.min(100, ratio)}%` });
 }
 function renderQuickMemo(view, root) {
   const card = root.createDiv({ cls: "sd-card sd-quick-memo" });

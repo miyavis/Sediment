@@ -131,13 +131,24 @@ export function renderTodayCard(view: DashboardView, root: HTMLElement): void {
   const today = dateKey(new Date());
   const day = view.plugin.store.getDay(today);
   const streak = view.currentStreak();
-  const goal = view.plugin.store.settings.dailyWordGoal || 1000;
+  const data = view.plugin.store.data;
+
+  // Agent 视角的今日指标：调用、待审、采纳/驳回、AI 写入字数。
+  const calls = (data.toolCalls ?? []).filter((call) => isSameLocalDay(call.time, today)).length;
+  const pending = (data.pendingWrites ?? []).length;
+  const decisions = (data.writeDecisions ?? []).filter((d) => isSameLocalDay(d.time, today));
+  const approved = decisions.filter((d) => d.decision === "approved").length;
+  const rejected = decisions.filter((d) => d.decision === "rejected" || d.decision === "stale").length;
+  const handled = approved + rejected;
+  const total = handled + pending;
+  const ratio = total > 0 ? Math.round((handled / total) * 100) : 0;
+
   const card = root.createDiv({ cls: "sd-card sd-today" });
   const head = card.createDiv({ cls: "sd-today-head" });
   head.createDiv({ cls: "sd-today-title", text: t("今天") });
-  head.createDiv({ cls: "sd-pill", text: day.contribution > 0 ? tf("{n} 分", { n: day.contribution }) : t("还没开始") });
-  const goalRing = head.createDiv({ cls: "sd-goal-ring" });
-  appendSvg(goalRing, goalRingSvg(day.wordsAdded, goal));
+  head.createDiv({ cls: "sd-pill", text: tf("今日 Agent {n} 次", { n: calls }) });
+  const goalRing = head.createDiv({ cls: "sd-goal-ring", attr: { title: t("审批完成率") } });
+  appendSvg(goalRing, goalRingSvg(handled, Math.max(1, total), t("闭环进度：采纳 {ok} / 待处理 {total}").replace("{ok}", String(handled)).replace("{total}", String(total))));
   head.createEl("button", { cls: "sd-share-today", text: t("战报图片") }).onclick = () => {
     exportTodayReport({
       date: today,
@@ -145,18 +156,20 @@ export function renderTodayCard(view: DashboardView, root: HTMLElement): void {
       words: day.wordsAdded,
       streak,
       longest: view.longestStreak(),
-      memos: view.plugin.store.data.memos.filter((memo) => memo.date === today).length,
-      agentCalls: view.plugin.store.data.toolCalls.filter((call) => isSameLocalDay(call.time, today)).length,
+      memos: (data.memos ?? []).filter((memo) => memo.date === today).length,
+      agentCalls: calls,
     });
   };
   const row = card.createDiv({ cls: "sd-today-row" });
-  row.createSpan({ text: tf("写作 {words} / {goal} 字", { words: day.wordsAdded, goal: goal.toLocaleString() }) });
-  row.createSpan({ text: tf("连续 {streak} 天 · 最长 {longest} 天", { streak, longest: view.longestStreak() }) });
-  // 专注计时器已挪到「知识地层」页（作为人类专注时长的数据源），今日页不再占用主操作行。
-  const progress = card.createDiv({ cls: "sd-progress" });
-  progress.createDiv({ cls: "sd-progress-fill" }).setCssStyles({
-    width: `${Math.min(100, (day.wordsAdded / goal) * 100)}%`,
+  row.createSpan({
+    text: tf("待审 {n} · 采纳 {n} · 驳回 {n}", { n: pending })
+      .replace("{n}", String(pending)) // 三处 {n} 需分别替换
+      .replace("{n}", String(approved))
+      .replace("{n}", String(rejected)),
   });
+  row.createSpan({ text: tf("AI 写入 {n} 字", { n: day.aiWordsAdded ?? 0 }) });
+  const progress = card.createDiv({ cls: "sd-progress" });
+  progress.createDiv({ cls: "sd-progress-fill" }).setCssStyles({ width: `${Math.min(100, ratio)}%` });
 }
 
 export function renderQuickMemo(view: DashboardView, root: HTMLElement): void {
