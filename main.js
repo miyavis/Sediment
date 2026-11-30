@@ -5173,6 +5173,23 @@ var Store = class {
 
 // src/features/memo.ts
 var import_obsidian14 = require("obsidian");
+function parseTodoItems(text) {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const splitLine = (line) => {
+    const numbered = line.split(/(?:^|\s)(?:\d{1,2}[.、)]\s*)/).map((s) => s.trim()).filter(Boolean);
+    return numbered.length > 1 ? numbered : [line.replace(/^\d{1,2}[.、)]\s*/, "").trim()];
+  };
+  const flat = lines.flatMap(splitLine).filter(Boolean);
+  if (flat.length <= 1) return { items: flat };
+  const first = lines[0];
+  const colon = first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+  if (colon && colon[2].trim()) {
+    const parent = colon[1].trim();
+    const rest = [colon[2], ...lines.slice(1)].flatMap(splitLine).filter(Boolean);
+    if (rest.length > 1) return { parent, items: rest };
+  }
+  return { items: flat };
+}
 function parseTodoPrefix(text) {
   var _a2;
   const match = text.match(/^\s*#(?:todo|task)\b\s*(.*)$/i);
@@ -5241,7 +5258,8 @@ var MemoManager = class {
     const now = /* @__PURE__ */ new Date();
     const todo = parseTodoPrefix(clean);
     if (todo) {
-      await this.addTask(todo.content, todo.date, todo.time);
+      const group = parseTodoItems(todo.content);
+      await this.addTasks(group, todo.date, todo.time);
       return {
         id: `task-${now.getTime().toString(36)}`,
         date: todo.date,
@@ -5272,10 +5290,11 @@ var MemoManager = class {
   /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
    *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
    *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
+   *  有父项时父项带勾选框，子项缩进一级各自带勾选框；无父项则并列。
    *  @param date YYYY-MM-DD；@param time HH:mm（可空，空则只写日期）。 */
-  async addTask(text, date, time) {
-    const clean = text.trim();
-    if (!clean) return false;
+  async addTasks(group, date, time) {
+    const items = group.items.map((s) => s.trim()).filter(Boolean);
+    if (items.length === 0) return false;
     const vault = this.plugin.app.vault;
     const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
     const path = this.dailyNotePath(date);
@@ -5286,26 +5305,31 @@ var MemoManager = class {
 `);
     const content = await vault.read(file);
     const stamp = time ? `${time} \xB7 ` : "";
-    const line = `- [ ] ${stamp}${clean}`;
+    const lines = group.parent ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `	- [ ] ${stamp}${s}`)] : items.map((s) => `- [ ] ${stamp}${s}`);
+    const block = lines.join("\n");
     const heading = "## \u5F85\u529E";
     const index = content.indexOf(heading);
     let next;
     if (index >= 0) {
       const lineEnd = content.indexOf("\n", index);
       const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-      next = `${content.slice(0, insertAt)}${line}
+      next = `${content.slice(0, insertAt)}${block}
 ${content.slice(insertAt)}`;
     } else {
       next = `${content.trimEnd()}
 
 ${heading}
 
-${line}
+${block}
 `;
     }
     await vault.modify(file, next);
     new import_obsidian14.Notice(t("\u5F85\u529E\u5DF2\u52A0\u5165\u65E5\u8BB0"));
     return true;
+  }
+  /** 单条待办的兼容入口（保留给可能的外部调用）。 */
+  async addTask(text, date, time) {
+    return this.addTasks({ items: [text] }, date, time);
   }
   async appendToDailyNote(memo) {
     const vault = this.plugin.app.vault;

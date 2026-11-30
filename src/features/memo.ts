@@ -5,6 +5,34 @@ import { t } from "../i18n";
 import { dailyNotePath, dateKey, hhmm, parseKey } from "../utils/dates";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
 
+/** 待办分组：可选父事项名 + 多个子项。父项做分组标题（不带勾选框），子项带勾选框。 */
+export interface TodoItems {
+  parent?: string;
+  items: string[];
+}
+
+/** 把待办正文拆成 `父: 1. a 2. b 3. c` 或 `1. a 2. b` 或每行一件。
+ *  冒号前的内容若短且后面有多条编号项，就当作父分组名。 */
+export function parseTodoItems(text: string): TodoItems {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const splitLine = (line: string): string[] => {
+    const numbered = line.split(/(?:^|\s)(?:\d{1,2}[.、)]\s*)/).map((s) => s.trim()).filter(Boolean);
+    return numbered.length > 1 ? numbered : [line.replace(/^\d{1,2}[.、)]\s*/, "").trim()];
+  };
+  const flat = lines.flatMap(splitLine).filter(Boolean);
+  if (flat.length <= 1) return { items: flat };
+
+  // 整体形如「父: 1. a 2. b」→ 拆出父名。
+  const first = lines[0];
+  const colon = first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+  if (colon && colon[2].trim()) {
+    const parent = colon[1].trim();
+    const rest = [colon[2], ...lines.slice(1)].flatMap(splitLine).filter(Boolean);
+    if (rest.length > 1) return { parent, items: rest };
+  }
+  return { items: flat };
+}
+
 /** 解析速记框里的待办前缀，支持数字与中文说法：
  *  `#todo [日期] [时间] 内容`
  *  日期：YYYY-MM-DD / MM-DD / 今天 / 明天 / 后天 / 大后天 / 12月1日
@@ -88,7 +116,9 @@ export class MemoManager {
     // 速记框写 #todo 前缀即自动转成待办，无需切换模式或额外输入框。
     const todo = parseTodoPrefix(clean);
     if (todo) {
-      await this.addTask(todo.content, todo.date, todo.time);
+      const group = parseTodoItems(todo.content);
+      // 一次输入多件事时，一次调用内展开：父项只写一次，子项各自带勾选框。
+      await this.addTasks(group, todo.date, todo.time);
       // 返回不入库的回执，让各入口照常清空输入框；速记列表读 store 不受影响。
       return {
         id: `task-${now.getTime().toString(36)}`,
@@ -124,10 +154,11 @@ export class MemoManager {
   /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
    *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
    *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
+   *  有父项时父项带勾选框，子项缩进一级各自带勾选框；无父项则并列。
    *  @param date YYYY-MM-DD；@param time HH:mm（可空，空则只写日期）。 */
-  async addTask(text: string, date: string, time: string): Promise<boolean> {
-    const clean = text.trim();
-    if (!clean) return false;
+  async addTasks(group: TodoItems, date: string, time: string): Promise<boolean> {
+    const items = group.items.map((s) => s.trim()).filter(Boolean);
+    if (items.length === 0) return false;
     const vault = this.plugin.app.vault;
     const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
     const path = this.dailyNotePath(date);
@@ -137,7 +168,10 @@ export class MemoManager {
       existing instanceof TFile ? existing : await vault.create(path, `# ${date}\n\n`);
     const content = await vault.read(file);
     const stamp = time ? `${time} · ` : "";
-    const line = `- [ ] ${stamp}${clean}`;
+    const lines = group.parent
+      ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `\t- [ ] ${stamp}${s}`)]
+      : items.map((s) => `- [ ] ${stamp}${s}`);
+    const block = lines.join("\n");
     const heading = "## 待办";
     const index = content.indexOf(heading);
     let next: string;
@@ -145,13 +179,18 @@ export class MemoManager {
       // 插到「## 待办」标题下一行（新的在前），与速记段落一致。
       const lineEnd = content.indexOf("\n", index);
       const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-      next = `${content.slice(0, insertAt)}${line}\n${content.slice(insertAt)}`;
+      next = `${content.slice(0, insertAt)}${block}\n${content.slice(insertAt)}`;
     } else {
-      next = `${content.trimEnd()}\n\n${heading}\n\n${line}\n`;
+      next = `${content.trimEnd()}\n\n${heading}\n\n${block}\n`;
     }
     await vault.modify(file, next);
     new Notice(t("待办已加入日记"));
     return true;
+  }
+
+  /** 单条待办的兼容入口（保留给可能的外部调用）。 */
+  async addTask(text: string, date: string, time: string): Promise<boolean> {
+    return this.addTasks({ items: [text] }, date, time);
   }
 
   private async appendToDailyNote(memo: MemoRecord): Promise<void> {

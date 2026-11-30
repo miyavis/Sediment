@@ -40,7 +40,7 @@ import {
 } from "../../src/utils/dates";
 import { countWords, countCheckedTasks, noteDateKey, Tracker } from "../../src/tracker";
 import { PomodoroManager, type PomodoroStorage } from "../../src/features/pomodoro";
-import { MemoManager, parseTodoPrefix } from "../../src/features/memo";
+import { MemoManager, parseTodoPrefix, parseTodoItems } from "../../src/features/memo";
 import { buildWeeklyReview } from "../../src/features/review";
 import SedimentPlugin from "../../src/main";
 import { normalizeFolder } from "../../src/utils/vault";
@@ -297,6 +297,25 @@ test("memo：id 锚点兜底——日记正文被手动改过后编辑仍同步�
   assert.ok(after.includes("> brand new text"));
   assert.ok(!after.includes("manually edited")); // 不留孤儿正文
   assert.ok(!after.includes("> original line"));
+});
+
+test("parseTodoItems：父事项 + 数字编号列表拆成父子待办", () => {
+  assert.deepEqual(parseTodoItems("功能A: 1. 设计 2. 实现 3. 测试"), {
+    parent: "功能A", items: ["设计", "实现", "测试"],
+  });
+  assert.deepEqual(parseTodoItems("1. 设计 2. 实现"), { items: ["设计", "实现"] });
+  assert.deepEqual(parseTodoItems("买菜"), { items: ["买菜"] });
+});
+
+test("memo：分组待办写成父项 + 缩进子项，各自带勾选框", async () => {
+  const h = memoHarness();
+  await h.manager.addTasks({ parent: "功能A", items: ["设计", "实现", "测试"] }, "2026-12-02", "15:00");
+  const content = h.contents.get("Sediment/daily/2026-12-02.md") ?? "";
+  assert.ok(content.includes("- [ ] 功能A"), "父项带勾选框");
+  assert.ok(content.includes("\t- [ ] 15:00 · 设计"), "子项缩进且带勾选框");
+  assert.ok(content.includes("\t- [ ] 15:00 · 实现"));
+  assert.ok(content.includes("\t- [ ] 15:00 · 测试"));
+  assert.equal((content.match(/- \[ \] 功能A/g) ?? []).length, 1, "父项只写一次");
 });
 
 test("memo：手动待办写到 ## 待办 段落，时间分隔、无 #task 标签", async () => {
