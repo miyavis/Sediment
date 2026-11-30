@@ -5231,8 +5231,9 @@ var MemoManager = class {
   dailyNotePath(date) {
     return dailyNotePath(this.store.settings, parseKey(date));
   }
-  /** 手动待办：写到指定日期日记的原生复选框，带 #task 标记，由 TaskManager 扫描。
+  /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
    *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
+   *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
    *  @param date YYYY-MM-DD；@param time HH:mm（可空，空则只写日期）。 */
   async addTask(text, date, time) {
     const clean = text.trim();
@@ -5246,11 +5247,24 @@ var MemoManager = class {
 
 `);
     const content = await vault.read(file);
-    const stamp = time ? `${time} ` : "";
-    const line = `- [ ] ${stamp}${clean} #task`;
-    const next = `${content.trimEnd()}
+    const stamp = time ? `${time} \xB7 ` : "";
+    const line = `- [ ] ${stamp}${clean}`;
+    const heading = "## \u5F85\u529E";
+    const index = content.indexOf(heading);
+    let next;
+    if (index >= 0) {
+      const lineEnd = content.indexOf("\n", index);
+      const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+      next = `${content.slice(0, insertAt)}${line}
+${content.slice(insertAt)}`;
+    } else {
+      next = `${content.trimEnd()}
+
+${heading}
+
 ${line}
 `;
+    }
     await vault.modify(file, next);
     new import_obsidian14.Notice(t("\u5F85\u529E\u5DF2\u52A0\u5165\u65E5\u8BB0"));
     return true;

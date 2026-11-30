@@ -299,6 +299,22 @@ test("memo：id 锚点兜底——日记正文被手动改过后编辑仍同步�
   assert.ok(!after.includes("> original line"));
 });
 
+test("memo：手动待办写到 ## 待办 段落，时间分隔、无 #task 标签", async () => {
+  const h = memoHarness();
+  const ok = await h.manager.addTask("填写L4打标补充信息", "2026-12-01", "15:00");
+  assert.equal(ok, true);
+  const path = "Sediment/daily/2026-12-01.md";
+  const content = h.contents.get(path) ?? "";
+  assert.ok(content.includes("## 待办"), "有独立待办段落");
+  assert.ok(content.includes("- [ ] 15:00 · 填写L4打标补充信息"), "时间用 · 分隔");
+  assert.ok(!content.includes("#task"), "日记里的复选框不需要 #task 标签，显示更干净");
+  // 再记一条无时间的，应加到同一段落。
+  await h.manager.addTask("项目周会", "2026-12-01", "");
+  const next = h.contents.get(path) ?? "";
+  assert.ok(next.includes("- [ ] 项目周会"));
+  assert.equal((next.match(/## 待办/g) ?? []).length, 1, "不重复创建段落");
+});
+
 test("memo：删除失配尽力按旧文本清理，彻底失配时明确提示", async () => {
   const h = memoHarness();
   const path = `Sediment/daily/${dateKey(new Date())}.md`;

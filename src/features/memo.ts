@@ -121,8 +121,9 @@ export class MemoManager {
     return dailyNotePath(this.store.settings, parseKey(date));
   }
 
-  /** 手动待办：写到指定日期日记的原生复选框，带 #task 标记，由 TaskManager 扫描。
+  /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
    *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
+   *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
    *  @param date YYYY-MM-DD；@param time HH:mm（可空，空则只写日期）。 */
   async addTask(text: string, date: string, time: string): Promise<boolean> {
     const clean = text.trim();
@@ -135,10 +136,19 @@ export class MemoManager {
     const file: TFile =
       existing instanceof TFile ? existing : await vault.create(path, `# ${date}\n\n`);
     const content = await vault.read(file);
-    // 时间放文本里（插件不解析，纯展示）；带 #task 让非日记笔记也能被扫到。
-    const stamp = time ? `${time} ` : "";
-    const line = `- [ ] ${stamp}${clean} #task`;
-    const next = `${content.trimEnd()}\n${line}\n`;
+    const stamp = time ? `${time} · ` : "";
+    const line = `- [ ] ${stamp}${clean}`;
+    const heading = "## 待办";
+    const index = content.indexOf(heading);
+    let next: string;
+    if (index >= 0) {
+      // 插到「## 待办」标题下一行（新的在前），与速记段落一致。
+      const lineEnd = content.indexOf("\n", index);
+      const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+      next = `${content.slice(0, insertAt)}${line}\n${content.slice(insertAt)}`;
+    } else {
+      next = `${content.trimEnd()}\n\n${heading}\n\n${line}\n`;
+    }
     await vault.modify(file, next);
     new Notice(t("待办已加入日记"));
     return true;
