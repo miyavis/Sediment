@@ -662,13 +662,25 @@ export class Store {
     return marked;
   }
 
+  /** 采纳期间豁免 stale 标记的待审 id：同源 patch 依次采纳时，落盘会触发 modify，
+   *  若在这里把同源其他项标 stale，随后的 rebase 就跳过它们，最终留下幽灵 stale 项。 */
+  private staleExempt = new Set<string>();
+
+  exemptFromStale(ids: string[]): void {
+    for (const id of ids) this.staleExempt.add(id);
+  }
+
+  clearStaleExempt(ids: string[]): void {
+    for (const id of ids) this.staleExempt.delete(id);
+  }
+
   /** 修改事件：挂起后目标内容被改（或新建目标被抢先创建）→ 标记失效，
    *  与 approvePendingWrite 的哈希复验同一口径，避免批准旧预览落盘新内容。 */
   async markPendingWritesChanged(paths: string[]): Promise<number> {
     const targets = new Set(paths);
     let marked = 0;
     for (const record of this.data.pendingWrites ?? []) {
-      if (record.stale || !targets.has(record.path)) continue;
+      if (record.stale || this.staleExempt.has(record.id) || !targets.has(record.path)) continue;
       const file = this.plugin.app.vault.getAbstractFileByPath(record.path);
       if (record.expectAbsent) {
         if (file instanceof TFile) {

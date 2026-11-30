@@ -460,6 +460,8 @@ export function fakeConfirmPlugin(partial: Partial<SedimentSettings> = {}, files
       const index = pendingWrites.findIndex((item) => item.id === id);
       return index < 0 ? undefined : pendingWrites.splice(index, 1)[0];
     },
+    exemptFromStale: (_ids: string[]) => {},
+    clearStaleExempt: (_ids: string[]) => {},
     rebasePendingAfterApprove: async (
       path: string,
       oldHash: string,

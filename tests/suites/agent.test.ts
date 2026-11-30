@@ -695,6 +695,22 @@ test("confirm 档：同源多条 patch 驳回其中一条，其余仍可用且�
   assert.equal(ctx.pendingWrites.length, 0);
 });
 
+test("confirm 档：批量采纳同源 3 条 patch 后无 stale 残留、按序叠加", async () => {
+  const original = "line1\nline2\nline3\n";
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": original });
+  const p1 = await ctx.api.patchNote({ path: "notes/a.md", find: "line1", content: "ONE" }) as HoldResult;
+  const p2 = await ctx.api.patchNote({ path: "notes/a.md", find: "line2", content: "TWO" }) as HoldResult;
+  const p3 = await ctx.api.patchNote({ path: "notes/a.md", find: "line3", content: "THREE" }) as HoldResult;
+  const ids = [pendingIdOf(p1), pendingIdOf(p2), pendingIdOf(p3)];
+  const result = await ctx.api.approvePendingBatch(ids);
+
+  assert.equal(result.approved.length, 3, "三条全部采纳成功");
+  assert.equal(result.failed.length, 0);
+  assert.equal(ctx.pendingWrites.length, 0, "无幽灵待审残留");
+  assert.ok(!ctx.pendingWrites.some((p: { stale?: boolean }) => p.stale), "没有误标 stale 的项");
+  assert.equal(ctx.files.get("notes/a.md"), "ONE\nTWO\nTHREE\n", "按序叠加，互不覆盖");
+});
+
 test("confirm 档：只读路径（read/list/search/context）不受挂起影响", async () => {
   const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": "内容甲" });
   const read = await ctx.api.readNote("notes/a.md");

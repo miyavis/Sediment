@@ -162,7 +162,22 @@ export const reviewMethods: ReviewMethods = {
       }
       await this.assertPendingUnchanged(record);
       const appliedHash = record.beforeHash;
-      await this.replayPending(record.request, record.agent);
+      // 采纳落盘会触发 vault modify；先豁免同 path 同源的其他待审项，
+      // 否则它们会在 rebase 之前被误标 stale，导致「全部采纳」后留下幽灵失效项。
+      const siblings = (this.plugin.store.data.pendingWrites ?? [])
+        .filter((p) => p.id !== id && p.path === record.path && p.beforeHash === appliedHash && !p.stale)
+        .map((p) => p.id);
+      this.plugin.store.exemptFromStale(siblings);
+      let replayFailed = false;
+      try {
+        await this.replayPending(record.request, record.agent);
+      } catch (error) {
+        replayFailed = true;
+        throw error;
+      } finally {
+        // 只有采纳成功才豁免到底（rebase 完成后清）；失败时立即撤销豁免。
+        if (replayFailed) this.plugin.store.clearStaleExempt(siblings);
+      }
       this.plugin.store.removePendingWrite(id);
       // 同源多条 patch 依次采纳：把其余同源项的基线推进到当前内容，
       // 否则 vault modify 事件会把它们误标 stale（「目标内容被修改」）。
@@ -175,6 +190,7 @@ export const reviewMethods: ReviewMethods = {
           return preview.ok ? preview.result : null;
         });
       }
+      this.plugin.store.clearStaleExempt(siblings);
       this.settlePendingCall(record, true);
       this.plugin.store.recordWriteDecision?.(record, "approved", record.source === "bridge" ? "user_approved" : undefined);
       if (record.source === "bridge") {

@@ -2097,7 +2097,7 @@ var reviewMethods = {
   },
   /** 采纳：按挂起时保存的原请求重放落盘函数；同 id 并发采纳原子占位。 */
   async approvePendingWrite(id) {
-    var _a2, _b, _c;
+    var _a2, _b, _c, _d;
     if (this.approving.has(id)) {
       throw new ApiError("PENDING_IN_FLIGHT", t("\u8BE5\u5F85\u5BA1\u5199\u5165\u6B63\u5728\u91C7\u7EB3\u4E2D\uFF0C\u8BF7\u7A0D\u5019"), 409);
     }
@@ -2114,7 +2114,17 @@ var reviewMethods = {
       }
       await this.assertPendingUnchanged(record);
       const appliedHash = record.beforeHash;
-      await this.replayPending(record.request, record.agent);
+      const siblings = ((_a2 = this.plugin.store.data.pendingWrites) != null ? _a2 : []).filter((p) => p.id !== id && p.path === record.path && p.beforeHash === appliedHash && !p.stale).map((p) => p.id);
+      this.plugin.store.exemptFromStale(siblings);
+      let replayFailed = false;
+      try {
+        await this.replayPending(record.request, record.agent);
+      } catch (error) {
+        replayFailed = true;
+        throw error;
+      } finally {
+        if (replayFailed) this.plugin.store.clearStaleExempt(siblings);
+      }
       this.plugin.store.removePendingWrite(id);
       if (appliedHash) {
         await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
@@ -2125,10 +2135,11 @@ var reviewMethods = {
           return preview.ok ? preview.result : null;
         });
       }
+      this.plugin.store.clearStaleExempt(siblings);
       this.settlePendingCall(record, true);
-      (_b = (_a2 = this.plugin.store).recordWriteDecision) == null ? void 0 : _b.call(_a2, record, "approved", record.source === "bridge" ? "user_approved" : void 0);
+      (_c = (_b = this.plugin.store).recordWriteDecision) == null ? void 0 : _c.call(_b, record, "approved", record.source === "bridge" ? "user_approved" : void 0);
       if (record.source === "bridge") {
-        (_c = this.bridgeSink) == null ? void 0 : _c.notifyDecision(record, "approved", "user_approved");
+        (_d = this.bridgeSink) == null ? void 0 : _d.notifyDecision(record, "approved", "user_approved");
       }
       const message = tf("\u5F85\u5BA1\u5199\u5165\u5DF2\u91C7\u7EB3\u5E76\u843D\u76D8\uFF1A{path}", { path: record.path });
       this.plugin.store.logDiagnostic("storage", message, id);
@@ -4647,6 +4658,9 @@ var Store = class {
     this.lastBackupAt = 0;
     /** 保存失败 Notice 节流：持续失败时 60s 内同类只弹一次，避免刷屏。 */
     this.lastSaveNoticeAt = 0;
+    /** 采纳期间豁免 stale 标记的待审 id：同源 patch 依次采纳时，落盘会触发 modify，
+     *  若在这里把同源其他项标 stale，随后的 rebase 就跳过它们，最终留下幽灵 stale 项。 */
+    this.staleExempt = /* @__PURE__ */ new Set();
   }
   /** 用当前令牌脱敏：令牌可能出现在 Agent 可控的诊断消息/工具路径里，禁止明文落盘。 */
   redact(text) {
@@ -5063,6 +5077,12 @@ var Store = class {
     if (marked > 0) this.scheduleSave(2e3);
     return marked;
   }
+  exemptFromStale(ids) {
+    for (const id of ids) this.staleExempt.add(id);
+  }
+  clearStaleExempt(ids) {
+    for (const id of ids) this.staleExempt.delete(id);
+  }
   /** 修改事件：挂起后目标内容被改（或新建目标被抢先创建）→ 标记失效，
    *  与 approvePendingWrite 的哈希复验同一口径，避免批准旧预览落盘新内容。 */
   async markPendingWritesChanged(paths) {
@@ -5070,7 +5090,7 @@ var Store = class {
     const targets = new Set(paths);
     let marked = 0;
     for (const record of (_a2 = this.data.pendingWrites) != null ? _a2 : []) {
-      if (record.stale || !targets.has(record.path)) continue;
+      if (record.stale || this.staleExempt.has(record.id) || !targets.has(record.path)) continue;
       const file = this.plugin.app.vault.getAbstractFileByPath(record.path);
       if (record.expectAbsent) {
         if (file instanceof import_obsidian13.TFile) {
