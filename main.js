@@ -1043,7 +1043,8 @@ var EN = {
   "\u901F\u8BB0\u5220\u9664\u5931\u8D25\uFF1A{error}": "Failed to delete memo: {error}",
   "\u6807\u7B7E\u540C\u6B65\u5931\u8D25\uFF0C\u65E5\u8BB0\u672A\u66F4\u65B0": "Tag sync failed; daily note was not updated",
   "\u6570\u636E\u4FDD\u7559\u4E0A\u9650": "Data retention limits",
-  "\u4E3A\u4FDD\u8BC1\u6D41\u7545\uFF0C\u901F\u8BB0\u4FDD\u7559\u6700\u8FD1 2000 \u6761\uFF0C\u8C03\u7528/\u5BA1\u6279\u8BB0\u5F55\u5404 500 \u6761\uFF0C\u5FEB\u7167 200 \u6761\uFF1B\u8D85\u51FA\u540E\u65E7\u8BB0\u5F55\u4F1A\u88AB\u4E22\u5F03\u3002\u901F\u8BB0\u540C\u65F6\u53CC\u5199\u65E5\u8BB0\uFF0C\u53EF\u4ECE\u65E5\u8BB0\u627E\u56DE\u3002": "To stay responsive, memos keep the latest 2000 entries, tool calls / review decisions 500 each, and snapshots 200. Older entries are dropped. Memos are also written into daily notes, so they can be recovered there."
+  "\u4E3A\u4FDD\u8BC1\u6D41\u7545\uFF0C\u901F\u8BB0\u4FDD\u7559\u6700\u8FD1 2000 \u6761\uFF0C\u8C03\u7528/\u5BA1\u6279\u8BB0\u5F55\u5404 500 \u6761\uFF0C\u5FEB\u7167 200 \u6761\uFF1B\u8D85\u51FA\u540E\u65E7\u8BB0\u5F55\u4F1A\u88AB\u4E22\u5F03\u3002\u901F\u8BB0\u540C\u65F6\u53CC\u5199\u65E5\u8BB0\uFF0C\u53EF\u4ECE\u65E5\u8BB0\u627E\u56DE\u3002": "To stay responsive, memos keep the latest 2000 entries, tool calls / review decisions 500 each, and snapshots 200. Older entries are dropped. Memos are also written into daily notes, so they can be recovered there.",
+  "\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761\u540C\u6E90\u5199\u5165\u4F9D\u6B21\u91C7\u7EB3\u540E\u7684\u7ED3\u679C": "Merged preview: result of approving {n} writes from the same source in order"
 };
 function t(zh) {
   var _a2;
@@ -9058,17 +9059,27 @@ async function approvePendingBatch(view, ids) {
   view.render();
 }
 var sourceCollapsed = /* @__PURE__ */ new WeakMap();
-function combinedPatchResult(pending, ids) {
+function combinedWriteResult(pending, ids) {
   const items = ids.map((id) => pending.find((p) => p.id === id)).filter((p) => !!p);
   if (items.length === 0) return null;
   let text = items[0].before;
   for (const item of items) {
-    if (item.request.kind !== "patch_note") return null;
-    const input = item.request.args.input;
-    if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-    const preview = applyPatchToText(text, input);
-    if (!preview.ok) return null;
-    text = preview.result;
+    if (item.request.kind === "patch_note") {
+      const input = item.request.args.input;
+      if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+      const preview = applyPatchToText(text, input);
+      if (!preview.ok) return null;
+      text = preview.result;
+      continue;
+    }
+    if (item.request.kind === "write_note") {
+      const rawMode = item.request.args.mode;
+      const mode = typeof rawMode === "string" ? rawMode : "create";
+      if (mode !== "create" && mode !== "overwrite") return null;
+      text = item.after;
+      continue;
+    }
+    return null;
   }
   return text;
 }
@@ -9123,7 +9134,7 @@ function renderPendingWrites(view, root) {
   const list = card.createDiv({ cls: "sd-feed-list" });
   const collapsed = (_e = sourceCollapsed.get(view)) != null ? _e : /* @__PURE__ */ new Set();
   const renderedGroups = /* @__PURE__ */ new Set();
-  const renderDocRow = (item, groupIds) => {
+  const renderDocRow = (item, groupIds, combined) => {
     var _a3;
     const key = `${item.path}|${(_a3 = item.beforeHash) != null ? _a3 : ""}`;
     const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit sd-feed-row-doc" });
@@ -9139,11 +9150,10 @@ function renderPendingWrites(view, root) {
       sourceCollapsed.set(view, collapsed);
       view.render();
     };
-    const combined = combinedPatchResult(pending, groupIds);
     actions.createEl("button", { cls: "mod-cta", text: tf("\u6279\u91CF\u9884\u89C8\u5E76\u5BA1\u6279({n})", { n: groupIds.length }) }).onclick = () => {
       new DiffModal(
         view.plugin.app,
-        `${item.path} \xB7 ${tf("\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761 patch \u4F9D\u6B21\u53E0\u52A0\u540E\u7684\u7ED3\u679C", { n: groupIds.length })}`,
+        `${item.path} \xB7 ${tf("\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761\u540C\u6E90\u5199\u5165\u4F9D\u6B21\u91C7\u7EB3\u540E\u7684\u7ED3\u679C", { n: groupIds.length })}`,
         item.before,
         combined != null ? combined : item.after,
         () => void rejectPendingBatch(view, groupIds),
@@ -9197,11 +9207,12 @@ function renderPendingWrites(view, root) {
   for (const item of pending.slice(0, 20)) {
     const groupKey = `${item.path}|${(_f = item.beforeHash) != null ? _f : ""}`;
     const ids = (_g = sourceGroups.get(groupKey)) != null ? _g : [];
-    if (ids.length >= 2) {
+    const groupIds = ids.length >= 2 ? (_h = batchFor(item)) != null ? _h : ids : ids;
+    const combined = groupIds.length >= 2 ? combinedWriteResult(pending, groupIds) : null;
+    if (groupIds.length >= 2 && combined !== null) {
       if (renderedGroups.has(groupKey)) continue;
       renderedGroups.add(groupKey);
-      const groupIds = (_h = batchFor(item)) != null ? _h : ids;
-      renderDocRow(item, groupIds);
+      renderDocRow(item, groupIds, combined);
       if (!collapsed.has(groupKey)) {
         for (const id of ids) {
           const child = pending.find((p) => p.id === id);

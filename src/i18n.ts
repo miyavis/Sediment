@@ -948,6 +948,7 @@ const EN: Record<string, string> = {
   "数据保留上限": "Data retention limits",
   "为保证流畅，速记保留最近 2000 条，调用/审批记录各 500 条，快照 200 条；超出后旧记录会被丢弃。速记同时双写日记，可从日记找回。":
     "To stay responsive, memos keep the latest 2000 entries, tool calls / review decisions 500 each, and snapshots 200. Older entries are dropped. Memos are also written into daily notes, so they can be recovered there.",
+  "合并预览：{n} 条同源写入依次采纳后的结果": "Merged preview: result of approving {n} writes from the same source in order",
 };
 
 /** 取当前语言的文案；英文未收录时回退中文源串。 */

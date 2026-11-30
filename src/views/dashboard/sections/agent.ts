@@ -85,18 +85,34 @@ async function approvePendingBatch(view: DashboardView, ids: string[]): Promise<
 /** 同源组默认展开，用户收起后按视图实例记忆。 */
 const sourceCollapsed = new WeakMap<DashboardView, Set<string>>();
 
-/** 计算同源组全部 patch 依次叠加后的最终文本（纯计算，不落盘）。 */
-function combinedPatchResult(pending: PendingWriteRecord[], ids: string[]): string | null {
+/**
+ * 计算同源组按顺序全部采纳后的最终文本（纯计算，不落盘）。
+ * 与 approvePendingBatch 的 replay 顺序一致：ids 已按时间升序（最旧在前）。
+ * - patch_note：在当前文本上重放补丁；
+ * - write_note(create/overwrite)：整篇替换，after 已是含来源属性的最终内容。
+ * append/prepend 与其它种类无法可靠叠加，返回 null，UI 不展示批量入口。
+ */
+export function combinedWriteResult(pending: PendingWriteRecord[], ids: string[]): string | null {
   const items = ids.map((id) => pending.find((p) => p.id === id)).filter((p): p is PendingWriteRecord => !!p);
   if (items.length === 0) return null;
   let text = items[0].before;
   for (const item of items) {
-    if (item.request.kind !== "patch_note") return null;
-    const input = item.request.args.input;
-    if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-    const preview = applyPatchToText(text, input as PatchInput);
-    if (!preview.ok) return null;
-    text = preview.result;
+    if (item.request.kind === "patch_note") {
+      const input = item.request.args.input;
+      if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+      const preview = applyPatchToText(text, input as PatchInput);
+      if (!preview.ok) return null;
+      text = preview.result;
+      continue;
+    }
+    if (item.request.kind === "write_note") {
+      const rawMode = item.request.args.mode;
+      const mode = typeof rawMode === "string" ? rawMode : "create";
+      if (mode !== "create" && mode !== "overwrite") return null;
+      text = item.after;
+      continue;
+    }
+    return null;
   }
   return text;
 }
@@ -160,7 +176,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   const renderedGroups = new Set<string>();
 
   /** 文档行：只显示文档路径 + 批量操作，下面再挂各条变更。 */
-  const renderDocRow = (item: (typeof pending)[number], groupIds: string[]): void => {
+  const renderDocRow = (item: (typeof pending)[number], groupIds: string[], combined: string): void => {
     const key = `${item.path}|${item.beforeHash ?? ""}`;
     const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit sd-feed-row-doc" });
     row.createSpan({ text: item.path, attr: { title: item.path } });
@@ -175,11 +191,10 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
       sourceCollapsed.set(view, collapsed);
       view.render();
     };
-    const combined = combinedPatchResult(pending, groupIds);
     actions.createEl("button", { cls: "mod-cta", text: tf("批量预览并审批({n})", { n: groupIds.length }) }).onclick = () => {
       new DiffModal(
         view.plugin.app,
-        `${item.path} · ${tf("合并预览：{n} 条 patch 依次叠加后的结果", { n: groupIds.length })}`,
+        `${item.path} · ${tf("合并预览：{n} 条同源写入依次采纳后的结果", { n: groupIds.length })}`,
         item.before,
         combined ?? item.after,
         () => void rejectPendingBatch(view, groupIds),
@@ -237,12 +252,14 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   for (const item of pending.slice(0, 20)) {
     const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
     const ids = sourceGroups.get(groupKey) ?? [];
-    if (ids.length >= 2) {
+    const groupIds = ids.length >= 2 ? batchFor(item) ?? ids : ids;
+    // 只有能可靠算出「全部采纳后内容」才提供批量入口；否则退回逐条预览，避免合并预览显示成单条差异。
+    const combined = groupIds.length >= 2 ? combinedWriteResult(pending, groupIds) : null;
+    if (groupIds.length >= 2 && combined !== null) {
       // 同源组：文档行只渲染一次，下面挂全部变更（含这条）。
       if (renderedGroups.has(groupKey)) continue;
       renderedGroups.add(groupKey);
-      const groupIds = batchFor(item) ?? ids;
-      renderDocRow(item, groupIds);
+      renderDocRow(item, groupIds, combined);
       if (!collapsed.has(groupKey)) {
         for (const id of ids) {
           const child = pending.find((p) => p.id === id);

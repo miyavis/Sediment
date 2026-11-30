@@ -87,6 +87,7 @@ import {
   reviewedChangeRows,
   reviewBadgeCount,
 } from "../../src/views/dashboard/review-queue";
+import { combinedWriteResult } from "../../src/views/dashboard/sections/agent";
 import { SETTINGS_SECTIONS, settingsSection } from "../../src/ui/settings-sections";
 import {
   OllamaEmbeddingClient,
@@ -297,6 +298,25 @@ test("memo：id 锚点兜底——日记正文被手动改过后编辑仍同步�
   assert.ok(after.includes("> brand new text"));
   assert.ok(!after.includes("manually edited")); // 不留孤儿正文
   assert.ok(!after.includes("> original line"));
+});
+
+test("批量预览：write_note + patch_note 同源组按采纳顺序合并，不再只显示单条差异", () => {
+  const write = {
+    id: "w", time: "2026-11-30T07:53:00.000Z", tool: "write_note", agent: "qoder", path: "a.md",
+    request: { kind: "write_note", args: { path: "a.md", content: "A\nB\n", mode: "overwrite" } },
+    before: "A\n", after: "A\nB\n", beforeHash: "h1",
+  } as PendingWriteRecord;
+  const patch = {
+    id: "p", time: "2026-11-30T07:54:00.000Z", tool: "patch_note", agent: "qoder", path: "a.md",
+    request: { kind: "patch_note", args: { input: { path: "a.md", find: "B", content: "B2", mode: "replace" } } },
+    before: "A\nB\n", after: "A\nB2\n", beforeHash: "h1",
+  } as PendingWriteRecord;
+  const pending = [patch, write];
+  // ids 按时间升序传入，与 approvePendingBatch 的 replay 顺序一致。
+  assert.equal(combinedWriteResult(pending, ["w", "p"]), "A\nB2\n");
+  assert.equal(combinedWriteResult(pending, ["p"]), "A\nB2\n");
+  const unsupported = { ...write, id: "u", request: { kind: "add_knowledge", args: {} } } as PendingWriteRecord;
+  assert.equal(combinedWriteResult([unsupported, patch], ["u", "p"]), null);
 });
 
 test("i18n：英文表覆盖源码中所有 t()/tf() 中文键", () => {
