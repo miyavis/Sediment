@@ -454,6 +454,11 @@ const EN: Record<string, string> = {
   // 看板 · 智能体工坊 / 年度 / 复盘 / 参照线
   "月报": "Monthly",
   "Agent 变更审查": "Agent change review",
+  "变更历史 · {n}": "Change history · {n}",
+  "Agent 的写入记录在此等待审查；已审查的写入移到下方「变更历史」。": "Agent writes awaiting review; reviewed writes move to Change history below.",
+  "展开历史({n})": "Show history ({n})",
+  "收起历史": "Hide history",
+  "已审查的写入在此回看差异或恢复，不计入待审。": "Reviewed writes: review diffs or restore here; not counted as pending.",
   "暂无 Agent 变更记录。": "No agent changes yet.",
   "待审写入 · {n}": "Pending writes · {n}",
   "「确认后写入」档下，Agent 的写操作挂起在这里，采纳后才真正落盘；驳回则丢弃。":

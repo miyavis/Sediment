@@ -10,7 +10,7 @@ import { summarizeAgentUsage } from "../../../data/agent-usage";
 import { localStamp } from "../../../utils/dates";
 import { frontmatterOf, normalizeFolder } from "../../../utils/vault";
 import { t, tf } from "../../../i18n";
-import { pendingChangeRows, recentChangeRows } from "../review-queue";
+import { pendingChangeRows, recentChangeRows, reviewedChangeRows } from "../review-queue";
 import type { DashboardView } from "../../dashboard-view";
 import { WORK_MODE_LABELS } from "../../../agent/work-mode";
 
@@ -236,21 +236,49 @@ async function markHumanSource(view: DashboardView, path: string): Promise<void>
   view.render();
 }
 
+/** 历史卡是否展开，按视图实例记忆，避免每次 render 收回。 */
+const historyExpanded = new WeakMap<DashboardView, boolean>();
+
 export function renderAgentChanges(view: DashboardView, root: HTMLElement): void {
-  const rows = recentChangeRows(
-    view.plugin.store.data.toolCalls,
-    view.plugin.store.data.reviewedChanges,
-    (path) => view.plugin.app.vault.getAbstractFileByPath(path) instanceof TFile
-  ).slice(0, 8);
-  if (rows.length === 0) {
+  const exists = (path: string): boolean => view.plugin.app.vault.getAbstractFileByPath(path) instanceof TFile;
+  const calls = view.plugin.store.data.toolCalls;
+  const reviewedMap = view.plugin.store.data.reviewedChanges;
+  const pendingRows = pendingChangeRows(calls, reviewedMap, exists);
+  const historyRows = reviewedChangeRows(calls, reviewedMap, exists);
+
+  if (pendingRows.length === 0) {
     auditEmptyCard(root, t("Agent 变更审查"), t("暂无待审查的变更；Agent 的写入记录会出现在这里。"));
-    return;
+  } else {
+    const card = root.createDiv({ cls: "sd-card" });
+    card.createDiv({ cls: "sd-card-title", text: t("Agent 变更审查") });
+    card.createDiv({ cls: "sd-card-sub", text: t("Agent 的写入记录在此等待审查；已审查的写入移到下方「变更历史」。") });
+    renderChangeRows(view, card.createDiv({ cls: "sd-feed-list" }), pendingRows);
   }
 
+  if (historyRows.length === 0) return;
+  const expanded = historyExpanded.get(view) ?? false;
   const card = root.createDiv({ cls: "sd-card" });
-  card.createDiv({ cls: "sd-card-title", text: t("Agent 变更审查") });
-  card.createDiv({ cls: "sd-card-sub", text: t("已审查项仅为变更记录，无需处理；差异与恢复仅供事后追溯，不计入待审。") });
-  const list = card.createDiv({ cls: "sd-feed-list" });
+  const head = card.createDiv({ cls: "sd-card-head" });
+  head.createDiv({ cls: "sd-card-title", text: tf("变更历史 · {n}", { n: historyRows.length }) });
+  head.createDiv({ cls: "sd-card-sub", text: t("已审查的写入在此回看差异或恢复，不计入待审。") });
+  const toggle = head.createEl("button", {
+    text: expanded ? t("收起历史") : tf("展开历史({n})", { n: historyRows.length }),
+  });
+  toggle.onclick = () => {
+    historyExpanded.set(view, !expanded);
+    view.render();
+  };
+  if (expanded) {
+    renderChangeRows(view, card.createDiv({ cls: "sd-feed-list" }), historyRows);
+  }
+}
+
+/** 渲染一组变更行（待审或已审查共用）。 */
+function renderChangeRows(
+  view: DashboardView,
+  list: HTMLElement,
+  rows: Array<{ call: (typeof view.plugin.store.data.toolCalls)[number]; missing: boolean; reviewed?: boolean }>
+): void {
   const backupsByPath = listBackupsMap(
     view.plugin,
     rows.filter((row) => !row.missing).map((row) => row.call.path)

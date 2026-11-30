@@ -84,6 +84,7 @@ import {
   pendingChangeRows,
   pendingReviewChanges,
   recentChangeRows,
+  reviewedChangeRows,
   reviewBadgeCount,
 } from "../../src/views/dashboard/review-queue";
 import { SETTINGS_SECTIONS, settingsSection } from "../../src/ui/settings-sections";
@@ -461,6 +462,20 @@ test("recentChangeRows：已审查变更仍可见并保留差异入口，但不�
   assert.deepEqual(rows.map((row) => row.call.path), ["done.md", "pending.md"]);
   assert.deepEqual(rows.map((row) => row.reviewed), [true, false]);
   assert.equal(pendingReviewChanges(calls, reviewed).length, 1, "徽章仍只数未审查项");
+});
+
+test("reviewedChangeRows：已审查项归入变更历史，与待审行互补不重叠", () => {
+  const calls = [
+    { time: "2026-11-30T01:00:00.000Z", tool: "POST note", agent: "a", path: "done.md" },
+    { time: "2026-11-30T02:00:00.000Z", tool: "POST patch_note", agent: "a", path: "pending.md" },
+  ];
+  const reviewed = { "2026-11-30T01:00:00.000Z|done.md": "kept" as const };
+  const history = reviewedChangeRows(calls, reviewed, () => true);
+  const pending = pendingChangeRows(calls, reviewed, () => true);
+  assert.deepEqual(history.map((r) => r.call.path), ["done.md"]);
+  assert.deepEqual(pending.map((r) => r.call.path), ["pending.md"]);
+  assert.equal(history.length + pending.length, recentChangeRows(calls, reviewed, () => true).length);
+  assert.ok(history.every((r) => r.reviewed), "历史行都是已审查");
 });
 
 test("SETTINGS_SECTIONS：基础区置顶，Agent 目录/黑名单归 Agent 区，键跨区不重复", () => {

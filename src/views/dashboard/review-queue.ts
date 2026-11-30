@@ -45,6 +45,16 @@ export function recentChangeRows(
     }));
 }
 
+/** 已审查的历史变更行：最近变更里排除待审项，仅供事后回看差异/恢复，不计入待审徽章。
+ *  与 pendingChangeRows 互补，二者并集等于 recentChangeRows。 */
+export function reviewedChangeRows(
+  calls: ToolCallRecord[],
+  reviewed: Record<string, unknown>,
+  exists: (path: string) => boolean
+): RecentChangeRow[] {
+  return recentChangeRows(calls, reviewed, exists).filter((row) => row.reviewed);
+}
+
 /** 变更审查行：在待审集合上附加目标存在性。exists 由调用方注入，保持纯函数可测。
  *  目标缺失的旧记录不能静默丢弃，否则徽章计数会大于列表可见行（孤儿记录）。 */
 export function pendingChangeRows(

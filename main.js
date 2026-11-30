@@ -577,6 +577,11 @@ var EN = {
   // 看板 · 智能体工坊 / 年度 / 复盘 / 参照线
   "\u6708\u62A5": "Monthly",
   "Agent \u53D8\u66F4\u5BA1\u67E5": "Agent change review",
+  "\u53D8\u66F4\u5386\u53F2 \xB7 {n}": "Change history \xB7 {n}",
+  "Agent \u7684\u5199\u5165\u8BB0\u5F55\u5728\u6B64\u7B49\u5F85\u5BA1\u67E5\uFF1B\u5DF2\u5BA1\u67E5\u7684\u5199\u5165\u79FB\u5230\u4E0B\u65B9\u300C\u53D8\u66F4\u5386\u53F2\u300D\u3002": "Agent writes awaiting review; reviewed writes move to Change history below.",
+  "\u5C55\u5F00\u5386\u53F2({n})": "Show history ({n})",
+  "\u6536\u8D77\u5386\u53F2": "Hide history",
+  "\u5DF2\u5BA1\u67E5\u7684\u5199\u5165\u5728\u6B64\u56DE\u770B\u5DEE\u5F02\u6216\u6062\u590D\uFF0C\u4E0D\u8BA1\u5165\u5F85\u5BA1\u3002": "Reviewed writes: review diffs or restore here; not counted as pending.",
   "\u6682\u65E0 Agent \u53D8\u66F4\u8BB0\u5F55\u3002": "No agent changes yet.",
   "\u5F85\u5BA1\u5199\u5165 \xB7 {n}": "Pending writes \xB7 {n}",
   "\u300C\u786E\u8BA4\u540E\u5199\u5165\u300D\u6863\u4E0B\uFF0CAgent \u7684\u5199\u64CD\u4F5C\u6302\u8D77\u5728\u8FD9\u91CC\uFF0C\u91C7\u7EB3\u540E\u624D\u771F\u6B63\u843D\u76D8\uFF1B\u9A73\u56DE\u5219\u4E22\u5F03\u3002": "In confirm mode agent writes are held here; accept to apply them to disk, reject to discard.",
@@ -8325,6 +8330,9 @@ function recentChangeRows(calls, reviewed, exists) {
     reviewed: Boolean(reviewed[`${call.time}|${call.path}`])
   }));
 }
+function reviewedChangeRows(calls, reviewed, exists) {
+  return recentChangeRows(calls, reviewed, exists).filter((row) => row.reviewed);
+}
 function pendingChangeRows(calls, reviewed, exists) {
   return pendingReviewChanges(calls, reviewed).map((call) => ({
     call,
@@ -8736,21 +8744,41 @@ async function markHumanSource(view, path) {
   }
   view.render();
 }
+var historyExpanded = /* @__PURE__ */ new WeakMap();
 function renderAgentChanges(view, root) {
-  var _a2, _b;
-  const rows = recentChangeRows(
-    view.plugin.store.data.toolCalls,
-    view.plugin.store.data.reviewedChanges,
-    (path) => view.plugin.app.vault.getAbstractFileByPath(path) instanceof import_obsidian27.TFile
-  ).slice(0, 8);
-  if (rows.length === 0) {
+  var _a2;
+  const exists = (path) => view.plugin.app.vault.getAbstractFileByPath(path) instanceof import_obsidian27.TFile;
+  const calls = view.plugin.store.data.toolCalls;
+  const reviewedMap = view.plugin.store.data.reviewedChanges;
+  const pendingRows = pendingChangeRows(calls, reviewedMap, exists);
+  const historyRows = reviewedChangeRows(calls, reviewedMap, exists);
+  if (pendingRows.length === 0) {
     auditEmptyCard(root, t("Agent \u53D8\u66F4\u5BA1\u67E5"), t("\u6682\u65E0\u5F85\u5BA1\u67E5\u7684\u53D8\u66F4\uFF1BAgent \u7684\u5199\u5165\u8BB0\u5F55\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002"));
-    return;
+  } else {
+    const card2 = root.createDiv({ cls: "sd-card" });
+    card2.createDiv({ cls: "sd-card-title", text: t("Agent \u53D8\u66F4\u5BA1\u67E5") });
+    card2.createDiv({ cls: "sd-card-sub", text: t("Agent \u7684\u5199\u5165\u8BB0\u5F55\u5728\u6B64\u7B49\u5F85\u5BA1\u67E5\uFF1B\u5DF2\u5BA1\u67E5\u7684\u5199\u5165\u79FB\u5230\u4E0B\u65B9\u300C\u53D8\u66F4\u5386\u53F2\u300D\u3002") });
+    renderChangeRows(view, card2.createDiv({ cls: "sd-feed-list" }), pendingRows);
   }
+  if (historyRows.length === 0) return;
+  const expanded = (_a2 = historyExpanded.get(view)) != null ? _a2 : false;
   const card = root.createDiv({ cls: "sd-card" });
-  card.createDiv({ cls: "sd-card-title", text: t("Agent \u53D8\u66F4\u5BA1\u67E5") });
-  card.createDiv({ cls: "sd-card-sub", text: t("\u5DF2\u5BA1\u67E5\u9879\u4EC5\u4E3A\u53D8\u66F4\u8BB0\u5F55\uFF0C\u65E0\u9700\u5904\u7406\uFF1B\u5DEE\u5F02\u4E0E\u6062\u590D\u4EC5\u4F9B\u4E8B\u540E\u8FFD\u6EAF\uFF0C\u4E0D\u8BA1\u5165\u5F85\u5BA1\u3002") });
-  const list = card.createDiv({ cls: "sd-feed-list" });
+  const head = card.createDiv({ cls: "sd-card-head" });
+  head.createDiv({ cls: "sd-card-title", text: tf("\u53D8\u66F4\u5386\u53F2 \xB7 {n}", { n: historyRows.length }) });
+  head.createDiv({ cls: "sd-card-sub", text: t("\u5DF2\u5BA1\u67E5\u7684\u5199\u5165\u5728\u6B64\u56DE\u770B\u5DEE\u5F02\u6216\u6062\u590D\uFF0C\u4E0D\u8BA1\u5165\u5F85\u5BA1\u3002") });
+  const toggle = head.createEl("button", {
+    text: expanded ? t("\u6536\u8D77\u5386\u53F2") : tf("\u5C55\u5F00\u5386\u53F2({n})", { n: historyRows.length })
+  });
+  toggle.onclick = () => {
+    historyExpanded.set(view, !expanded);
+    view.render();
+  };
+  if (expanded) {
+    renderChangeRows(view, card.createDiv({ cls: "sd-feed-list" }), historyRows);
+  }
+}
+function renderChangeRows(view, list, rows) {
+  var _a2, _b;
   const backupsByPath = listBackupsMap(
     view.plugin,
     rows.filter((row) => !row.missing).map((row) => row.call.path)
