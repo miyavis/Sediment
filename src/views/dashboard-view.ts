@@ -350,9 +350,9 @@ export class DashboardView extends ItemView {
     const list = card.createDiv({ cls: "sd-task-list" });
     list.createDiv({ cls: "sd-empty", text: t("加载中…") });
 
-    // 渲染一条任务行：库内待办用复选框直勾完成（与 md 的 - [ ] 一致），Agent 任务用按钮。
-    const renderTask = (task: TaskItem): void => {
-      const row = list.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
+    // 渲染一条任务行到指定容器：库内待办用复选框直勾完成，Agent 任务用按钮。
+    const renderTask = (container: HTMLElement, task: TaskItem): void => {
+      const row = container.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
       const main = row.createDiv({ cls: "sd-task-main" });
 
       if (task.path) {
@@ -380,10 +380,11 @@ export class DashboardView extends ItemView {
       if (task.path) button.onclick = () => void this.plugin.app.workspace.openLinkText(task.path, "", false);
       else if (task.sourcePath) button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
 
+      // 日期已在分组标题上，meta 只留行号；Agent 任务保留来源说明。
       row.createDiv({
         cls: "sd-task-meta",
         text: task.path
-          ? `${task.date} · ${task.path.split("/").pop()}:${task.line}`
+          ? `L${task.line}`
           : task.sourcePath
             ? `Agent · ${t("原待办")} ${task.sourcePath.split("/").pop()}:${task.sourceLine ?? 1}`
             : `Agent · ${task.date}`,
@@ -445,7 +446,16 @@ export class DashboardView extends ItemView {
       for (const [date, group] of groups) {
         const head = list.createDiv({ cls: "sd-task-group" });
         head.createSpan({ text: date });
-        for (const task of group) renderTask(task);
+        // 同 path 的父项(depth=0)与其后续子项(depth>0)包进一个卡片，形成「一组」。
+        let currentCard: HTMLElement | null = null;
+        let currentPath = "";
+        for (const task of group) {
+          if (!currentCard || task.depth === 0 || task.path !== currentPath) {
+            currentCard = list.createDiv({ cls: "sd-task-card" });
+            currentPath = task.path;
+          }
+          renderTask(currentCard, task);
+        }
       }
     });
   }

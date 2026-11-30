@@ -1276,10 +1276,29 @@ settings:
   margin-top: 0;
 }
 
+/* 父项与其子项包在同一张卡片里，视觉上是一组而不是一堆散块。 */
+.sd-task-card {
+  padding: 6px 10px;
+  background: var(--background-secondary);
+  border-left: 3px solid var(--interactive-accent);
+  border-radius: 6px;
+  margin-top: 4px;
+}
+
+.sd-task-card:first-child {
+  margin-top: 0;
+}
+
+/* 卡片内的任务行：无背景无边框，子项缩进即可。 */
+.sd-task-card .sd-task-item {
+  padding: 3px 0;
+  background: none;
+  border: none;
+  border-radius: 0;
+}
+
 .sd-task-item.sd-task-child {
   margin-left: 22px;
-  border-left-color: var(--text-faint);
-  background: var(--background-modifier-hover);
 }
 
 /* 待办行首复选框 + 文本并排，手感与 md 的 - [ ] 一致。 */

@@ -10824,9 +10824,9 @@ var DashboardView = class extends import_obsidian29.ItemView {
     }
     const list = card.createDiv({ cls: "sd-task-list" });
     list.createDiv({ cls: "sd-empty", text: t("\u52A0\u8F7D\u4E2D\u2026") });
-    const renderTask = (task) => {
+    const renderTask = (container, task) => {
       var _a2;
-      const row = list.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
+      const row = container.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
       const main = row.createDiv({ cls: "sd-task-main" });
       if (task.path) {
         const checkbox = main.createEl("input", { type: "checkbox", cls: "sd-task-checkbox" });
@@ -10852,7 +10852,7 @@ var DashboardView = class extends import_obsidian29.ItemView {
       else if (task.sourcePath) button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
       row.createDiv({
         cls: "sd-task-meta",
-        text: task.path ? `${task.date} \xB7 ${task.path.split("/").pop()}:${task.line}` : task.sourcePath ? `Agent \xB7 ${t("\u539F\u5F85\u529E")} ${task.sourcePath.split("/").pop()}:${(_a2 = task.sourceLine) != null ? _a2 : 1}` : `Agent \xB7 ${task.date}`
+        text: task.path ? `L${task.line}` : task.sourcePath ? `Agent \xB7 ${t("\u539F\u5F85\u529E")} ${task.sourcePath.split("/").pop()}:${(_a2 = task.sourceLine) != null ? _a2 : 1}` : `Agent \xB7 ${task.date}`
       });
       if (!task.path && task.memoId) {
         const memoId = task.memoId;
@@ -10906,7 +10906,15 @@ var DashboardView = class extends import_obsidian29.ItemView {
       for (const [date, group] of groups) {
         const head = list.createDiv({ cls: "sd-task-group" });
         head.createSpan({ text: date });
-        for (const task of group) renderTask(task);
+        let currentCard = null;
+        let currentPath = "";
+        for (const task of group) {
+          if (!currentCard || task.depth === 0 || task.path !== currentPath) {
+            currentCard = list.createDiv({ cls: "sd-task-card" });
+            currentPath = task.path;
+          }
+          renderTask(currentCard, task);
+        }
       }
     });
   }
