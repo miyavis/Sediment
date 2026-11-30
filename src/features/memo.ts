@@ -5,8 +5,11 @@ import { t } from "../i18n";
 import { dailyNotePath, dateKey, hhmm, parseKey } from "../utils/dates";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
 
-/** 解析速记框里的待办前缀：`#todo [YYYY-MM-DD|MM-DD] [HH:mm] 内容`。
- *  日期/时间都可省略（默认今天/不写时间）；内容为空返回 null（按普通速记处理）。 */
+/** 解析速记框里的待办前缀，支持数字与中文说法：
+ *  `#todo [日期] [时间] 内容`
+ *  日期：YYYY-MM-DD / MM-DD / 今天 / 明天 / 后天 / 大后天 / 12月1日
+ *  时间：15:00 / 下午3点 / 晚上8点 / 早上9点 / 中午12点半 / 3点半
+ *  日期时间都可省略（默认今天/不写时间）；内容为空返回 null（按普通速记处理）。 */
 export function parseTodoPrefix(text: string): { content: string; date: string; time: string } | null {
   const match = text.match(/^\s*#(?:todo|task)\b\s*(.*)$/i);
   if (!match) return null;
@@ -15,25 +18,50 @@ export function parseTodoPrefix(text: string): { content: string; date: string; 
   let date = dateKey(now);
   let time = "";
 
-  // 日期：YYYY-MM-DD 或 MM-DD（补当前年；若已过则补下一年）。
-  const full = rest.match(/^(\d{4})-(\d{2})-(\d{2})\s*(.*)$/);
-  const short = rest.match(/^(\d{2})-(\d{2})\s*(.*)$/);
+  // ---- 日期 ----
+  const full = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$/);
+  const short = rest.match(/^(\d{1,2})-(\d{1,2})\s*(.*)$/);
+  const cnDay = rest.match(/^(\d{1,2})[月/](\d{1,2})[日号]?\s*(.*)$/);
+  const relative: Record<string, number> = { 今天: 0, 明日: 1, 明天: 1, 后天: 2, 大后天: 3 };
+  const relMatch = rest.match(/^(今天|明日|明天|后天|大后天)\s*(.*)$/);
   if (full) {
-    date = `${full[1]}-${full[2]}-${full[3]}`;
+    date = `${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`;
     rest = full[4].trim();
   } else if (short) {
     let year = now.getFullYear();
-    const candidate = `${year}-${short[1]}-${short[2]}`;
+    const candidate = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
     if (candidate < dateKey(now)) year += 1;
-    date = `${year}-${short[1]}-${short[2]}`;
+    date = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
     rest = short[3].trim();
+  } else if (cnDay) {
+    let year = now.getFullYear();
+    const candidate = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
+    if (candidate < dateKey(now)) year += 1;
+    date = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
+    rest = cnDay[3].trim();
+  } else if (relMatch && relative[relMatch[1]] !== undefined) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + relative[relMatch[1]]);
+    date = dateKey(d);
+    rest = relMatch[2].trim();
   }
 
-  // 时间：HH:mm（支持 H:mm）。
+  // ---- 时间 ----
   const timeMatch = rest.match(/^(\d{1,2}):(\d{2})\s*(.*)$/);
+  // 下午3点 / 晚上8点 / 早上9点 / 中午12点半 / 3点半 / 3点
+  const cnTime = rest.match(/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点(半)?\s*(.*)$/);
   if (timeMatch) {
     time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
     rest = timeMatch[3].trim();
+  } else if (cnTime) {
+    let hour = Number(cnTime[2]);
+    const period = cnTime[1] ?? "";
+    if (period === "下午" || period === "晚上") { if (hour < 12) hour += 12; }
+    if (period === "凌晨") { if (hour === 12) hour = 0; }
+    // 「中午12点」保持 12；「上午/早上」不变；无时段时按原样（用户可自行改）。
+    const minute = cnTime[3] ? "30" : "00";
+    time = `${String(hour).padStart(2, "0")}:${minute}`;
+    rest = cnTime[4].trim();
   }
 
   if (!rest) return null;

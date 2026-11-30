@@ -5136,28 +5136,56 @@ var Store = class {
 // src/features/memo.ts
 var import_obsidian14 = require("obsidian");
 function parseTodoPrefix(text) {
+  var _a2;
   const match = text.match(/^\s*#(?:todo|task)\b\s*(.*)$/i);
   if (!match) return null;
   let rest = match[1].trim();
   const now = /* @__PURE__ */ new Date();
   let date = dateKey(now);
   let time = "";
-  const full = rest.match(/^(\d{4})-(\d{2})-(\d{2})\s*(.*)$/);
-  const short = rest.match(/^(\d{2})-(\d{2})\s*(.*)$/);
+  const full = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$/);
+  const short = rest.match(/^(\d{1,2})-(\d{1,2})\s*(.*)$/);
+  const cnDay = rest.match(/^(\d{1,2})[月/](\d{1,2})[日号]?\s*(.*)$/);
+  const relative = { \u4ECA\u5929: 0, \u660E\u65E5: 1, \u660E\u5929: 1, \u540E\u5929: 2, \u5927\u540E\u5929: 3 };
+  const relMatch = rest.match(/^(今天|明日|明天|后天|大后天)\s*(.*)$/);
   if (full) {
-    date = `${full[1]}-${full[2]}-${full[3]}`;
+    date = `${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`;
     rest = full[4].trim();
   } else if (short) {
     let year = now.getFullYear();
-    const candidate = `${year}-${short[1]}-${short[2]}`;
+    const candidate = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
     if (candidate < dateKey(now)) year += 1;
-    date = `${year}-${short[1]}-${short[2]}`;
+    date = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
     rest = short[3].trim();
+  } else if (cnDay) {
+    let year = now.getFullYear();
+    const candidate = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
+    if (candidate < dateKey(now)) year += 1;
+    date = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
+    rest = cnDay[3].trim();
+  } else if (relMatch && relative[relMatch[1]] !== void 0) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + relative[relMatch[1]]);
+    date = dateKey(d);
+    rest = relMatch[2].trim();
   }
   const timeMatch = rest.match(/^(\d{1,2}):(\d{2})\s*(.*)$/);
+  const cnTime = rest.match(/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点(半)?\s*(.*)$/);
   if (timeMatch) {
     time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
     rest = timeMatch[3].trim();
+  } else if (cnTime) {
+    let hour = Number(cnTime[2]);
+    const period = (_a2 = cnTime[1]) != null ? _a2 : "";
+    if (period === "\u4E0B\u5348" || period === "\u665A\u4E0A") {
+      if (hour < 12) hour += 12;
+    }
+    if (period === "\u51CC\u6668") {
+      if (hour === 12) hour = 0;
+    }
+    const minute = cnTime[3] ? "30" : "00";
+    time = `${String(hour).padStart(2, "0")}:${minute}`;
+    rest = cnTime[4].trim();
   }
   if (!rest) return null;
   return { content: rest, date, time };

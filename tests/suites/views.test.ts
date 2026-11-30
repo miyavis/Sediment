@@ -485,6 +485,16 @@ test("parseTodoPrefix：速记框 #todo 前缀解析日期时间，缺省默认�
   assert.deepEqual(parseTodoPrefix("#todo 2027-01-05 9:30 开会"), {
     content: "开会", date: "2027-01-05", time: "09:30",
   });
+  // 中文说法
+  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+  assert.deepEqual(parseTodoPrefix("#todo 明天 下午3点 开会"), {
+    content: "开会", date: `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`, time: "15:00",
+  });
+  assert.equal(parseTodoPrefix("#todo 12月1日 交报告")?.date?.endsWith("-12-01"), true);
+  assert.equal(parseTodoPrefix("#todo 早上9点 晨会")?.time, "09:00");
+  assert.equal(parseTodoPrefix("#todo 中午12点半 吃饭")?.time, "12:30");
+  assert.equal(parseTodoPrefix("#todo 3点半 喝茶")?.time, "03:30");
+
   const noDate = parseTodoPrefix("#todo 买菜");
   assert.equal(noDate?.content, "买菜");
   assert.equal(noDate?.time, "");
