@@ -690,7 +690,7 @@ var EN = {
   "\u6EDA\u52A8\u5230\u4E0B\u65B9\u5F85\u529E\u5361\u7247": "Scroll to the tasks card below",
   "\u786E\u8BA4\u91C7\u7EB3\u8BE5\u8349\u7A3F\u5E76\u5F52\u6863\uFF1F": "Accept this draft and archive it?",
   "\u4E3B\u9875\u7B7E": "Main tabs",
-  "\u5F85\u529E \xB7 \u4ECA\u65E5 / \u9057\u7559 / Agent": "Tasks \xB7 today / overdue / agent",
+  "\u5F85\u529E \xB7 \u4ECA\u65E5 / \u9057\u7559 / \u672A\u6765 / Agent": "Tasks \xB7 today / overdue / upcoming / agent",
   "\u53EA\u6536\u96C6\u65E5\u8BB0\u4E0E #task \u7B14\u8BB0\uFF1B\u77E5\u8BC6\u7B14\u8BB0\u7684\u68C0\u67E5\u6E05\u5355\u4E0D\u4F1A\u8FDB\u5165\u5F85\u529E\u3002": "Only daily notes and #task notes are scanned; checklists in knowledge notes are ignored.",
   "Agent \u5F85\u529E": "Agent tasks",
   "\u6CA1\u6709\u59D4\u6D3E\u7684 Agent \u5F85\u529E\u3002": "No delegated Agent tasks.",
@@ -2761,13 +2761,15 @@ var TaskManager = class {
     }
     return result;
   }
-  /** 今日/遗留/Agent 三组一次扫描完成（今日页渲染专用）。 */
+  /** 今日/遗留/未来/Agent 四组一次扫描完成（今日页渲染专用）。 */
   async listGrouped(opts = {}) {
     const all = await this.scanFileTasks(opts);
     const today = dateKey(/* @__PURE__ */ new Date());
     return {
       today: all.filter((task) => task.date === today),
       overdue: all.filter((task) => !task.checked && task.date < today),
+      // 未来待办（如「12-01 15:00 做某事」）也提前可见，不再要等到那天才出现。
+      future: all.filter((task) => !task.checked && task.date > today),
       agent: this.agentTasks()
     };
   }
@@ -10679,7 +10681,7 @@ var DashboardView = class extends import_obsidian29.ItemView {
     const card = root.createDiv({ cls: "sd-card sd-tasks" });
     card.createDiv({
       cls: "sd-card-title",
-      text: agentOnly ? t("Agent \u5F85\u529E") : t("\u5F85\u529E \xB7 \u4ECA\u65E5 / \u9057\u7559 / Agent")
+      text: agentOnly ? t("Agent \u5F85\u529E") : t("\u5F85\u529E \xB7 \u4ECA\u65E5 / \u9057\u7559 / \u672A\u6765 / Agent")
     });
     if (!agentOnly) {
       card.createDiv({
@@ -10689,9 +10691,10 @@ var DashboardView = class extends import_obsidian29.ItemView {
     }
     const list = card.createDiv({ cls: "sd-task-list" });
     list.createDiv({ cls: "sd-empty", text: t("\u52A0\u8F7D\u4E2D\u2026") });
-    const load = agentOnly ? this.plugin.tasks.listGrouped().then(({ agent }) => filterAgentTasks(agent)) : this.plugin.tasks.listGrouped().then(({ today, overdue, agent }) => [
+    const load = agentOnly ? this.plugin.tasks.listGrouped().then(({ agent }) => filterAgentTasks(agent)) : this.plugin.tasks.listGrouped().then(({ today, overdue, future, agent }) => [
       ...today.filter((task) => !task.checked),
       ...overdue,
+      ...future,
       ...agent
     ]);
     void load.then((items) => {

@@ -93,13 +93,15 @@ export class TaskManager {
     return result;
   }
 
-  /** 今日/遗留/Agent 三组一次扫描完成（今日页渲染专用）。 */
-  async listGrouped(opts: TaskReadOptions = {}): Promise<{ today: TaskItem[]; overdue: TaskItem[]; agent: TaskItem[] }> {
+  /** 今日/遗留/未来/Agent 四组一次扫描完成（今日页渲染专用）。 */
+  async listGrouped(opts: TaskReadOptions = {}): Promise<{ today: TaskItem[]; overdue: TaskItem[]; future: TaskItem[]; agent: TaskItem[] }> {
     const all = await this.scanFileTasks(opts);
     const today = dateKey(new Date());
     return {
       today: all.filter((task) => task.date === today),
       overdue: all.filter((task) => !task.checked && task.date < today),
+      // 未来待办（如「12-01 15:00 做某事」）也提前可见，不再要等到那天才出现。
+      future: all.filter((task) => !task.checked && task.date > today),
       agent: this.agentTasks(),
     };
   }

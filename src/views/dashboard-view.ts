@@ -338,7 +338,7 @@ export class DashboardView extends ItemView {
     const card = root.createDiv({ cls: "sd-card sd-tasks" });
     card.createDiv({
       cls: "sd-card-title",
-      text: agentOnly ? t("Agent 待办") : t("待办 · 今日 / 遗留 / Agent"),
+      text: agentOnly ? t("Agent 待办") : t("待办 · 今日 / 遗留 / 未来 / Agent"),
     });
     if (!agentOnly) {
       card.createDiv({
@@ -350,9 +350,10 @@ export class DashboardView extends ItemView {
     list.createDiv({ cls: "sd-empty", text: t("加载中…") });
     const load = agentOnly
       ? this.plugin.tasks.listGrouped().then(({ agent }) => filterAgentTasks(agent))
-      : this.plugin.tasks.listGrouped().then(({ today, overdue, agent }) => [
+      : this.plugin.tasks.listGrouped().then(({ today, overdue, future, agent }) => [
           ...today.filter((task) => !task.checked),
           ...overdue,
+          ...future,
           ...agent,
         ]);
     void load.then((items) => {

@@ -570,7 +570,7 @@ const EN: Record<string, string> = {
   "滚动到下方待办卡片": "Scroll to the tasks card below",
   "确认采纳该草稿并归档？": "Accept this draft and archive it?",
   "主页签": "Main tabs",
-  "待办 · 今日 / 遗留 / Agent": "Tasks · today / overdue / agent",
+  "待办 · 今日 / 遗留 / 未来 / Agent": "Tasks · today / overdue / upcoming / agent",
   "只收集日记与 #task 笔记；知识笔记的检查清单不会进入待办。": "Only daily notes and #task notes are scanned; checklists in knowledge notes are ignored.",
   "Agent 待办": "Agent tasks",
   "没有委派的 Agent 待办。": "No delegated Agent tasks.",
