@@ -861,6 +861,49 @@ test("Store.markPendingWritesChanged：外部改动使挂起项失效（F5）", 
   assert.equal(store.data.pendingWrites[1].stale, undefined, "非目标路径不受影响");
 });
 
+test("Store.rebasePendingAfterApprove：同源 patch 采纳一条后其余基线推进，不再误标 stale", async () => {
+  const file = new (TFile as unknown as new (path: string) => TFile)("notes/a.md");
+  const newContent = "已采纳第一条后的新内容";
+  const newHash = contentHash(newContent);
+  const vault = {
+    getAbstractFileByPath: (p: string) => (p === "notes/a.md" ? file : null),
+    read: async () => newContent,
+  };
+  const plugin = {
+    loadData: async () => ({ version: 1, settings: DEFAULT_SETTINGS }),
+    saveData: async () => {},
+    app: { vault },
+  } as unknown as ConstructorParameters<typeof Store>[0];
+  const store = new Store(plugin);
+  await store.load();
+  const oldHash = contentHash("最初原文");
+  const same = (id: string) => ({
+    id, time: "t", tool: "patch_note", agent: "a", path: "notes/a.md",
+    request: { kind: "patch_note", args: { input: {} } }, before: "最初原文",
+    beforeHash: oldHash, after: "", 
+  });
+  const other = {
+    id: "other", time: "t", tool: "patch_note", agent: "a", path: "notes/b.md",
+    request: { kind: "patch_note", args: { input: {} } }, before: "最初原文",
+    beforeHash: oldHash, after: "",
+  };
+  const staleOne = { ...same("stale"), stale: true };
+  store.data.pendingWrites = [same("p1"), same("p2"), other, staleOne];
+  const savedWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = { setTimeout: () => 0, clearTimeout: () => {} };
+  try {
+    const n = await store.rebasePendingAfterApprove("notes/a.md", oldHash);
+    assert.equal(n, 2, "只 rebase 同 path 同源且未 stale 的两条");
+    assert.equal(store.data.pendingWrites[0].beforeHash, newHash);
+    assert.equal(store.data.pendingWrites[1].beforeHash, newHash);
+    assert.equal(store.data.pendingWrites[0].before, newContent);
+    assert.equal(store.data.pendingWrites[2].beforeHash, oldHash, "其它 path 不受影响");
+    assert.equal(store.data.pendingWrites[3].beforeHash, oldHash, "已 stale 的不复活");
+  } finally {
+    (globalThis as { window?: unknown }).window = savedWindow;
+  }
+});
+
 test("Store.revalidatePendingStale：误标 stale 的待审项可就地恢复（重启索引未就绪）", async () => {
   const file = new (TFile as unknown as new (path: string) => TFile)("notes/a.md");
   const content = "未变更的原文";

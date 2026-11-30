@@ -460,6 +460,21 @@ export function fakeConfirmPlugin(partial: Partial<SedimentSettings> = {}, files
       const index = pendingWrites.findIndex((item) => item.id === id);
       return index < 0 ? undefined : pendingWrites.splice(index, 1)[0];
     },
+    rebasePendingAfterApprove: async (path: string, oldHash: string) => {
+      const file = vault.getAbstractFileByPath(path) as { path: string } | null;
+      if (!file) return 0;
+      const current = fileStore.get(path) ?? "";
+      const newHash = contentHash(current);
+      let n = 0;
+      for (const r of pendingWrites) {
+        if (r.path === path && !r.stale && r.beforeHash === oldHash) {
+          r.before = current;
+          r.beforeHash = newHash;
+          n += 1;
+        }
+      }
+      return n;
+    },
     logToolCall: (record: Record<string, any>) => {
       store.data.toolCalls.unshift(record);
       return record;

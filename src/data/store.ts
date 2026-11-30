@@ -696,6 +696,28 @@ export class Store {
     return marked;
   }
 
+  /** 采纳一条后，把同 path 且同源（beforeHash 相同）的其余待审项基线更新到当前内容。
+   *  这些 patch 都基于同一份原文生成、本就打算依次应用；采纳第一条后文件变了，
+   *  若不更新 beforeHash，其余会被 vault modify 事件误标 stale（「目标内容被修改」）。
+   *  落盘仍走 replayPending 按原请求重新定位，因此只更新基线不影响补丁语义。
+   *  after 预览仍是相对最初版本的结果，UI 需提示「同源批量写入」。 */
+  async rebasePendingAfterApprove(path: string, oldBeforeHash: string): Promise<number> {
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) return 0;
+    // 只 await 一次，之后同步更新全部，避免 modify 事件在更新中途误标 stale。
+    const current = await this.plugin.app.vault.read(file);
+    const newHash = contentHash(current);
+    let rebased = 0;
+    for (const record of this.data.pendingWrites ?? []) {
+      if (record.path !== path || record.stale || record.beforeHash !== oldBeforeHash) continue;
+      record.before = current;
+      record.beforeHash = newHash;
+      rebased += 1;
+    }
+    if (rebased > 0) this.scheduleSave(2000);
+    return rebased;
+  }
+
   /** 重新校验失效待审项：目标仍在且内容哈希与 beforeHash 一致时撤销 stale。
    *  用于修复启动索引未就绪导致的误标；真正被删除/移动/改过内容的仍保持失效。 */
   async revalidatePendingStale(id: string): Promise<boolean> {

@@ -59,9 +59,41 @@ function auditEmptyCard(root: HTMLElement, title: string, message: string): void
   card.createDiv({ cls: "sd-card-sub", text: message });
 }
 
+/** 批量采纳同源待审写入：按时间升序依次采纳，同源 patch 的基线会自动 rebase。 */
+async function approvePendingBatch(view: DashboardView, ids: string[]): Promise<void> {
+  try {
+    const result = await view.plugin.agentApi.approvePendingBatch(ids);
+    new Notice(
+      t(result.failed.length === 0
+        ? "同源待审写入已全部采纳"
+        : "批量采纳完成：{ok} 条成功，{fail} 条失败（锚点已变化，需驳回重发）")
+        .replace("{ok}", String(result.approved.length))
+        .replace("{fail}", String(result.failed.length))
+    );
+  } catch (error) {
+    new Notice(error instanceof Error ? error.message : String(error));
+  }
+  view.render();
+}
+
 /** confirm 档挂起的 Agent 写入：预览走 DiffModal，采纳才真正落盘。 */
 export function renderPendingWrites(view: DashboardView, root: HTMLElement): void {
   const pending = view.plugin.store.data.pendingWrites ?? [];
+  // 同源分组：同 path + 同 beforeHash 的多条 patch 本就打算依次应用，
+  // 采纳一条后其余会自动 rebase，不会互相失效；提供一次批量入口。
+  const sourceGroups = new Map<string, string[]>();
+  for (const item of pending) {
+    if (item.stale) continue;
+    const key = `${item.path}|${item.beforeHash ?? ""}`;
+    const ids = sourceGroups.get(key) ?? [];
+    ids.push(item.id); // pending 按最新在前，popup 里按 time 升序采纳
+    sourceGroups.set(key, ids);
+  }
+  const batchFor = (item: (typeof pending)[number]): string[] | null => {
+    const ids = sourceGroups.get(`${item.path}|${item.beforeHash ?? ""}`) ?? [];
+    return ids.length >= 2 ? [...ids].reverse() : null;
+  };
+  const batchShown = new Set<string>();
   if (pending.length === 0) {
     auditEmptyCard(root, t("待审写入"), t("暂无待审写入；「确认后写入」档下的写操作会挂起在这里。"));
     return;
@@ -95,6 +127,13 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
       actions.createEl("button", { cls: "mod-cta", text: t("驳回") }).onclick = () =>
         void rejectPendingWrite(view, item.id);
       continue;
+    }
+    const batchIds = batchFor(item);
+    const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
+    if (batchIds && !batchShown.has(groupKey)) {
+      batchShown.add(groupKey);
+      actions.createEl("button", { cls: "mod-cta", text: tf("全部采纳同源({n})", { n: batchIds.length }) }).onclick = () =>
+        void approvePendingBatch(view, batchIds);
     }
     actions.createEl("button", { cls: "mod-cta", text: t("预览并审批") }).onclick = () => {
       new DiffModal(

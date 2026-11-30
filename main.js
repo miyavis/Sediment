@@ -883,6 +883,10 @@ var EN = {
   "\u6807\u8BB0\u4E3A\u4EBA\u5DE5": "Mark as human",
   "\u5DF2\u6807\u8BB0\u4E3A\u4EBA\u5DE5\u6765\u6E90": "Marked as human source",
   "\u8BE5\u7B14\u8BB0\u5DF2\u6709\u6765\u6E90\u4FE1\u606F\uFF0C\u672A\u8986\u76D6": "This note already has source information; not overwritten",
+  "\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u5168\u90E8\u91C7\u7EB3": "All pending writes from this source approved",
+  "\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u6279\u91CF\u91C7\u7EB3\uFF1A{n} \u6761\u6210\u529F": "Batch approved {n} pending writes",
+  "\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})": "Approve all from source ({n})",
+  "\u6279\u91CF\u91C7\u7EB3\u5B8C\u6210\uFF1A{ok} \u6761\u6210\u529F\uFF0C{fail} \u6761\u5931\u8D25\uFF08\u951A\u70B9\u5DF2\u53D8\u5316\uFF0C\u9700\u9A73\u56DE\u91CD\u53D1\uFF09": "Batch done: {ok} approved, {fail} failed (anchors changed; reject and resend)",
   "\u5DF2\u5BA1\u67E5": "Reviewed",
   "\u5DF2\u5BA1\u67E5\u9879\u4EC5\u4E3A\u53D8\u66F4\u8BB0\u5F55\uFF0C\u65E0\u9700\u5904\u7406\uFF1B\u5DEE\u5F02\u4E0E\u6062\u590D\u4EC5\u4F9B\u4E8B\u540E\u8FFD\u6EAF\uFF0C\u4E0D\u8BA1\u5165\u5F85\u5BA1\u3002": "Reviewed items are change records only \u2014 no action needed. Diff and restore are for later reference and are not counted as pending.",
   "\u5BA1\u6279\u5DF2\u5B8C\u6210\uFF0C\u65E0\u9700\u64CD\u4F5C\uFF1B\u8FD9\u91CC\u53EA\u4F5C\u53D8\u66F4\u8BB0\u5F55\uFF0C\u5DEE\u5F02/\u6062\u590D\u53EF\u4E8B\u540E\u56DE\u6EAF": "Approval is complete \u2014 no action needed. This is just a change record; diff/restore remain available for later reference.",
@@ -1482,8 +1486,12 @@ var reviewMethods = {
         );
       }
       await this.assertPendingUnchanged(record);
+      const appliedHash = record.beforeHash;
       await this.replayPending(record.request, record.agent);
       this.plugin.store.removePendingWrite(id);
+      if (appliedHash) {
+        await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash);
+      }
       this.settlePendingCall(record, true);
       (_b = (_a2 = this.plugin.store).recordWriteDecision) == null ? void 0 : _b.call(_a2, record, "approved", record.source === "bridge" ? "user_approved" : void 0);
       if (record.source === "bridge") {
@@ -1495,6 +1503,24 @@ var reviewMethods = {
     } finally {
       this.approving.delete(id);
     }
+  },
+  /** 批量采纳同源待审写入：同 path、同源（beforeHash 相同）的多条 patch 顺序落盘。
+   *  逐条走与单条采纳相同的复验/replay/rebase，某条锚点已被改掉则该条失败、其余继续，
+   *  避免一次改写拆成多条时「采纳一条、其余全废」。 */
+  async approvePendingBatch(ids) {
+    const approved = [];
+    const failed = [];
+    for (const id of ids) {
+      try {
+        await reviewMethods.approvePendingWrite.call(this, id);
+        approved.push(id);
+      } catch (error) {
+        failed.push({ id, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    const message = tf("\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u6279\u91CF\u91C7\u7EB3\uFF1A{n} \u6761\u6210\u529F", { n: approved.length });
+    this.plugin.store.logDiagnostic("storage", message, ids.join(", "));
+    return { approved, failed };
   },
   /** 驳回：丢弃挂起请求（不落盘），永久记一条 rejected 决定到审计时间线。 */
   rejectPendingWrite(id) {
@@ -3423,6 +3449,9 @@ var AgentApi = class {
   approvePendingWrite(id) {
     return reviewMethods.approvePendingWrite.call(this, id);
   }
+  approvePendingBatch(ids) {
+    return reviewMethods.approvePendingBatch.call(this, ids);
+  }
   rejectPendingWrite(id) {
     return reviewMethods.rejectPendingWrite.call(this, id);
   }
@@ -5010,6 +5039,27 @@ var Store = class {
     }
     if (marked > 0) this.scheduleSave(2e3);
     return marked;
+  }
+  /** 采纳一条后，把同 path 且同源（beforeHash 相同）的其余待审项基线更新到当前内容。
+   *  这些 patch 都基于同一份原文生成、本就打算依次应用；采纳第一条后文件变了，
+   *  若不更新 beforeHash，其余会被 vault modify 事件误标 stale（「目标内容被修改」）。
+   *  落盘仍走 replayPending 按原请求重新定位，因此只更新基线不影响补丁语义。
+   *  after 预览仍是相对最初版本的结果，UI 需提示「同源批量写入」。 */
+  async rebasePendingAfterApprove(path, oldBeforeHash) {
+    var _a2;
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof import_obsidian13.TFile)) return 0;
+    const current = await this.plugin.app.vault.read(file);
+    const newHash = contentHash(current);
+    let rebased = 0;
+    for (const record of (_a2 = this.data.pendingWrites) != null ? _a2 : []) {
+      if (record.path !== path || record.stale || record.beforeHash !== oldBeforeHash) continue;
+      record.before = current;
+      record.beforeHash = newHash;
+      rebased += 1;
+    }
+    if (rebased > 0) this.scheduleSave(2e3);
+    return rebased;
   }
   /** 重新校验失效待审项：目标仍在且内容哈希与 beforeHash 一致时撤销 stale。
    *  用于修复启动索引未就绪导致的误标；真正被删除/移动/改过内容的仍保持失效。 */
@@ -8509,9 +8559,34 @@ function auditEmptyCard(root, title, message) {
   card.createDiv({ cls: "sd-card-title", text: title });
   card.createDiv({ cls: "sd-card-sub", text: message });
 }
+async function approvePendingBatch(view, ids) {
+  try {
+    const result = await view.plugin.agentApi.approvePendingBatch(ids);
+    new import_obsidian27.Notice(
+      t(result.failed.length === 0 ? "\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u5168\u90E8\u91C7\u7EB3" : "\u6279\u91CF\u91C7\u7EB3\u5B8C\u6210\uFF1A{ok} \u6761\u6210\u529F\uFF0C{fail} \u6761\u5931\u8D25\uFF08\u951A\u70B9\u5DF2\u53D8\u5316\uFF0C\u9700\u9A73\u56DE\u91CD\u53D1\uFF09").replace("{ok}", String(result.approved.length)).replace("{fail}", String(result.failed.length))
+    );
+  } catch (error) {
+    new import_obsidian27.Notice(error instanceof Error ? error.message : String(error));
+  }
+  view.render();
+}
 function renderPendingWrites(view, root) {
-  var _a2;
+  var _a2, _b, _c, _d;
   const pending = (_a2 = view.plugin.store.data.pendingWrites) != null ? _a2 : [];
+  const sourceGroups = /* @__PURE__ */ new Map();
+  for (const item of pending) {
+    if (item.stale) continue;
+    const key = `${item.path}|${(_b = item.beforeHash) != null ? _b : ""}`;
+    const ids = (_c = sourceGroups.get(key)) != null ? _c : [];
+    ids.push(item.id);
+    sourceGroups.set(key, ids);
+  }
+  const batchFor = (item) => {
+    var _a3, _b2;
+    const ids = (_b2 = sourceGroups.get(`${item.path}|${(_a3 = item.beforeHash) != null ? _a3 : ""}`)) != null ? _b2 : [];
+    return ids.length >= 2 ? [...ids].reverse() : null;
+  };
+  const batchShown = /* @__PURE__ */ new Set();
   if (pending.length === 0) {
     auditEmptyCard(root, t("\u5F85\u5BA1\u5199\u5165"), t("\u6682\u65E0\u5F85\u5BA1\u5199\u5165\uFF1B\u300C\u786E\u8BA4\u540E\u5199\u5165\u300D\u6863\u4E0B\u7684\u5199\u64CD\u4F5C\u4F1A\u6302\u8D77\u5728\u8FD9\u91CC\u3002"));
     return;
@@ -8540,6 +8615,12 @@ function renderPendingWrites(view, root) {
       };
       actions.createEl("button", { cls: "mod-cta", text: t("\u9A73\u56DE") }).onclick = () => void rejectPendingWrite(view, item.id);
       continue;
+    }
+    const batchIds = batchFor(item);
+    const groupKey = `${item.path}|${(_d = item.beforeHash) != null ? _d : ""}`;
+    if (batchIds && !batchShown.has(groupKey)) {
+      batchShown.add(groupKey);
+      actions.createEl("button", { cls: "mod-cta", text: tf("\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})", { n: batchIds.length }) }).onclick = () => void approvePendingBatch(view, batchIds);
     }
     actions.createEl("button", { cls: "mod-cta", text: t("\u9884\u89C8\u5E76\u5BA1\u6279") }).onclick = () => {
       new DiffModal(

@@ -622,6 +622,10 @@ export class AgentApi {
     return reviewMethods.approvePendingWrite.call(this, id);
   }
 
+  approvePendingBatch(ids: string[]): Promise<{ approved: string[]; failed: Array<{ id: string; error: string }> }> {
+    return reviewMethods.approvePendingBatch.call(this, ids);
+  }
+
   rejectPendingWrite(id: string): { ok: true; path: string } {
     return reviewMethods.rejectPendingWrite.call(this, id);
   }

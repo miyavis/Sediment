@@ -17,6 +17,7 @@ export interface ReviewMethods {
   settlePendingCall(record: PendingWriteRecord, landed: boolean): void;
   assertPendingUnchanged(record: PendingWriteRecord): Promise<void>;
   approvePendingWrite(id: string): Promise<{ path: string }>;
+  approvePendingBatch(ids: string[]): Promise<{ approved: string[]; failed: Array<{ id: string; error: string }> }>;
   rejectPendingWrite(id: string): { ok: true; path: string };
   importBridgeProposal(proposal: BridgeProposal): Promise<{ pendingId: string; path: string }>;
   replayPending(request: PendingWriteRecord["request"], agent?: string): Promise<void>;
@@ -159,8 +160,14 @@ export const reviewMethods: ReviewMethods = {
         );
       }
       await this.assertPendingUnchanged(record);
+      const appliedHash = record.beforeHash;
       await this.replayPending(record.request, record.agent);
       this.plugin.store.removePendingWrite(id);
+      // 同源多条 patch 依次采纳：把其余同源项的基线推进到当前内容，
+      // 否则 vault modify 事件会把它们误标 stale（「目标内容被修改」）。
+      if (appliedHash) {
+        await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash);
+      }
       this.settlePendingCall(record, true);
       this.plugin.store.recordWriteDecision?.(record, "approved", record.source === "bridge" ? "user_approved" : undefined);
       if (record.source === "bridge") {
@@ -172,6 +179,28 @@ export const reviewMethods: ReviewMethods = {
     } finally {
       this.approving.delete(id);
     }
+  },
+
+  /** 批量采纳同源待审写入：同 path、同源（beforeHash 相同）的多条 patch 顺序落盘。
+   *  逐条走与单条采纳相同的复验/replay/rebase，某条锚点已被改掉则该条失败、其余继续，
+   *  避免一次改写拆成多条时「采纳一条、其余全废」。 */
+  async approvePendingBatch(
+    this: AgentApi,
+    ids: string[]
+  ): Promise<{ approved: string[]; failed: Array<{ id: string; error: string }> }> {
+    const approved: string[] = [];
+    const failed: Array<{ id: string; error: string }> = [];
+    for (const id of ids) {
+      try {
+        await reviewMethods.approvePendingWrite.call(this, id);
+        approved.push(id);
+      } catch (error) {
+        failed.push({ id, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    const message = tf("同源待审写入已批量采纳：{n} 条成功", { n: approved.length });
+    this.plugin.store.logDiagnostic("storage", message, ids.join(", "));
+    return { approved, failed };
   },
 
   /** 驳回：丢弃挂起请求（不落盘），永久记一条 rejected 决定到审计时间线。 */
