@@ -5,6 +5,7 @@ import { PosterModal } from "../ui/poster-modal";
 import { confirmAction } from "../ui/confirm-modal";
 import { addDays, dateKey, lastNDays, parseKey } from "../utils/dates";
 import { METRICS, type MetricKey } from "../types";
+import type { TaskItem } from "../features/tasks";
 import { SEDIMENT_ICON_ID, SEDIMENT_LOGO_SVG } from "../ui/logo";
 import { t, tf } from "../i18n";
 import { appendSvg, setSvg } from "../utils/dom";
@@ -348,6 +349,72 @@ export class DashboardView extends ItemView {
     }
     const list = card.createDiv({ cls: "sd-task-list" });
     list.createDiv({ cls: "sd-empty", text: t("加载中…") });
+
+    // 渲染一条任务行（保留原完成/认领逻辑），depth>0 的作为子项缩进展示。
+    const renderTask = (task: TaskItem): void => {
+      const row = list.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
+      const button = row.createEl("button", {
+        cls: "sd-task-open",
+        text: `${task.depth > 0 ? "└ " : ""}${task.text}`,
+        attr: { title: task.path || t("Agent 任务") },
+      });
+      if (task.path) button.onclick = () => void this.plugin.app.workspace.openLinkText(task.path, "", false);
+      else if (task.sourcePath) button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
+      row.createDiv({
+        cls: "sd-task-meta",
+        text: task.path
+          ? `${task.date} · ${task.path.split("/").pop()}:${task.line}`
+          : task.sourcePath
+            ? `Agent · ${t("原待办")} ${task.sourcePath.split("/").pop()}:${task.sourceLine ?? 1}`
+            : `Agent · ${task.date}`,
+      });
+      const actions = row.createDiv({ cls: "sd-task-actions" });
+      if (task.path) {
+        const complete = actions.createEl("button", { text: t("完成") });
+        complete.onclick = () => {
+          complete.disabled = true;
+          void confirmAction(this.app, t("确认将此待办标记为完成？")).then((ok) => {
+            if (!ok) {
+              complete.disabled = false;
+              return;
+            }
+            void this.plugin.tasks.complete(task.path, task.line).then(() => {
+              new Notice(t("待办已完成"));
+              this.render();
+            }).catch((error) => {
+              complete.disabled = false;
+              new Notice(error instanceof Error ? error.message : t("操作失败"));
+            });
+          });
+        };
+      } else if (task.memoId) {
+        const memoId = task.memoId;
+        actions.createEl("button", { text: t("认领") }).onclick = () => {
+          void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
+            new Notice(t("任务已认领"));
+            this.render();
+          }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
+        };
+        const complete = actions.createEl("button", { text: t("完成") });
+        complete.onclick = () => {
+          complete.disabled = true;
+          void confirmAction(this.app, t("确认完成此 Agent 待办？")).then((ok) => {
+            if (!ok) {
+              complete.disabled = false;
+              return;
+            }
+            void this.plugin.agentApi.completeAgentTask(memoId, undefined, true).then(() => {
+              new Notice(t("Agent 待办已完成"));
+              this.render();
+            }).catch((error) => {
+              complete.disabled = false;
+              new Notice(error instanceof Error ? error.message : t("操作失败"));
+            });
+          });
+        };
+      }
+    };
+
     const load = agentOnly
       ? this.plugin.tasks.listGrouped().then(({ agent }) => filterAgentTasks(agent))
       : this.plugin.tasks.listGrouped().then(({ today, overdue, future, agent }) => [
@@ -359,75 +426,22 @@ export class DashboardView extends ItemView {
     void load.then((items) => {
       list.empty();
       if (items.length === 0) {
-        // 卡片始终保留（含空状态），避免「没数据就什么都不显示」；空卡用紧凑样式。
         card.addClass("sd-card-empty");
         list.createDiv({ cls: "sd-empty", text: t("没有未完成待办。") });
         return;
       }
-      for (const task of items.slice(0, 12)) {
-        const row = list.createDiv({ cls: "sd-task-item" });
-        const button = row.createEl("button", {
-          cls: "sd-task-open",
-          text: task.text,
-          attr: { title: task.path || t("Agent 任务") },
-        });
-        if (task.path) button.onclick = () => void this.plugin.app.workspace.openLinkText(task.path, "", false);
-        else if (task.sourcePath)
-          button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
-        row.createDiv({
-          cls: "sd-task-meta",
-          text: task.path
-            ? `${task.date} · ${task.path.split("/").pop()}:${task.line}`
-            : task.sourcePath
-              ? `Agent · ${t("原待办")} ${task.sourcePath.split("/").pop()}:${task.sourceLine ?? 1}`
-              : `Agent · ${task.date}`,
-        });
-        const actions = row.createDiv({ cls: "sd-task-actions" });
-        if (task.path) {
-          const complete = actions.createEl("button", { text: t("完成") });
-          complete.onclick = () => {
-            // 弹窗与落盘期间禁用按钮，防双击重复完成。
-            complete.disabled = true;
-            void confirmAction(this.app, t("确认将此待办标记为完成？")).then((ok) => {
-              if (!ok) {
-                complete.disabled = false;
-                return;
-              }
-              void this.plugin.tasks.complete(task.path, task.line).then(() => {
-                new Notice(t("待办已完成"));
-                this.render();
-              }).catch((error) => {
-                complete.disabled = false;
-                new Notice(error instanceof Error ? error.message : t("操作失败"));
-              });
-            });
-          };
-        } else if (task.memoId) {
-          const memoId = task.memoId;
-          actions.createEl("button", { text: t("认领") }).onclick = () => {
-            void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
-              new Notice(t("任务已认领"));
-              this.render();
-            }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
-          };
-          const complete = actions.createEl("button", { text: t("完成") });
-          complete.onclick = () => {
-            complete.disabled = true;
-            void confirmAction(this.app, t("确认完成此 Agent 待办？")).then((ok) => {
-              if (!ok) {
-                complete.disabled = false;
-                return;
-              }
-              void this.plugin.agentApi.completeAgentTask(memoId, undefined, true).then(() => {
-                new Notice(t("Agent 待办已完成"));
-                this.render();
-              }).catch((error) => {
-                complete.disabled = false;
-                new Notice(error instanceof Error ? error.message : t("操作失败"));
-              });
-            });
-          };
-        }
+      // 按日期分组：同日期的任务列在一起，日期作小标题；组内保留缩进层级。
+      const groups = new Map<string, TaskItem[]>();
+      for (const task of items.slice(0, 30)) {
+        const key = task.path ? task.date : t("Agent 任务");
+        const group = groups.get(key) ?? [];
+        group.push(task);
+        groups.set(key, group);
+      }
+      for (const [date, group] of groups) {
+        const head = list.createDiv({ cls: "sd-task-group" });
+        head.createSpan({ text: date });
+        for (const task of group) renderTask(task);
       }
     });
   }

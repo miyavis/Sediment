@@ -2761,6 +2761,7 @@ var TaskManager = class {
       text: memo.text,
       date: memo.date,
       checked: false,
+      depth: 0,
       sourcePath: memo.sourcePath,
       sourceLine: memo.sourceLine,
       memoId: memo.id
@@ -2779,12 +2780,15 @@ var TaskManager = class {
       for (let index = 0; index < lines.length; index += 1) {
         const match = lines[index].match(CHECKBOX);
         if (!match) continue;
+        const prefix = match[1];
+        const depth = prefix.split("").reduce((n, ch) => n + (ch === "	" ? 4 : 1), 0) / 4 | 0;
         result.push({
           path: file.path,
           line: index + 1,
           text: match[3].trim(),
           date,
-          checked: match[2].toLowerCase() === "x"
+          checked: match[2].toLowerCase() === "x",
+          depth
         });
       }
     }
@@ -10820,6 +10824,66 @@ var DashboardView = class extends import_obsidian29.ItemView {
     }
     const list = card.createDiv({ cls: "sd-task-list" });
     list.createDiv({ cls: "sd-empty", text: t("\u52A0\u8F7D\u4E2D\u2026") });
+    const renderTask = (task) => {
+      var _a2;
+      const row = list.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
+      const button = row.createEl("button", {
+        cls: "sd-task-open",
+        text: `${task.depth > 0 ? "\u2514 " : ""}${task.text}`,
+        attr: { title: task.path || t("Agent \u4EFB\u52A1") }
+      });
+      if (task.path) button.onclick = () => void this.plugin.app.workspace.openLinkText(task.path, "", false);
+      else if (task.sourcePath) button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
+      row.createDiv({
+        cls: "sd-task-meta",
+        text: task.path ? `${task.date} \xB7 ${task.path.split("/").pop()}:${task.line}` : task.sourcePath ? `Agent \xB7 ${t("\u539F\u5F85\u529E")} ${task.sourcePath.split("/").pop()}:${(_a2 = task.sourceLine) != null ? _a2 : 1}` : `Agent \xB7 ${task.date}`
+      });
+      const actions = row.createDiv({ cls: "sd-task-actions" });
+      if (task.path) {
+        const complete = actions.createEl("button", { text: t("\u5B8C\u6210") });
+        complete.onclick = () => {
+          complete.disabled = true;
+          void confirmAction(this.app, t("\u786E\u8BA4\u5C06\u6B64\u5F85\u529E\u6807\u8BB0\u4E3A\u5B8C\u6210\uFF1F")).then((ok) => {
+            if (!ok) {
+              complete.disabled = false;
+              return;
+            }
+            void this.plugin.tasks.complete(task.path, task.line).then(() => {
+              new import_obsidian29.Notice(t("\u5F85\u529E\u5DF2\u5B8C\u6210"));
+              this.render();
+            }).catch((error) => {
+              complete.disabled = false;
+              new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
+            });
+          });
+        };
+      } else if (task.memoId) {
+        const memoId = task.memoId;
+        actions.createEl("button", { text: t("\u8BA4\u9886") }).onclick = () => {
+          void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
+            new import_obsidian29.Notice(t("\u4EFB\u52A1\u5DF2\u8BA4\u9886"));
+            this.render();
+          }).catch((error) => new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
+        };
+        const complete = actions.createEl("button", { text: t("\u5B8C\u6210") });
+        complete.onclick = () => {
+          complete.disabled = true;
+          void confirmAction(this.app, t("\u786E\u8BA4\u5B8C\u6210\u6B64 Agent \u5F85\u529E\uFF1F")).then((ok) => {
+            if (!ok) {
+              complete.disabled = false;
+              return;
+            }
+            void this.plugin.agentApi.completeAgentTask(memoId, void 0, true).then(() => {
+              new import_obsidian29.Notice(t("Agent \u5F85\u529E\u5DF2\u5B8C\u6210"));
+              this.render();
+            }).catch((error) => {
+              complete.disabled = false;
+              new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
+            });
+          });
+        };
+      }
+    };
     const load = agentOnly ? this.plugin.tasks.listGrouped().then(({ agent }) => filterAgentTasks(agent)) : this.plugin.tasks.listGrouped().then(({ today, overdue, future, agent }) => [
       ...today.filter((task) => !task.checked),
       ...overdue,
@@ -10834,65 +10898,17 @@ var DashboardView = class extends import_obsidian29.ItemView {
         list.createDiv({ cls: "sd-empty", text: t("\u6CA1\u6709\u672A\u5B8C\u6210\u5F85\u529E\u3002") });
         return;
       }
-      for (const task of items.slice(0, 12)) {
-        const row = list.createDiv({ cls: "sd-task-item" });
-        const button = row.createEl("button", {
-          cls: "sd-task-open",
-          text: task.text,
-          attr: { title: task.path || t("Agent \u4EFB\u52A1") }
-        });
-        if (task.path) button.onclick = () => void this.plugin.app.workspace.openLinkText(task.path, "", false);
-        else if (task.sourcePath)
-          button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
-        row.createDiv({
-          cls: "sd-task-meta",
-          text: task.path ? `${task.date} \xB7 ${task.path.split("/").pop()}:${task.line}` : task.sourcePath ? `Agent \xB7 ${t("\u539F\u5F85\u529E")} ${task.sourcePath.split("/").pop()}:${(_a2 = task.sourceLine) != null ? _a2 : 1}` : `Agent \xB7 ${task.date}`
-        });
-        const actions = row.createDiv({ cls: "sd-task-actions" });
-        if (task.path) {
-          const complete = actions.createEl("button", { text: t("\u5B8C\u6210") });
-          complete.onclick = () => {
-            complete.disabled = true;
-            void confirmAction(this.app, t("\u786E\u8BA4\u5C06\u6B64\u5F85\u529E\u6807\u8BB0\u4E3A\u5B8C\u6210\uFF1F")).then((ok) => {
-              if (!ok) {
-                complete.disabled = false;
-                return;
-              }
-              void this.plugin.tasks.complete(task.path, task.line).then(() => {
-                new import_obsidian29.Notice(t("\u5F85\u529E\u5DF2\u5B8C\u6210"));
-                this.render();
-              }).catch((error) => {
-                complete.disabled = false;
-                new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
-              });
-            });
-          };
-        } else if (task.memoId) {
-          const memoId = task.memoId;
-          actions.createEl("button", { text: t("\u8BA4\u9886") }).onclick = () => {
-            void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
-              new import_obsidian29.Notice(t("\u4EFB\u52A1\u5DF2\u8BA4\u9886"));
-              this.render();
-            }).catch((error) => new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
-          };
-          const complete = actions.createEl("button", { text: t("\u5B8C\u6210") });
-          complete.onclick = () => {
-            complete.disabled = true;
-            void confirmAction(this.app, t("\u786E\u8BA4\u5B8C\u6210\u6B64 Agent \u5F85\u529E\uFF1F")).then((ok) => {
-              if (!ok) {
-                complete.disabled = false;
-                return;
-              }
-              void this.plugin.agentApi.completeAgentTask(memoId, void 0, true).then(() => {
-                new import_obsidian29.Notice(t("Agent \u5F85\u529E\u5DF2\u5B8C\u6210"));
-                this.render();
-              }).catch((error) => {
-                complete.disabled = false;
-                new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
-              });
-            });
-          };
-        }
+      const groups = /* @__PURE__ */ new Map();
+      for (const task of items.slice(0, 30)) {
+        const key = task.path ? task.date : t("Agent \u4EFB\u52A1");
+        const group = (_a2 = groups.get(key)) != null ? _a2 : [];
+        group.push(task);
+        groups.set(key, group);
+      }
+      for (const [date, group] of groups) {
+        const head = list.createDiv({ cls: "sd-task-group" });
+        head.createSpan({ text: date });
+        for (const task of group) renderTask(task);
       }
     });
   }

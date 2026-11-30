@@ -9,6 +9,8 @@ export interface TaskItem {
   text: string;
   date: string;
   checked: boolean;
+  /** 缩进层级：0=顶层，1=子项（父项下挂），2=更深。用于前端分层展示。 */
+  depth: number;
   /** Agent 任务：来源复选框与速记 id */
   sourcePath?: string;
   sourceLine?: number;
@@ -62,6 +64,7 @@ export class TaskManager {
         text: memo.text,
         date: memo.date,
         checked: false,
+        depth: 0,
         sourcePath: memo.sourcePath,
         sourceLine: memo.sourceLine,
         memoId: memo.id,
@@ -81,12 +84,16 @@ export class TaskManager {
       for (let index = 0; index < lines.length; index += 1) {
         const match = lines[index].match(CHECKBOX);
         if (!match) continue;
+        // 缩进层级：Tab 或每 4 个空格算一级（Obsidian 原生列表缩进）。
+        const prefix = match[1];
+        const depth = prefix.split("").reduce((n, ch) => n + (ch === "\t" ? 4 : 1), 0) / 4 | 0;
         result.push({
           path: file.path,
           line: index + 1,
           text: match[3].trim(),
           date,
           checked: match[2].toLowerCase() === "x",
+          depth,
         });
       }
     }

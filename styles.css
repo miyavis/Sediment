@@ -1263,6 +1263,25 @@ settings:
   margin-top: 8px;
 }
 
+/* 待办按日期分组：日期小标题 + 子项缩进。 */
+.sd-task-group {
+  margin-top: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.sd-task-group:first-child {
+  margin-top: 0;
+}
+
+.sd-task-item.sd-task-child {
+  margin-left: 22px;
+  border-left-color: var(--text-faint);
+  background: var(--background-modifier-hover);
+}
+
 .sd-task-item {
   display: flex;
   flex-direction: column;
