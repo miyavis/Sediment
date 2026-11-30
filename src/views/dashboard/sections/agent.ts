@@ -113,8 +113,11 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     const row = list.createDiv({
       cls: `sd-feed-row sd-feed-row-audit${isChild ? " sd-feed-row-child" : ""}`,
     });
-    if (isChild) row.createSpan({ cls: "sd-feed-indent", text: "└" });
-    row.createSpan({ text: `${localStamp(item.time).slice(5)} · ${item.agent} · ${item.path}`, attr: { title: item.path } });
+    // 前缀并入路径 span，保持两列 grid 不变（单独插入 span 会多出一列，把按钮挤走）。
+    row.createSpan({
+      text: `${isChild ? "└ " : ""}${localStamp(item.time).slice(5)} · ${item.agent} · ${item.path}`,
+      attr: { title: item.path },
+    });
     const actions = row.createDiv({ cls: "sd-audit-actions" });
     actions.createSpan({
       cls: "sd-audit-badge",

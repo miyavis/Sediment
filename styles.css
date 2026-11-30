@@ -1886,10 +1886,6 @@ settings:
   opacity: 0.85;
 }
 
-.sd-feed-indent {
-  color: var(--text-faint);
-  user-select: none;
-}
 
 .sd-progress {
   height: 8px;

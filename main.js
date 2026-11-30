@@ -8636,8 +8636,10 @@ function renderPendingWrites(view, root) {
     const row = list.createDiv({
       cls: `sd-feed-row sd-feed-row-audit${isChild ? " sd-feed-row-child" : ""}`
     });
-    if (isChild) row.createSpan({ cls: "sd-feed-indent", text: "\u2514" });
-    row.createSpan({ text: `${localStamp(item.time).slice(5)} \xB7 ${item.agent} \xB7 ${item.path}`, attr: { title: item.path } });
+    row.createSpan({
+      text: `${isChild ? "\u2514 " : ""}${localStamp(item.time).slice(5)} \xB7 ${item.agent} \xB7 ${item.path}`,
+      attr: { title: item.path }
+    });
     const actions = row.createDiv({ cls: "sd-audit-actions" });
     actions.createSpan({
       cls: "sd-audit-badge",
