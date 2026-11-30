@@ -42,6 +42,29 @@ export class MemoManager {
     return dailyNotePath(this.store.settings, parseKey(date));
   }
 
+  /** 手动待办：写到指定日期日记的原生复选框，带 #task 标记，由 TaskManager 扫描。
+   *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
+   *  @param date YYYY-MM-DD；@param time HH:mm（可空，空则只写日期）。 */
+  async addTask(text: string, date: string, time: string): Promise<boolean> {
+    const clean = text.trim();
+    if (!clean) return false;
+    const vault = this.plugin.app.vault;
+    const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
+    const path = this.dailyNotePath(date);
+    await ensureFolder(vault, folder);
+    const existing = vault.getAbstractFileByPath(path);
+    const file: TFile =
+      existing instanceof TFile ? existing : await vault.create(path, `# ${date}\n\n`);
+    const content = await vault.read(file);
+    // 时间放文本里（插件不解析，纯展示）；带 #task 让非日记笔记也能被扫到。
+    const stamp = time ? `${time} ` : "";
+    const line = `- [ ] ${stamp}${clean} #task`;
+    const next = `${content.trimEnd()}\n${line}\n`;
+    await vault.modify(file, next);
+    new Notice(t("待办已加入日记"));
+    return true;
+  }
+
   private async appendToDailyNote(memo: MemoRecord): Promise<void> {
     const vault = this.plugin.app.vault;
     const folder = normalizeFolder(this.store.settings.dailyNoteFolder);

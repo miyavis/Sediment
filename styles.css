@@ -434,6 +434,42 @@ settings:
   flex: 1;
 }
 
+.sd-modal-modes {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.sd-modal-modes button {
+  padding: 3px 12px;
+  font-size: 12px;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sd-modal-modes button.is-active {
+  color: var(--text-on-accent);
+  background: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+}
+
+.sd-modal-datetime {
+  display: flex;
+  gap: 16px;
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sd-modal-datetime > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .sd-modal-actions {
   display: flex;
   justify-content: flex-end;
