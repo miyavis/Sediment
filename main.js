@@ -926,6 +926,20 @@ var EN = {
   "\u5B64\u513F\u7B14\u8BB0\uFF1D\u65E0\u51FA\u94FE\u65E0\u53CD\u94FE\uFF1B\u65AD\u94FE\uFF1D\u94FE\u63A5\u6307\u5411\u4E0D\u5B58\u5728\u7684\u7B14\u8BB0\uFF1B\u8349\u7A3F\u6EDE\u7559\uFF1D\u77E5\u8BC6\u5E93\u8349\u7A3F\u8D85\u8FC7 14 \u5929\u672A\u91C7\u7EB3\uFF1B\u7591\u4F3C\u91CD\u590D\uFF1D\u540C\u540D\u7B14\u8BB0\uFF1B\u7A7A\u58F3\uFF1D\u5185\u5BB9\u51E0\u4E4E\u4E3A\u7A7A\uFF1B\u4E45\u672A\u66F4\u65B0\uFF1D90 \u5929\u4EE5\u4E0A\u3002\u52FE\u9009\u540E\u8F6C\u4E3A Agent \u4EFB\u52A1\uFF0C\u667A\u80FD\u4F53\u6574\u7406\u5B8C\u6210\u4F1A\u6807\u8BB0 #agent-done\u3002": "Orphan = no outgoing or incoming links; broken = link target missing; stalled draft = knowledge draft older than 14 days; near-duplicate = same note title; empty = almost no content; stale = untouched for over 90 days. Tick items to convert them into agent tasks; the agent marks #agent-done when done.",
   // 阶段二 Task 9：周复盘生成内容
   "\u5DE5\u4F5C\u590D\u76D8 {start} ~ {end}": "Weekly review {start} ~ {end}",
+  "\u8C03\u7528\u6700\u591A\u7684\u4E00\u5929\u662F {day}\uFF08{n} \u6B21\uFF09\u3002": "Busiest day was {day} ({n} calls).",
+  "\u9A73\u56DE {r} \u6B21 / \u91C7\u7EB3 {a} \u6B21\uFF0C\u53EF\u56DE\u770B\u9A73\u56DE\u539F\u56E0\u3002": "{r} rejected / {a} approved; review rejection reasons.",
+  "\u8FD8\u6709 {n} \u6761\u5F85\u5BA1\u5199\u5165\u672A\u5904\u7406\u3002": "{n} pending writes left to handle.",
+  "\u672C\u671F\u6CA1\u6709 Agent \u5199\u5165\u8BB0\u5F55\u3002": "No Agent writes this period.",
+  "\u672C\u671F\u6CA1\u6709 Agent \u8C03\u7528\u3002": "No Agent calls this period.",
+  "{n} \u6B21\u8C03\u7528": "{n} calls",
+  "\u6CA1\u6709\u5F85\u5BA1\u5199\u5165\u3002": "No pending writes.",
+  "Agent \u8C03\u7528": "Agent calls",
+  "AI \u5199\u5165\u5B57\u6570": "AI-written words",
+  "AI \u5B57": "AI words",
+  "\u91C7\u7EB3": "Approved",
+  "_\u672C\u671F\u6CA1\u6709 Agent \u8C03\u7528\u3002_": "_No Agent calls this period._",
+  "_\u6CA1\u6709\u5F85\u5BA1\u5199\u5165\u3002_": "_No pending writes._",
+  "\u53E3\u5F84\uFF1A\u4EE5\u4E0A\u4E3A Agent \u5199\u5165\u4E0E\u5BA1\u6279\u6D3B\u52A8\uFF0C\u4EBA\u7C7B\u5199\u4F5C\u7EDF\u8BA1\u4E0D\u8BA1\u5165\u672C\u590D\u76D8\u3002": "Scope: Agent writes and reviews only; human writing stats are excluded.",
   "\u503C\u5F97\u56DE\u770B": "Worth revisiting",
   "\u672C\u671F\u6210\u679C": "Highlights this week",
   "\u672A\u5B8C\u6210\u4E8B\u9879": "Unfinished",
@@ -2265,68 +2279,75 @@ var reviewMethods = {
 var import_obsidian4 = require("obsidian");
 
 // src/features/review.ts
-var METRIC_ROWS = [
-  ["contribution", "\u8D21\u732E\u5206"],
-  ["wordsAdded", "\u65B0\u589E\u8BCD\u6570"],
-  ["edits", "\u7F16\u8F91\u4F1A\u8BDD"],
-  ["notesCreated", "\u65B0\u5EFA\u7B14\u8BB0"],
-  ["tasksCompleted", "\u5B8C\u6210\u4EFB\u52A1"],
-  ["focusMinutes", "\u4E13\u6CE8\u5206\u949F"]
-];
 function buildWeeklyReview(store, anchor) {
+  var _a2, _b, _c, _d, _e, _f;
   const weekStart = store.settings.weekStart;
   const start = startOfWeek(anchor, weekStart);
   const end = endOfWeek(anchor, weekStart);
   const keys = eachDay(start, end);
   const prevKeys = eachDay(addDays(start, -7), addDays(end, -7));
-  const sum = (days, key) => days.reduce((total, day) => total + (Number(store.getDay(day)[key]) || 0), 0);
-  const activeDays = keys.filter((day) => store.getDay(day).contribution > 0).length;
-  const prevActive = prevKeys.filter((day) => store.getDay(day).contribution > 0).length;
-  const memos = store.data.memos.filter(
-    (memo) => memo.date >= keys[0] && memo.date <= keys[keys.length - 1]
-  );
-  const agentTasks = memos.filter(
-    (memo) => memo.tags.includes("to-agent") && !memo.converted
-  );
-  const pendingMemos = memos.filter(
-    (memo) => !memo.converted && !memo.archived && !memo.tags.includes("to-agent")
-  );
-  const best = keys.reduce(
-    (bestDay, day) => store.getDay(day).contribution > store.getDay(bestDay).contribution ? day : bestDay,
-    keys[0]
-  );
+  const calls = (_a2 = store.data.toolCalls) != null ? _a2 : [];
+  const decisions = (_b = store.data.writeDecisions) != null ? _b : [];
+  const pending = ((_c = store.data.pendingWrites) != null ? _c : []).filter((p) => !p.stale);
+  const inWeek = (items, days) => items.filter((x) => x.time && days.includes(dateKey(new Date(x.time))));
+  const callsNow = inWeek(calls, keys);
+  const callsPrev = inWeek(calls, prevKeys);
+  const decNow = inWeek(decisions, keys);
+  const decPrev = inWeek(decisions, prevKeys);
+  const countDecision = (items, kind) => items.filter((d) => d.decision === kind).length;
+  const approved = countDecision(decNow, "approved");
+  const rejected = countDecision(decNow, "rejected") + countDecision(decNow, "stale");
+  const approvedPrev = countDecision(decPrev, "approved");
+  const rejectedPrev = countDecision(decPrev, "rejected") + countDecision(decPrev, "stale");
+  const aiWords = (days) => days.reduce((sum, day) => sum + (Number(store.getDay(day).aiWordsAdded) || 0), 0);
+  const aiNow = aiWords(keys);
+  const aiPrev = aiWords(prevKeys);
+  const activeDays = keys.filter((day) => callsNow.some((c) => c.time && dateKey(new Date(c.time)) === day)).length;
+  const prevActive = prevKeys.filter((day) => callsPrev.some((c) => c.time && dateKey(new Date(c.time)) === day)).length;
+  const perDay = keys.map((day) => ({
+    day,
+    calls: callsNow.filter((c) => c.time && dateKey(new Date(c.time)) === day).length
+  }));
+  const busiest = perDay.reduce((a, b) => b.calls > a.calls ? b : a, (_d = perDay[0]) != null ? _d : { day: keys[0], calls: 0 });
   const lines = [];
   lines.push(`# ${tf("\u5DE5\u4F5C\u590D\u76D8 {start} ~ {end}", { start: dateKey(start), end: dateKey(end) })}`);
   lines.push("");
   lines.push(`## ${t("\u503C\u5F97\u56DE\u770B")}`);
   lines.push("");
   const clues = [];
-  if (store.getDay(best).contribution > 0) {
-    clues.push(tf("\u8D21\u732E\u6700\u9AD8\u7684\u4E00\u5929\u662F {day}\uFF08{score} \u5206\uFF09\u3002", { day: best, score: store.getDay(best).contribution }));
+  if (busiest.calls > 0) {
+    clues.push(tf("\u8C03\u7528\u6700\u591A\u7684\u4E00\u5929\u662F {day}\uFF08{n} \u6B21\uFF09\u3002", { day: busiest.day, n: busiest.calls }));
   }
-  if (pendingMemos.length > 0) clues.push(tf("\u8FD8\u6709 {n} \u6761\u901F\u8BB0\u5C1A\u672A\u8F6C\u5316\u3002", { n: pendingMemos.length }));
-  if (agentTasks.length > 0) clues.push(tf("\u6709 {n} \u6761\u5E26 #to-agent \u7684\u5F85\u529E\u7B49\u5F85\u5904\u7406\u3002", { n: agentTasks.length }));
-  if (clues.length === 0) clues.push(t("\u672C\u671F\u8BB0\u5F55\u8F83\u5C11\uFF0C\u5148\u628A\u8BB0\u5F55\u4E60\u60EF\u4FDD\u6301\u4F4F\u3002"));
+  if (rejected > 0 && approved > 0) {
+    clues.push(tf("\u9A73\u56DE {r} \u6B21 / \u91C7\u7EB3 {a} \u6B21\uFF0C\u53EF\u56DE\u770B\u9A73\u56DE\u539F\u56E0\u3002", { r: rejected, a: approved }));
+  }
+  if (pending.length > 0) {
+    clues.push(tf("\u8FD8\u6709 {n} \u6761\u5F85\u5BA1\u5199\u5165\u672A\u5904\u7406\u3002", { n: pending.length }));
+  }
+  if (clues.length === 0) clues.push(t("\u672C\u671F\u6CA1\u6709 Agent \u5199\u5165\u8BB0\u5F55\u3002"));
   for (const clue of clues) lines.push(`- ${clue}`);
   lines.push("");
   lines.push(`## ${t("\u672C\u671F\u6210\u679C")}`);
   lines.push("");
-  if (memos.length === 0) {
-    lines.push(t("_\u672C\u671F\u6CA1\u6709\u901F\u8BB0\u3002_"));
+  const byAgent = /* @__PURE__ */ new Map();
+  for (const call of callsNow) {
+    const agent = call.agent || t("\u672A\u7F72\u540D\u5BA2\u6237\u7AEF");
+    byAgent.set(agent, ((_e = byAgent.get(agent)) != null ? _e : 0) + 1);
+  }
+  if (byAgent.size === 0) {
+    lines.push(t("_\u672C\u671F\u6CA1\u6709 Agent \u8C03\u7528\u3002_"));
   } else {
-    for (const memo of memos) {
-      const tags = memo.tags.length ? ` ${memo.tags.map((tag) => `#${tag}`).join(" ")}` : "";
-      lines.push(`- ${memo.date} ${memo.time} ${memo.text.replace(/\n/g, " ")}${tags}`);
+    for (const [agent, n] of [...byAgent.entries()].sort((a, b) => b[1] - a[1])) {
+      lines.push(`- ${agent}\uFF1A${tf("{n} \u6B21\u8C03\u7528", { n })}`);
     }
   }
   lines.push("");
   lines.push(`## ${t("\u672A\u5B8C\u6210\u4E8B\u9879")}`);
   lines.push("");
-  if (pendingMemos.length === 0 && agentTasks.length === 0) {
-    lines.push(t("_\u6CA1\u6709\u672A\u5B8C\u6210\u4E8B\u9879\u3002_"));
+  if (pending.length === 0) {
+    lines.push(t("_\u6CA1\u6709\u5F85\u5BA1\u5199\u5165\u3002_"));
   } else {
-    for (const memo of pendingMemos) lines.push(`- [ ] ${tf("\u901F\u8BB0\uFF1A{text}", { text: memo.text.replace(/\n/g, " ") })}`);
-    for (const memo of agentTasks) lines.push(`- [ ] ${tf("Agent \u4EFB\u52A1\uFF1A{text}", { text: memo.text.replace(/\n/g, " ") })}`);
+    for (const p of pending) lines.push(`- [ ] ${p.path}\uFF08${p.tool}\uFF09`);
   }
   lines.push("");
   lines.push(`## ${t("\u6211\u7684\u8BA4\u8BC6")}`);
@@ -2337,44 +2358,36 @@ function buildWeeklyReview(store, anchor) {
   lines.push("");
   lines.push("- [ ] ");
   lines.push("");
+  const rows = [
+    [t("Agent \u8C03\u7528"), callsNow.length, callsPrev.length],
+    [t("AI \u5199\u5165\u5B57\u6570"), aiNow, aiPrev],
+    [t("\u91C7\u7EB3"), approved, approvedPrev],
+    [t("\u9A73\u56DE"), rejected, rejectedPrev]
+  ];
   lines.push(`## ${t("\u672C\u671F\u603B\u89C8")}`);
   lines.push("");
   lines.push(`| ${t("\u6307\u6807")} | ${t("\u672C\u671F")} | ${t("\u4E0A\u671F")} | ${t("\u53D8\u5316")} |`);
   lines.push("| --- | ---: | ---: | ---: |");
-  for (const [key, label] of METRIC_ROWS) {
-    const current = sum(keys, key);
-    const previous = sum(prevKeys, key);
+  for (const [label, current, previous] of rows) {
     const diff = current - previous;
     const pct = previous > 0 ? ` (${diff >= 0 ? "+" : ""}${Math.round(diff / previous * 100)}%)` : "";
-    lines.push(`| ${t(label)} | ${current} | ${previous} | ${diff >= 0 ? "+" : ""}${diff}${pct} |`);
+    lines.push(`| ${label} | ${current} | ${previous} | ${diff >= 0 ? "+" : ""}${diff}${pct} |`);
   }
   lines.push(`| ${t("\u6D3B\u8DC3\u5929\u6570")} | ${activeDays} | ${prevActive} | ${activeDays - prevActive >= 0 ? "+" : ""}${activeDays - prevActive} |`);
   lines.push("");
   lines.push(`## ${t("\u6BCF\u65E5\u660E\u7EC6")}`);
   lines.push("");
-  lines.push(
-    `| ${t("\u65E5\u671F")} | ${t("\u8D21\u732E")} | ${t("\u65B0\u589E\u8BCD")} | ${t("\u5220\u9664\u8BCD")} | ${t("\u7F16\u8F91")} | ${t("\u65B0\u7B14\u8BB0")} | ${t("\u4EFB\u52A1")} | ${t("\u4E13\u6CE8")} |`
-  );
-  lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+  lines.push(`| ${t("\u65E5\u671F")} | ${t("\u8C03\u7528")} | ${t("AI \u5B57")} | ${t("\u91C7\u7EB3")} | ${t("\u9A73\u56DE")} |`);
+  lines.push("| --- | ---: | ---: | ---: | ---: |");
   for (const day of keys) {
-    const d = store.getDay(day);
+    const dayCalls = callsNow.filter((c) => c.time && dateKey(new Date(c.time)) === day).length;
+    const dayDec = decNow.filter((d) => d.time && dateKey(new Date(d.time)) === day);
     lines.push(
-      `| ${day} | ${d.contribution} | ${d.wordsAdded} | ${d.wordsRemoved} | ${d.edits} | ${d.notesCreated} | ${d.tasksCompleted} | ${d.focusMinutes} |`
+      `| ${day} | ${dayCalls} | ${(_f = store.getDay(day).aiWordsAdded) != null ? _f : 0} | ${countDecision(dayDec, "approved")} | ${countDecision(dayDec, "rejected") + countDecision(dayDec, "stale")} |`
     );
   }
   lines.push("");
-  const s = store.settings;
-  const capNote = s.contributionDailyCap > 0 ? tf("\uFF0C\u5355\u65E5\u5C01\u9876 {cap}", { cap: s.contributionDailyCap }) : "";
-  lines.push(
-    `> ${tf("\u53E3\u5F84\uFF1A\u8D21\u732E\u5206 = \u65B0\u5EFA\u7B14\u8BB0\xD7{n} + \u7F16\u8F91\u4F1A\u8BDD\xD7{e} + \u5B8C\u6210\u4EFB\u52A1\xD7{t} + \u65B0\u589E\u8BCD\u6570/{w} + \u4E13\u6CE8\u5206\u949F/{f}{cap}\uFF1B\u672A\u8BB0\u5F55\u65E5\u671F\u4E0D\u89C6\u4F5C\u96F6\u3002", {
-      n: s.weightNotesCreated,
-      e: s.weightEdits,
-      t: s.weightTasks,
-      w: s.wordsPerPoint,
-      f: s.focusMinutesPerPoint,
-      cap: capNote
-    })}`
-  );
+  lines.push(`> ${t("\u53E3\u5F84\uFF1A\u4EE5\u4E0A\u4E3A Agent \u5199\u5165\u4E0E\u5BA1\u6279\u6D3B\u52A8\uFF0C\u4EBA\u7C7B\u5199\u4F5C\u7EDF\u8BA1\u4E0D\u8BA1\u5165\u672C\u590D\u76D8\u3002")}`);
   return lines.join("\n");
 }
 

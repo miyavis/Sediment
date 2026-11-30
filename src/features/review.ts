@@ -1,18 +1,9 @@
 import type { Store } from "../data/store";
-import type { DayRecord } from "../types";
 import { addDays, dateKey, eachDay, endOfWeek, startOfWeek } from "../utils/dates";
 import { t, tf } from "../i18n";
 
-const METRIC_ROWS: Array<[keyof DayRecord, string]> = [
-  ["contribution", "贡献分"],
-  ["wordsAdded", "新增词数"],
-  ["edits", "编辑会话"],
-  ["notesCreated", "新建笔记"],
-  ["tasksCompleted", "完成任务"],
-  ["focusMinutes", "专注分钟"],
-];
-
-/** 周复盘按「线索 — 行动 — 归档 — 详细数据」组织，先帮用户做决策。 */
+/** Agent 周复盘：围绕「写入—待审—采纳/驳回」闭环，而不是人类写作产出。
+ *  数据来自 toolCalls / writeDecisions / pendingWrites / days.aiWordsAdded。 */
 export function buildWeeklyReview(store: Store, anchor: Date): string {
   const weekStart = store.settings.weekStart;
   const start = startOfWeek(anchor, weekStart);
@@ -20,66 +11,87 @@ export function buildWeeklyReview(store: Store, anchor: Date): string {
   const keys = eachDay(start, end);
   const prevKeys = eachDay(addDays(start, -7), addDays(end, -7));
 
-  const sum = (days: string[], key: keyof DayRecord): number =>
-    days.reduce((total, day) => total + (Number(store.getDay(day)[key]) || 0), 0);
-  const activeDays = keys.filter((day) => store.getDay(day).contribution > 0).length;
-  const prevActive = prevKeys.filter((day) => store.getDay(day).contribution > 0).length;
-  const memos = store.data.memos.filter(
-    (memo) => memo.date >= keys[0] && memo.date <= keys[keys.length - 1]
-  );
-  const agentTasks = memos.filter(
-    (memo) => memo.tags.includes("to-agent") && !memo.converted
-  );
-  const pendingMemos = memos.filter(
-    (memo) => !memo.converted && !memo.archived && !memo.tags.includes("to-agent")
-  );
-  const best = keys.reduce(
-    (bestDay, day) =>
-      store.getDay(day).contribution > store.getDay(bestDay).contribution ? day : bestDay,
-    keys[0]
-  );
+  const calls = store.data.toolCalls ?? [];
+  const decisions = store.data.writeDecisions ?? [];
+  const pending = (store.data.pendingWrites ?? []).filter((p) => !p.stale);
+
+  const inWeek = <T extends { time?: string }>(items: T[], days: string[]): T[] =>
+    items.filter((x) => x.time && days.includes(dateKey(new Date(x.time))));
+  const callsNow = inWeek(calls, keys);
+  const callsPrev = inWeek(calls, prevKeys);
+  const decNow = inWeek(decisions, keys);
+  const decPrev = inWeek(decisions, prevKeys);
+
+  const countDecision = (items: typeof decisions, kind: string): number =>
+    items.filter((d) => d.decision === kind).length;
+  const approved = countDecision(decNow, "approved");
+  const rejected = countDecision(decNow, "rejected") + countDecision(decNow, "stale");
+  const approvedPrev = countDecision(decPrev, "approved");
+  const rejectedPrev = countDecision(decPrev, "rejected") + countDecision(decPrev, "stale");
+
+  const aiWords = (days: string[]): number =>
+    days.reduce((sum, day) => sum + (Number(store.getDay(day).aiWordsAdded) || 0), 0);
+  const aiNow = aiWords(keys);
+  const aiPrev = aiWords(prevKeys);
+  const activeDays = keys.filter((day) => callsNow.some((c) => c.time && dateKey(new Date(c.time)) === day)).length;
+  const prevActive = prevKeys.filter((day) => callsPrev.some((c) => c.time && dateKey(new Date(c.time)) === day)).length;
+
+  // 调用最多的一天
+  const perDay = keys.map((day) => ({
+    day,
+    calls: callsNow.filter((c) => c.time && dateKey(new Date(c.time)) === day).length,
+  }));
+  const busiest = perDay.reduce((a, b) => (b.calls > a.calls ? b : a), perDay[0] ?? { day: keys[0], calls: 0 });
 
   const lines: string[] = [];
   lines.push(`# ${tf("工作复盘 {start} ~ {end}", { start: dateKey(start), end: dateKey(end) })}`);
   lines.push("");
 
-  // 1. 线索：先给可核对的事实
+  // 1. 线索
   lines.push(`## ${t("值得回看")}`);
   lines.push("");
   const clues: string[] = [];
-  if (store.getDay(best).contribution > 0) {
-    clues.push(tf("贡献最高的一天是 {day}（{score} 分）。", { day: best, score: store.getDay(best).contribution }));
+  if (busiest.calls > 0) {
+    clues.push(tf("调用最多的一天是 {day}（{n} 次）。", { day: busiest.day, n: busiest.calls }));
   }
-  if (pendingMemos.length > 0) clues.push(tf("还有 {n} 条速记尚未转化。", { n: pendingMemos.length }));
-  if (agentTasks.length > 0) clues.push(tf("有 {n} 条带 #to-agent 的待办等待处理。", { n: agentTasks.length }));
-  if (clues.length === 0) clues.push(t("本期记录较少，先把记录习惯保持住。"));
+  if (rejected > 0 && approved > 0) {
+    clues.push(tf("驳回 {r} 次 / 采纳 {a} 次，可回看驳回原因。", { r: rejected, a: approved }));
+  }
+  if (pending.length > 0) {
+    clues.push(tf("还有 {n} 条待审写入未处理。", { n: pending.length }));
+  }
+  if (clues.length === 0) clues.push(t("本期没有 Agent 写入记录。"));
   for (const clue of clues) lines.push(`- ${clue}`);
   lines.push("");
 
-  // 2. 成果与未完成事项
+  // 2. 成果：按 agent 聚合调用
   lines.push(`## ${t("本期成果")}`);
   lines.push("");
-  if (memos.length === 0) {
-    lines.push(t("_本期没有速记。_"));
+  const byAgent = new Map<string, number>();
+  for (const call of callsNow) {
+    const agent = call.agent || t("未署名客户端");
+    byAgent.set(agent, (byAgent.get(agent) ?? 0) + 1);
+  }
+  if (byAgent.size === 0) {
+    lines.push(t("_本期没有 Agent 调用。_"));
   } else {
-    for (const memo of memos) {
-      const tags = memo.tags.length ? ` ${memo.tags.map((tag) => `#${tag}`).join(" ")}` : "";
-      lines.push(`- ${memo.date} ${memo.time} ${memo.text.replace(/\n/g, " ")}${tags}`);
+    for (const [agent, n] of [...byAgent.entries()].sort((a, b) => b[1] - a[1])) {
+      lines.push(`- ${agent}：${tf("{n} 次调用", { n })}`);
     }
   }
   lines.push("");
 
+  // 3. 未完成事项：待审写入
   lines.push(`## ${t("未完成事项")}`);
   lines.push("");
-  if (pendingMemos.length === 0 && agentTasks.length === 0) {
-    lines.push(t("_没有未完成事项。_"));
+  if (pending.length === 0) {
+    lines.push(t("_没有待审写入。_"));
   } else {
-    for (const memo of pendingMemos) lines.push(`- [ ] ${tf("速记：{text}", { text: memo.text.replace(/\n/g, " ") })}`);
-    for (const memo of agentTasks) lines.push(`- [ ] ${tf("Agent 任务：{text}", { text: memo.text.replace(/\n/g, " ") })}`);
+    for (const p of pending) lines.push(`- [ ] ${p.path}（${p.tool}）`);
   }
   lines.push("");
 
-  // 3. 行动与归档
+  // 4. 思考与行动（保留人工填写区）
   lines.push(`## ${t("我的认识")}`);
   lines.push("");
   lines.push(t("_在这里写下本期复盘。_"));
@@ -89,46 +101,39 @@ export function buildWeeklyReview(store: Store, anchor: Date): string {
   lines.push("- [ ] ");
   lines.push("");
 
-  // 4. 详细数据与口径
+  // 5. 本期总览
+  const rows: Array<[string, number, number]> = [
+    [t("Agent 调用"), callsNow.length, callsPrev.length],
+    [t("AI 写入字数"), aiNow, aiPrev],
+    [t("采纳"), approved, approvedPrev],
+    [t("驳回"), rejected, rejectedPrev],
+  ];
   lines.push(`## ${t("本期总览")}`);
   lines.push("");
   lines.push(`| ${t("指标")} | ${t("本期")} | ${t("上期")} | ${t("变化")} |`);
   lines.push("| --- | ---: | ---: | ---: |");
-  for (const [key, label] of METRIC_ROWS) {
-    const current = sum(keys, key);
-    const previous = sum(prevKeys, key);
+  for (const [label, current, previous] of rows) {
     const diff = current - previous;
     const pct = previous > 0 ? ` (${diff >= 0 ? "+" : ""}${Math.round((diff / previous) * 100)}%)` : "";
-    lines.push(`| ${t(label)} | ${current} | ${previous} | ${diff >= 0 ? "+" : ""}${diff}${pct} |`);
+    lines.push(`| ${label} | ${current} | ${previous} | ${diff >= 0 ? "+" : ""}${diff}${pct} |`);
   }
   lines.push(`| ${t("活跃天数")} | ${activeDays} | ${prevActive} | ${activeDays - prevActive >= 0 ? "+" : ""}${activeDays - prevActive} |`);
   lines.push("");
 
+  // 6. 每日明细
   lines.push(`## ${t("每日明细")}`);
   lines.push("");
-  lines.push(
-    `| ${t("日期")} | ${t("贡献")} | ${t("新增词")} | ${t("删除词")} | ${t("编辑")} | ${t("新笔记")} | ${t("任务")} | ${t("专注")} |`
-  );
-  lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+  lines.push(`| ${t("日期")} | ${t("调用")} | ${t("AI 字")} | ${t("采纳")} | ${t("驳回")} |`);
+  lines.push("| --- | ---: | ---: | ---: | ---: |");
   for (const day of keys) {
-    const d = store.getDay(day);
+    const dayCalls = callsNow.filter((c) => c.time && dateKey(new Date(c.time)) === day).length;
+    const dayDec = decNow.filter((d) => d.time && dateKey(new Date(d.time)) === day);
     lines.push(
-      `| ${day} | ${d.contribution} | ${d.wordsAdded} | ${d.wordsRemoved} | ${d.edits} | ${d.notesCreated} | ${d.tasksCompleted} | ${d.focusMinutes} |`
+      `| ${day} | ${dayCalls} | ${store.getDay(day).aiWordsAdded ?? 0} | ${countDecision(dayDec, "approved")} | ${countDecision(dayDec, "rejected") + countDecision(dayDec, "stale")} |`
     );
   }
   lines.push("");
 
-  const s = store.settings;
-  const capNote = s.contributionDailyCap > 0 ? tf("，单日封顶 {cap}", { cap: s.contributionDailyCap }) : "";
-  lines.push(
-    `> ${tf("口径：贡献分 = 新建笔记×{n} + 编辑会话×{e} + 完成任务×{t} + 新增词数/{w} + 专注分钟/{f}{cap}；未记录日期不视作零。", {
-      n: s.weightNotesCreated,
-      e: s.weightEdits,
-      t: s.weightTasks,
-      w: s.wordsPerPoint,
-      f: s.focusMinutesPerPoint,
-      cap: capNote,
-    })}`
-  );
+  lines.push(`> ${t("口径：以上为 Agent 写入与审批活动，人类写作统计不计入本复盘。")}`);
   return lines.join("\n");
 }
