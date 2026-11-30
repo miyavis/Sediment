@@ -10,7 +10,7 @@ import { summarizeAgentUsage } from "../../../data/agent-usage";
 import { localStamp } from "../../../utils/dates";
 import { frontmatterOf, normalizeFolder } from "../../../utils/vault";
 import { t, tf } from "../../../i18n";
-import { pendingChangeRows, recentChangeRows, reviewedChangeRows } from "../review-queue";
+import { pendingChangeRows, reviewedChangeRows } from "../review-queue";
 import { applyPatchToText, type PatchInput } from "../../../agent/api-patch";
 import type { DashboardView } from "../../dashboard-view";
 import { WORK_MODE_LABELS } from "../../../agent/work-mode";
@@ -97,6 +97,25 @@ function combinedPatchResult(pending: PendingWriteRecord[], ids: string[]): stri
   return text;
 }
 
+/** 批量驳回同源待审写入：逐条驳回，审计时间线各留一条决定。 */
+async function rejectPendingBatch(view: DashboardView, ids: string[]): Promise<void> {
+  try {
+    let ok = 0;
+    for (const id of ids) {
+      try {
+        await rejectPendingWrite(view, id);
+        ok += 1;
+      } catch {
+        // 某条已被处理（采纳/驳回）则跳过，其余继续。
+      }
+    }
+    new Notice(tf("已驳回 {n} 条同源待审写入", { n: ok }));
+  } catch (error) {
+    new Notice(error instanceof Error ? error.message : String(error));
+  }
+  view.render();
+}
+
 /** confirm 档挂起的 Agent 写入：预览走 DiffModal，采纳才真正落盘。 */
 export function renderPendingWrites(view: DashboardView, root: HTMLElement): void {
   const pending = view.plugin.store.data.pendingWrites ?? [];
@@ -153,7 +172,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         void rejectPendingWrite(view, item.id);
       return;
     }
-    // 组头操作：折叠 + 合并预览 + 全部采纳。
+    // 父行（同源组头）：折叠 + 批量预览并审批，所有操作都在这一层批量完成。
     if (groupIds) {
       const isCollapsed = collapsed.has(`${item.path}|${item.beforeHash ?? ""}`);
       actions.createEl("button", {
@@ -166,23 +185,26 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         view.render();
       };
       const combined = combinedPatchResult(pending, groupIds);
-      if (combined !== null) {
-        actions.createEl("button", { text: tf("合并预览({n})", { n: groupIds.length }) }).onclick = () => {
-          new DiffModal(
-            view.plugin.app,
-            `${item.path} · ${tf("合并预览：{n} 条 patch 依次叠加后的结果", { n: groupIds.length })}`,
-            item.before,
-            combined,
-            () => void approvePendingBatch(view, groupIds),
-            () => view.render(),
-            { restore: tf("全部采纳同源({n})", { n: groupIds.length }), keep: t("仅看差异，暂不处理"), leftTitle: t("当前内容（未采纳）"), rightTitle: t("全部采纳后内容") }
-          ).open();
-        };
-      }
-      actions.createEl("button", { cls: "mod-cta", text: tf("全部采纳同源({n})", { n: groupIds.length }) }).onclick = () =>
-        void approvePendingBatch(view, groupIds);
+      actions.createEl("button", { cls: "mod-cta", text: tf("批量预览并审批({n})", { n: groupIds.length }) }).onclick = () => {
+        const after = combined ?? item.after;
+        new DiffModal(
+          view.plugin.app,
+          `${item.path} · ${tf("合并预览：{n} 条 patch 依次叠加后的结果", { n: groupIds.length })}`,
+          item.before,
+          after,
+          () => void rejectPendingBatch(view, groupIds),
+          () => void approvePendingBatch(view, groupIds),
+          {
+            restore: t("全部驳回"),
+            keep: t("全部采纳"),
+            leftTitle: t("当前内容（未采纳）"),
+            rightTitle: t("全部采纳后内容"),
+          }
+        ).open();
+      };
+      return;
     }
-    // 单条预览/采纳：只处理这一条，其余同源项继续挂着（采纳后 rebase 基线）。
+    // 子项与独立项都保留单条操作：预览并审批、驳回；父项另提供批量操作。
     actions.createEl("button", { cls: "mod-cta", text: t("预览并审批") }).onclick = () => {
       new DiffModal(
         view.plugin.app,

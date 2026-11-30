@@ -892,6 +892,11 @@ var EN = {
   "\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u6279\u91CF\u91C7\u7EB3\uFF1A{n} \u6761\u6210\u529F": "Batch approved {n} pending writes",
   "\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})": "Approve all from source ({n})",
   "\u5408\u5E76\u9884\u89C8({n})": "Combined preview ({n})",
+  "\u6279\u91CF\u9884\u89C8\u5E76\u5BA1\u6279({n})": "Preview & approve batch ({n})",
+  "\u5168\u90E8\u91C7\u7EB3": "Approve all",
+  "\u5168\u90E8\u9A73\u56DE": "Reject all",
+  "\u67E5\u770B\u8BE5\u6761\u6539\u52A8": "View this change",
+  "\u5173\u95ED": "Close",
   "\u5C55\u5F00 {n} \u6761\u540C\u6E90\u5199\u5165": "Expand {n} writes from source",
   "\u6536\u8D77\u540C\u6E90\u5199\u5165": "Collapse writes from source",
   "\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761 patch \u4F9D\u6B21\u53E0\u52A0\u540E\u7684\u7ED3\u679C": "Combined preview: result of {n} sequential patches",
@@ -8620,6 +8625,22 @@ function combinedPatchResult(pending, ids) {
   }
   return text;
 }
+async function rejectPendingBatch(view, ids) {
+  try {
+    let ok = 0;
+    for (const id of ids) {
+      try {
+        await rejectPendingWrite(view, id);
+        ok += 1;
+      } catch (e) {
+      }
+    }
+    new import_obsidian27.Notice(tf("\u5DF2\u9A73\u56DE {n} \u6761\u540C\u6E90\u5F85\u5BA1\u5199\u5165", { n: ok }));
+  } catch (error) {
+    new import_obsidian27.Notice(error instanceof Error ? error.message : String(error));
+  }
+  view.render();
+}
 function renderPendingWrites(view, root) {
   var _a2, _b, _c, _d, _e, _f;
   const pending = (_a2 = view.plugin.store.data.pendingWrites) != null ? _a2 : [];
@@ -8686,20 +8707,24 @@ function renderPendingWrites(view, root) {
         view.render();
       };
       const combined = combinedPatchResult(pending, groupIds);
-      if (combined !== null) {
-        actions.createEl("button", { text: tf("\u5408\u5E76\u9884\u89C8({n})", { n: groupIds.length }) }).onclick = () => {
-          new DiffModal(
-            view.plugin.app,
-            `${item.path} \xB7 ${tf("\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761 patch \u4F9D\u6B21\u53E0\u52A0\u540E\u7684\u7ED3\u679C", { n: groupIds.length })}`,
-            item.before,
-            combined,
-            () => void approvePendingBatch(view, groupIds),
-            () => view.render(),
-            { restore: tf("\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})", { n: groupIds.length }), keep: t("\u4EC5\u770B\u5DEE\u5F02\uFF0C\u6682\u4E0D\u5904\u7406"), leftTitle: t("\u5F53\u524D\u5185\u5BB9\uFF08\u672A\u91C7\u7EB3\uFF09"), rightTitle: t("\u5168\u90E8\u91C7\u7EB3\u540E\u5185\u5BB9") }
-          ).open();
-        };
-      }
-      actions.createEl("button", { cls: "mod-cta", text: tf("\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})", { n: groupIds.length }) }).onclick = () => void approvePendingBatch(view, groupIds);
+      actions.createEl("button", { cls: "mod-cta", text: tf("\u6279\u91CF\u9884\u89C8\u5E76\u5BA1\u6279({n})", { n: groupIds.length }) }).onclick = () => {
+        const after = combined != null ? combined : item.after;
+        new DiffModal(
+          view.plugin.app,
+          `${item.path} \xB7 ${tf("\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761 patch \u4F9D\u6B21\u53E0\u52A0\u540E\u7684\u7ED3\u679C", { n: groupIds.length })}`,
+          item.before,
+          after,
+          () => void rejectPendingBatch(view, groupIds),
+          () => void approvePendingBatch(view, groupIds),
+          {
+            restore: t("\u5168\u90E8\u9A73\u56DE"),
+            keep: t("\u5168\u90E8\u91C7\u7EB3"),
+            leftTitle: t("\u5F53\u524D\u5185\u5BB9\uFF08\u672A\u91C7\u7EB3\uFF09"),
+            rightTitle: t("\u5168\u90E8\u91C7\u7EB3\u540E\u5185\u5BB9")
+          }
+        ).open();
+      };
+      return;
     }
     actions.createEl("button", { cls: "mod-cta", text: t("\u9884\u89C8\u5E76\u5BA1\u6279") }).onclick = () => {
       new DiffModal(
