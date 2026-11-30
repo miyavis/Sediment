@@ -11,8 +11,10 @@ import { localStamp } from "../../../utils/dates";
 import { frontmatterOf, normalizeFolder } from "../../../utils/vault";
 import { t, tf } from "../../../i18n";
 import { pendingChangeRows, recentChangeRows, reviewedChangeRows } from "../review-queue";
+import { applyPatchToText, type PatchInput } from "../../../agent/api-patch";
 import type { DashboardView } from "../../dashboard-view";
 import { WORK_MODE_LABELS } from "../../../agent/work-mode";
+import type { PendingWriteRecord } from "../../../types";
 
 export function renderAgentHub(view: DashboardView, root: HTMLElement): void {
   const body = root.createDiv({ cls: "sd-body" });
@@ -76,6 +78,25 @@ async function approvePendingBatch(view: DashboardView, ids: string[]): Promise<
   view.render();
 }
 
+/** 同源组默认展开，用户收起后按视图实例记忆。 */
+const sourceCollapsed = new WeakMap<DashboardView, Set<string>>();
+
+/** 计算同源组全部 patch 依次叠加后的最终文本（纯计算，不落盘）。 */
+function combinedPatchResult(pending: PendingWriteRecord[], ids: string[]): string | null {
+  const items = ids.map((id) => pending.find((p) => p.id === id)).filter((p): p is PendingWriteRecord => !!p);
+  if (items.length === 0) return null;
+  let text = items[0].before;
+  for (const item of items) {
+    if (item.request.kind !== "patch_note") return null;
+    const input = item.request.args.input;
+    if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+    const preview = applyPatchToText(text, input as PatchInput);
+    if (!preview.ok) return null;
+    text = preview.result;
+  }
+  return text;
+}
+
 /** confirm 档挂起的 Agent 写入：预览走 DiffModal，采纳才真正落盘。 */
 export function renderPendingWrites(view: DashboardView, root: HTMLElement): void {
   const pending = view.plugin.store.data.pendingWrites ?? [];
@@ -93,7 +114,6 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     const ids = sourceGroups.get(`${item.path}|${item.beforeHash ?? ""}`) ?? [];
     return ids.length >= 2 ? [...ids].reverse() : null;
   };
-  const batchShown = new Set<string>();
   if (pending.length === 0) {
     auditEmptyCard(root, t("待审写入"), t("暂无待审写入；「确认后写入」档下的写操作会挂起在这里。"));
     return;
@@ -104,16 +124,14 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   card.createDiv({ cls: "sd-card-sub", text: t("文件若在挂起后被修改，采纳会因版本冲突失败；可驳回后让 Agent 重发。") });
   card.createDiv({ cls: "sd-card-sub", text: t("失效项（目标被删除/移动）只能驳回，让 Agent 重发。") });
   const list = card.createDiv({ cls: "sd-feed-list" });
+  const collapsed = sourceCollapsed.get(view) ?? new Set<string>();
+  // 同源组只渲染一次组头：组头带折叠、合并预览、全部采纳；展开后才列子项。
   const renderedGroups = new Set<string>();
-  for (const item of pending.slice(0, 20)) {
-    const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
-    // 同源多条：组内第一条作父，后续项缩进挂在下面，一眼看得出属于同一份原文的多次 patch。
-    const isChild = (sourceGroups.get(groupKey)?.length ?? 0) >= 2 && renderedGroups.has(groupKey);
-    renderedGroups.add(groupKey);
+
+  const renderItem = (item: (typeof pending)[number], isChild: boolean, groupIds: string[] | null): void => {
     const row = list.createDiv({
       cls: `sd-feed-row sd-feed-row-audit${isChild ? " sd-feed-row-child" : ""}`,
     });
-    // 前缀并入路径 span，保持两列 grid 不变（单独插入 span 会多出一列，把按钮挤走）。
     row.createSpan({
       text: `${isChild ? "└ " : ""}${localStamp(item.time).slice(5)} · ${item.agent} · ${item.path}`,
       attr: { title: item.path },
@@ -121,14 +139,10 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     const actions = row.createDiv({ cls: "sd-audit-actions" });
     actions.createSpan({
       cls: "sd-audit-badge",
-      text:
-        item.source === "bridge"
-          ? `${pendingToolLabel(item.tool)} · ${t("文件桥")}`
-          : pendingToolLabel(item.tool),
+      text: item.source === "bridge" ? `${pendingToolLabel(item.tool)} · ${t("文件桥")}` : pendingToolLabel(item.tool),
     });
     if (item.stale) {
       actions.createSpan({ cls: "sd-audit-badge is-stale", text: t("目标已删除/移动") });
-      // 启动索引未就绪可能误标 stale，给用户一个就地复核入口。
       actions.createEl("button", { text: t("重新检查") }).onclick = () => {
         void view.plugin.store.revalidatePendingStale(item.id).then((ok) => {
           new Notice(t(ok ? "目标仍在且内容未变，已恢复待审" : "目标仍不可用，无法恢复"));
@@ -137,14 +151,38 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
       };
       actions.createEl("button", { cls: "mod-cta", text: t("驳回") }).onclick = () =>
         void rejectPendingWrite(view, item.id);
-      continue;
+      return;
     }
-    const batchIds = batchFor(item);
-    if (batchIds && !batchShown.has(groupKey)) {
-      batchShown.add(groupKey);
-      actions.createEl("button", { cls: "mod-cta", text: tf("全部采纳同源({n})", { n: batchIds.length }) }).onclick = () =>
-        void approvePendingBatch(view, batchIds);
+    // 组头操作：折叠 + 合并预览 + 全部采纳。
+    if (groupIds) {
+      const isCollapsed = collapsed.has(`${item.path}|${item.beforeHash ?? ""}`);
+      actions.createEl("button", {
+        text: isCollapsed ? tf("展开 {n} 条同源写入", { n: groupIds.length }) : t("收起同源写入"),
+      }).onclick = () => {
+        const key = `${item.path}|${item.beforeHash ?? ""}`;
+        if (isCollapsed) collapsed.delete(key);
+        else collapsed.add(key);
+        sourceCollapsed.set(view, collapsed);
+        view.render();
+      };
+      const combined = combinedPatchResult(pending, groupIds);
+      if (combined !== null) {
+        actions.createEl("button", { text: tf("合并预览({n})", { n: groupIds.length }) }).onclick = () => {
+          new DiffModal(
+            view.plugin.app,
+            `${item.path} · ${tf("合并预览：{n} 条 patch 依次叠加后的结果", { n: groupIds.length })}`,
+            item.before,
+            combined,
+            () => void approvePendingBatch(view, groupIds),
+            () => view.render(),
+            { restore: tf("全部采纳同源({n})", { n: groupIds.length }), keep: t("仅看差异，暂不处理"), leftTitle: t("当前内容（未采纳）"), rightTitle: t("全部采纳后内容") }
+          ).open();
+        };
+      }
+      actions.createEl("button", { cls: "mod-cta", text: tf("全部采纳同源({n})", { n: groupIds.length }) }).onclick = () =>
+        void approvePendingBatch(view, groupIds);
     }
+    // 单条预览/采纳：只处理这一条，其余同源项继续挂着（采纳后 rebase 基线）。
     actions.createEl("button", { cls: "mod-cta", text: t("预览并审批") }).onclick = () => {
       new DiffModal(
         view.plugin.app,
@@ -162,6 +200,27 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
       ).open();
     };
     actions.createEl("button", { text: t("驳回") }).onclick = () => void rejectPendingWrite(view, item.id);
+  };
+
+  for (const item of pending.slice(0, 20)) {
+    const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
+    const ids = sourceGroups.get(groupKey) ?? [];
+    const isGroup = ids.length >= 2;
+    if (isGroup && renderedGroups.has(groupKey)) {
+      // 同源子项：组头已渲染，折叠时跳过，展开时缩进显示。
+      if (!collapsed.has(groupKey)) renderItem(item, true, null);
+      continue;
+    }
+    renderedGroups.add(groupKey);
+    const groupIds = isGroup ? batchFor(item) : null;
+    renderItem(item, false, groupIds);
+    // 展开时在同一组头下方列出其余子项。
+    if (isGroup && !collapsed.has(groupKey)) {
+      const rest = ids.filter((id) => id !== item.id).map((id) => pending.find((p) => p.id === id));
+      for (const child of rest) {
+        if (child) renderItem(child, true, null);
+      }
+    }
   }
 }
 

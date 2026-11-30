@@ -891,6 +891,10 @@ var EN = {
   "\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u5168\u90E8\u91C7\u7EB3": "All pending writes from this source approved",
   "\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u6279\u91CF\u91C7\u7EB3\uFF1A{n} \u6761\u6210\u529F": "Batch approved {n} pending writes",
   "\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})": "Approve all from source ({n})",
+  "\u5408\u5E76\u9884\u89C8({n})": "Combined preview ({n})",
+  "\u5C55\u5F00 {n} \u6761\u540C\u6E90\u5199\u5165": "Expand {n} writes from source",
+  "\u6536\u8D77\u540C\u6E90\u5199\u5165": "Collapse writes from source",
+  "\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761 patch \u4F9D\u6B21\u53E0\u52A0\u540E\u7684\u7ED3\u679C": "Combined preview: result of {n} sequential patches",
   "\u6279\u91CF\u91C7\u7EB3\u5B8C\u6210\uFF1A{ok} \u6761\u6210\u529F\uFF0C{fail} \u6761\u5931\u8D25\uFF08\u951A\u70B9\u5DF2\u53D8\u5316\uFF0C\u9700\u9A73\u56DE\u91CD\u53D1\uFF09": "Batch done: {ok} approved, {fail} failed (anchors changed; reject and resend)",
   "\u5DF2\u5BA1\u67E5": "Reviewed",
   "\u5DF2\u5BA1\u67E5\u9879\u4EC5\u4E3A\u53D8\u66F4\u8BB0\u5F55\uFF0C\u65E0\u9700\u5904\u7406\uFF1B\u5DEE\u5F02\u4E0E\u6062\u590D\u4EC5\u4F9B\u4E8B\u540E\u8FFD\u6EAF\uFF0C\u4E0D\u8BA1\u5165\u5F85\u5BA1\u3002": "Reviewed items are change records only \u2014 no action needed. Diff and restore are for later reference and are not counted as pending.",
@@ -8601,6 +8605,21 @@ async function approvePendingBatch(view, ids) {
   }
   view.render();
 }
+var sourceCollapsed = /* @__PURE__ */ new WeakMap();
+function combinedPatchResult(pending, ids) {
+  const items = ids.map((id) => pending.find((p) => p.id === id)).filter((p) => !!p);
+  if (items.length === 0) return null;
+  let text = items[0].before;
+  for (const item of items) {
+    if (item.request.kind !== "patch_note") return null;
+    const input = item.request.args.input;
+    if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+    const preview = applyPatchToText(text, input);
+    if (!preview.ok) return null;
+    text = preview.result;
+  }
+  return text;
+}
 function renderPendingWrites(view, root) {
   var _a2, _b, _c, _d, _e, _f;
   const pending = (_a2 = view.plugin.store.data.pendingWrites) != null ? _a2 : [];
@@ -8617,7 +8636,6 @@ function renderPendingWrites(view, root) {
     const ids = (_b2 = sourceGroups.get(`${item.path}|${(_a3 = item.beforeHash) != null ? _a3 : ""}`)) != null ? _b2 : [];
     return ids.length >= 2 ? [...ids].reverse() : null;
   };
-  const batchShown = /* @__PURE__ */ new Set();
   if (pending.length === 0) {
     auditEmptyCard(root, t("\u5F85\u5BA1\u5199\u5165"), t("\u6682\u65E0\u5F85\u5BA1\u5199\u5165\uFF1B\u300C\u786E\u8BA4\u540E\u5199\u5165\u300D\u6863\u4E0B\u7684\u5199\u64CD\u4F5C\u4F1A\u6302\u8D77\u5728\u8FD9\u91CC\u3002"));
     return;
@@ -8628,11 +8646,10 @@ function renderPendingWrites(view, root) {
   card.createDiv({ cls: "sd-card-sub", text: t("\u6587\u4EF6\u82E5\u5728\u6302\u8D77\u540E\u88AB\u4FEE\u6539\uFF0C\u91C7\u7EB3\u4F1A\u56E0\u7248\u672C\u51B2\u7A81\u5931\u8D25\uFF1B\u53EF\u9A73\u56DE\u540E\u8BA9 Agent \u91CD\u53D1\u3002") });
   card.createDiv({ cls: "sd-card-sub", text: t("\u5931\u6548\u9879\uFF08\u76EE\u6807\u88AB\u5220\u9664/\u79FB\u52A8\uFF09\u53EA\u80FD\u9A73\u56DE\uFF0C\u8BA9 Agent \u91CD\u53D1\u3002") });
   const list = card.createDiv({ cls: "sd-feed-list" });
+  const collapsed = (_d = sourceCollapsed.get(view)) != null ? _d : /* @__PURE__ */ new Set();
   const renderedGroups = /* @__PURE__ */ new Set();
-  for (const item of pending.slice(0, 20)) {
-    const groupKey = `${item.path}|${(_d = item.beforeHash) != null ? _d : ""}`;
-    const isChild = ((_f = (_e = sourceGroups.get(groupKey)) == null ? void 0 : _e.length) != null ? _f : 0) >= 2 && renderedGroups.has(groupKey);
-    renderedGroups.add(groupKey);
+  const renderItem = (item, isChild, groupIds) => {
+    var _a3;
     const row = list.createDiv({
       cls: `sd-feed-row sd-feed-row-audit${isChild ? " sd-feed-row-child" : ""}`
     });
@@ -8654,12 +8671,35 @@ function renderPendingWrites(view, root) {
         });
       };
       actions.createEl("button", { cls: "mod-cta", text: t("\u9A73\u56DE") }).onclick = () => void rejectPendingWrite(view, item.id);
-      continue;
+      return;
     }
-    const batchIds = batchFor(item);
-    if (batchIds && !batchShown.has(groupKey)) {
-      batchShown.add(groupKey);
-      actions.createEl("button", { cls: "mod-cta", text: tf("\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})", { n: batchIds.length }) }).onclick = () => void approvePendingBatch(view, batchIds);
+    if (groupIds) {
+      const isCollapsed = collapsed.has(`${item.path}|${(_a3 = item.beforeHash) != null ? _a3 : ""}`);
+      actions.createEl("button", {
+        text: isCollapsed ? tf("\u5C55\u5F00 {n} \u6761\u540C\u6E90\u5199\u5165", { n: groupIds.length }) : t("\u6536\u8D77\u540C\u6E90\u5199\u5165")
+      }).onclick = () => {
+        var _a4;
+        const key = `${item.path}|${(_a4 = item.beforeHash) != null ? _a4 : ""}`;
+        if (isCollapsed) collapsed.delete(key);
+        else collapsed.add(key);
+        sourceCollapsed.set(view, collapsed);
+        view.render();
+      };
+      const combined = combinedPatchResult(pending, groupIds);
+      if (combined !== null) {
+        actions.createEl("button", { text: tf("\u5408\u5E76\u9884\u89C8({n})", { n: groupIds.length }) }).onclick = () => {
+          new DiffModal(
+            view.plugin.app,
+            `${item.path} \xB7 ${tf("\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761 patch \u4F9D\u6B21\u53E0\u52A0\u540E\u7684\u7ED3\u679C", { n: groupIds.length })}`,
+            item.before,
+            combined,
+            () => void approvePendingBatch(view, groupIds),
+            () => view.render(),
+            { restore: tf("\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})", { n: groupIds.length }), keep: t("\u4EC5\u770B\u5DEE\u5F02\uFF0C\u6682\u4E0D\u5904\u7406"), leftTitle: t("\u5F53\u524D\u5185\u5BB9\uFF08\u672A\u91C7\u7EB3\uFF09"), rightTitle: t("\u5168\u90E8\u91C7\u7EB3\u540E\u5185\u5BB9") }
+          ).open();
+        };
+      }
+      actions.createEl("button", { cls: "mod-cta", text: tf("\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})", { n: groupIds.length }) }).onclick = () => void approvePendingBatch(view, groupIds);
     }
     actions.createEl("button", { cls: "mod-cta", text: t("\u9884\u89C8\u5E76\u5BA1\u6279") }).onclick = () => {
       new DiffModal(
@@ -8678,6 +8718,24 @@ function renderPendingWrites(view, root) {
       ).open();
     };
     actions.createEl("button", { text: t("\u9A73\u56DE") }).onclick = () => void rejectPendingWrite(view, item.id);
+  };
+  for (const item of pending.slice(0, 20)) {
+    const groupKey = `${item.path}|${(_e = item.beforeHash) != null ? _e : ""}`;
+    const ids = (_f = sourceGroups.get(groupKey)) != null ? _f : [];
+    const isGroup = ids.length >= 2;
+    if (isGroup && renderedGroups.has(groupKey)) {
+      if (!collapsed.has(groupKey)) renderItem(item, true, null);
+      continue;
+    }
+    renderedGroups.add(groupKey);
+    const groupIds = isGroup ? batchFor(item) : null;
+    renderItem(item, false, groupIds);
+    if (isGroup && !collapsed.has(groupKey)) {
+      const rest = ids.filter((id) => id !== item.id).map((id) => pending.find((p) => p.id === id));
+      for (const child of rest) {
+        if (child) renderItem(child, true, null);
+      }
+    }
   }
 }
 var PENDING_TOOL_LABELS = {
