@@ -1259,46 +1259,81 @@ settings:
 .sd-task-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 10px;
   margin-top: 8px;
 }
 
-/* 待办按日期分组：日期小标题 + 子项缩进。 */
+/* 日期分组：一组一张卡片，组内用细分隔线区分父项，不再一项一块。 */
 .sd-task-group {
-  margin-top: 6px;
-  font-size: 10px;
+  padding: 7px 10px 6px;
+  background: var(--background-secondary);
+  border-radius: 8px;
+}
+
+.sd-task-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-bottom: 4px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.02em;
 }
 
-.sd-task-group:first-child {
-  margin-top: 0;
+.sd-task-group.is-today .sd-task-group-head {
+  color: var(--interactive-accent);
 }
 
-/* 父项与其子项包在同一张卡片里，视觉上是一组而不是一堆散块。 */
-.sd-task-card {
-  padding: 6px 10px;
-  background: var(--background-secondary);
-  border-left: 3px solid var(--interactive-accent);
-  border-radius: 6px;
-  margin-top: 4px;
+.sd-task-group.is-overdue .sd-task-group-head {
+  color: var(--text-error);
 }
 
-.sd-task-card:first-child {
-  margin-top: 0;
+.sd-task-group-tag {
+  padding: 0 5px;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 15px;
+  color: var(--text-error);
+  background: var(--background-modifier-error);
+  border-radius: 999px;
 }
 
-/* 卡片内的任务行：无背景无边框，子项缩进即可。 */
-.sd-task-card .sd-task-item {
-  padding: 3px 0;
+.sd-task-group-count {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+/* 组内任务行：两列（内容 / 行号），父项之间一条极细分隔线。 */
+.sd-task-group .sd-task-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 5px 4px;
   background: none;
   border: none;
-  border-radius: 0;
+  border-radius: 5px;
+  box-shadow: none;
+  overflow: visible;
 }
 
-.sd-task-item.sd-task-child {
-  margin-left: 22px;
+.sd-task-group .sd-task-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.sd-task-group .sd-task-item.sd-task-top + .sd-task-item.sd-task-top {
+  box-shadow: inset 0 1px 0 var(--background-modifier-border);
+}
+
+/* 子项：缩进 + 左侧竖线，像 md 里的嵌套列表。 */
+.sd-task-group .sd-task-item.sd-task-child {
+  margin-left: 20px;
+  padding-left: 10px;
+  border-left: 1px solid var(--background-modifier-border);
+  border-radius: 0 5px 5px 0;
 }
 
 /* 待办行首复选框 + 文本并排，手感与 md 的 - [ ] 一致。 */
@@ -1306,6 +1341,7 @@ settings:
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .sd-task-checkbox {
@@ -1328,6 +1364,8 @@ settings:
 }
 
 .sd-task-open {
+  flex: 1;
+  min-width: 0;
   padding: 0;
   font-size: 12px;
   text-align: left;
@@ -1335,17 +1373,24 @@ settings:
   background: none;
   border: none;
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.sd-task-open:hover {
+.sd-task-group .sd-task-item.sd-task-child .sd-task-open {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.sd-task-open:hover,
+.sd-task-group .sd-task-item.sd-task-child .sd-task-open:hover {
   color: var(--interactive-accent);
 }
 
 .sd-task-meta {
-  font-size: 9px;
+  font-size: 9.5px;
   color: var(--text-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

@@ -326,6 +326,14 @@ var EN = {
   "{n} \u4E2A": "{n}",
   // 看板 · 今日
   "\u4ECA\u5929": "Today",
+  "\u660E\u5929": "Tomorrow",
+  "\u903E\u671F": "Overdue",
+  "{n} \u9879": "{n} items",
+  "\u5468\u4E8C": "Tuesday",
+  "\u5468\u4E09": "Wednesday",
+  "\u5468\u56DB": "Thursday",
+  "\u5468\u4E94": "Friday",
+  "\u5468\u516D": "Saturday",
   "Sediment \u770B\u677F": "Sediment dashboard",
   "{n} \u5206": "{n} pts",
   "\u5199\u4F5C {words} / {goal} \u5B57": "Writing {words} / {goal} words",
@@ -10826,7 +10834,9 @@ var DashboardView = class extends import_obsidian29.ItemView {
     list.createDiv({ cls: "sd-empty", text: t("\u52A0\u8F7D\u4E2D\u2026") });
     const renderTask = (container, task) => {
       var _a2;
-      const row = container.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
+      const row = container.createDiv({
+        cls: `sd-task-item ${task.depth > 0 ? "sd-task-child" : "sd-task-top"}`
+      });
       const main = row.createDiv({ cls: "sd-task-main" });
       if (task.path) {
         const checkbox = main.createEl("input", { type: "checkbox", cls: "sd-task-checkbox" });
@@ -10845,15 +10855,17 @@ var DashboardView = class extends import_obsidian29.ItemView {
       }
       const button = main.createEl("button", {
         cls: "sd-task-open",
-        text: `${task.depth > 0 ? "\u2514 " : ""}${task.text}`,
+        text: task.text,
         attr: { title: task.path || t("Agent \u4EFB\u52A1") }
       });
       if (task.path) button.onclick = () => void this.plugin.app.workspace.openLinkText(task.path, "", false);
       else if (task.sourcePath) button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
-      row.createDiv({
-        cls: "sd-task-meta",
-        text: task.path ? `L${task.line}` : task.sourcePath ? `Agent \xB7 ${t("\u539F\u5F85\u529E")} ${task.sourcePath.split("/").pop()}:${(_a2 = task.sourceLine) != null ? _a2 : 1}` : `Agent \xB7 ${task.date}`
-      });
+      if (!task.path || task.depth === 0) {
+        row.createDiv({
+          cls: "sd-task-meta",
+          text: task.path ? `L${task.line}` : task.sourcePath ? `Agent \xB7 ${t("\u539F\u5F85\u529E")} ${task.sourcePath.split("/").pop()}:${(_a2 = task.sourceLine) != null ? _a2 : 1}` : `Agent \xB7 ${task.date}`
+        });
+      }
       if (!task.path && task.memoId) {
         const memoId = task.memoId;
         const actions = row.createDiv({ cls: "sd-task-actions" });
@@ -10903,18 +10915,25 @@ var DashboardView = class extends import_obsidian29.ItemView {
         group.push(task);
         groups.set(key, group);
       }
+      const todayKey = dateKey(/* @__PURE__ */ new Date());
+      const tomorrowKey = dateKey(addDays(/* @__PURE__ */ new Date(), 1));
+      const weekdays = ["\u5468\u65E5", "\u5468\u4E00", "\u5468\u4E8C", "\u5468\u4E09", "\u5468\u56DB", "\u5468\u4E94", "\u5468\u516D"];
+      const groupTitle = (key) => {
+        var _a3;
+        const weekday = (_a3 = weekdays[parseKey(key).getDay()]) != null ? _a3 : "";
+        const label = key === todayKey ? t("\u4ECA\u5929") : key === tomorrowKey ? t("\u660E\u5929") : key.slice(5);
+        return `${label} \xB7 ${t(weekday)}`;
+      };
       for (const [date, group] of groups) {
-        const head = list.createDiv({ cls: "sd-task-group" });
-        head.createSpan({ text: date });
-        let currentCard = null;
-        let currentPath = "";
-        for (const task of group) {
-          if (!currentCard || task.depth === 0 || task.path !== currentPath) {
-            currentCard = list.createDiv({ cls: "sd-task-card" });
-            currentPath = task.path;
-          }
-          renderTask(currentCard, task);
-        }
+        const isDay = /^\d{4}-\d{2}-\d{2}$/.test(date);
+        const section = list.createDiv({ cls: "sd-task-group" });
+        if (date === todayKey) section.addClass("is-today");
+        else if (isDay && date < todayKey) section.addClass("is-overdue");
+        const head = section.createDiv({ cls: "sd-task-group-head" });
+        head.createSpan({ text: isDay ? groupTitle(date) : date });
+        if (isDay && date < todayKey) head.createSpan({ cls: "sd-task-group-tag", text: t("\u903E\u671F") });
+        head.createSpan({ cls: "sd-task-group-count", text: tf("{n} \u9879", { n: group.length }) });
+        for (const task of group) renderTask(section, task);
       }
     });
   }

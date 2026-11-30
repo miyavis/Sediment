@@ -352,7 +352,9 @@ export class DashboardView extends ItemView {
 
     // 渲染一条任务行到指定容器：库内待办用复选框直勾完成，Agent 任务用按钮。
     const renderTask = (container: HTMLElement, task: TaskItem): void => {
-      const row = container.createDiv({ cls: `sd-task-item${task.depth > 0 ? " sd-task-child" : ""}` });
+      const row = container.createDiv({
+        cls: `sd-task-item ${task.depth > 0 ? "sd-task-child" : "sd-task-top"}`,
+      });
       const main = row.createDiv({ cls: "sd-task-main" });
 
       if (task.path) {
@@ -374,21 +376,23 @@ export class DashboardView extends ItemView {
 
       const button = main.createEl("button", {
         cls: "sd-task-open",
-        text: `${task.depth > 0 ? "└ " : ""}${task.text}`,
+        text: task.text,
         attr: { title: task.path || t("Agent 任务") },
       });
       if (task.path) button.onclick = () => void this.plugin.app.workspace.openLinkText(task.path, "", false);
       else if (task.sourcePath) button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
 
-      // 日期已在分组标题上，meta 只留行号；Agent 任务保留来源说明。
-      row.createDiv({
-        cls: "sd-task-meta",
-        text: task.path
-          ? `L${task.line}`
-          : task.sourcePath
-            ? `Agent · ${t("原待办")} ${task.sourcePath.split("/").pop()}:${task.sourceLine ?? 1}`
-            : `Agent · ${task.date}`,
-      });
+      // 日期已在分组标题上；父项右侧只留行号，子项不再重复，Agent 任务保留来源说明。
+      if (!task.path || task.depth === 0) {
+        row.createDiv({
+          cls: "sd-task-meta",
+          text: task.path
+            ? `L${task.line}`
+            : task.sourcePath
+              ? `Agent · ${t("原待办")} ${task.sourcePath.split("/").pop()}:${task.sourceLine ?? 1}`
+              : `Agent · ${task.date}`,
+        });
+      }
 
       // Agent 任务没有 md 复选框，保留按钮操作。
       if (!task.path && task.memoId) {
@@ -435,7 +439,7 @@ export class DashboardView extends ItemView {
         list.createDiv({ cls: "sd-empty", text: t("没有未完成待办。") });
         return;
       }
-      // 按日期分组：同日期的任务列在一起，日期作小标题；组内保留缩进层级。
+      // 按日期分组：一组一张卡片，组内保留缩进层级。
       const groups = new Map<string, TaskItem[]>();
       for (const task of items.slice(0, 30)) {
         const key = task.path ? task.date : t("Agent 任务");
@@ -443,19 +447,24 @@ export class DashboardView extends ItemView {
         group.push(task);
         groups.set(key, group);
       }
+      const todayKey = dateKey(new Date());
+      const tomorrowKey = dateKey(addDays(new Date(), 1));
+      const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+      const groupTitle = (key: string): string => {
+        const weekday = weekdays[parseKey(key).getDay()] ?? "";
+        const label = key === todayKey ? t("今天") : key === tomorrowKey ? t("明天") : key.slice(5);
+        return `${label} · ${t(weekday)}`;
+      };
       for (const [date, group] of groups) {
-        const head = list.createDiv({ cls: "sd-task-group" });
-        head.createSpan({ text: date });
-        // 同 path 的父项(depth=0)与其后续子项(depth>0)包进一个卡片，形成「一组」。
-        let currentCard: HTMLElement | null = null;
-        let currentPath = "";
-        for (const task of group) {
-          if (!currentCard || task.depth === 0 || task.path !== currentPath) {
-            currentCard = list.createDiv({ cls: "sd-task-card" });
-            currentPath = task.path;
-          }
-          renderTask(currentCard, task);
-        }
+        const isDay = /^\d{4}-\d{2}-\d{2}$/.test(date);
+        const section = list.createDiv({ cls: "sd-task-group" });
+        if (date === todayKey) section.addClass("is-today");
+        else if (isDay && date < todayKey) section.addClass("is-overdue");
+        const head = section.createDiv({ cls: "sd-task-group-head" });
+        head.createSpan({ text: isDay ? groupTitle(date) : date });
+        if (isDay && date < todayKey) head.createSpan({ cls: "sd-task-group-tag", text: t("逾期") });
+        head.createSpan({ cls: "sd-task-group-count", text: tf("{n} 项", { n: group.length }) });
+        for (const task of group) renderTask(section, task);
       }
     });
   }

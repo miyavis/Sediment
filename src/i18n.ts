@@ -194,6 +194,14 @@ const EN: Record<string, string> = {
 
   // 看板 · 今日
   "今天": "Today",
+  "明天": "Tomorrow",
+  "逾期": "Overdue",
+  "{n} 项": "{n} items",
+  "周二": "Tuesday",
+  "周三": "Wednesday",
+  "周四": "Thursday",
+  "周五": "Friday",
+  "周六": "Saturday",
   "Sediment 看板": "Sediment dashboard",
   "{n} 分": "{n} pts",
   "写作 {words} / {goal} 字": "Writing {words} / {goal} words",
