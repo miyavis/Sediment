@@ -8724,7 +8724,6 @@ function renderPendingWrites(view, root) {
     const ids = (_f = sourceGroups.get(groupKey)) != null ? _f : [];
     const isGroup = ids.length >= 2;
     if (isGroup && renderedGroups.has(groupKey)) {
-      if (!collapsed.has(groupKey)) renderItem(item, true, null);
       continue;
     }
     renderedGroups.add(groupKey);

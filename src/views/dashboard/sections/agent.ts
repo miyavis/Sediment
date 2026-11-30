@@ -207,8 +207,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     const ids = sourceGroups.get(groupKey) ?? [];
     const isGroup = ids.length >= 2;
     if (isGroup && renderedGroups.has(groupKey)) {
-      // 同源子项：组头已渲染，折叠时跳过，展开时缩进显示。
-      if (!collapsed.has(groupKey)) renderItem(item, true, null);
+      // 同组子项已由组头在展开时一并渲染（含折叠判断），这里直接跳过，避免重复列行。
       continue;
     }
     renderedGroups.add(groupKey);
