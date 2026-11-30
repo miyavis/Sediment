@@ -104,8 +104,16 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   card.createDiv({ cls: "sd-card-sub", text: t("文件若在挂起后被修改，采纳会因版本冲突失败；可驳回后让 Agent 重发。") });
   card.createDiv({ cls: "sd-card-sub", text: t("失效项（目标被删除/移动）只能驳回，让 Agent 重发。") });
   const list = card.createDiv({ cls: "sd-feed-list" });
+  const renderedGroups = new Set<string>();
   for (const item of pending.slice(0, 20)) {
-    const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit" });
+    const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
+    // 同源多条：组内第一条作父，后续项缩进挂在下面，一眼看得出属于同一份原文的多次 patch。
+    const isChild = (sourceGroups.get(groupKey)?.length ?? 0) >= 2 && renderedGroups.has(groupKey);
+    renderedGroups.add(groupKey);
+    const row = list.createDiv({
+      cls: `sd-feed-row sd-feed-row-audit${isChild ? " sd-feed-row-child" : ""}`,
+    });
+    if (isChild) row.createSpan({ cls: "sd-feed-indent", text: "└" });
     row.createSpan({ text: `${localStamp(item.time).slice(5)} · ${item.agent} · ${item.path}`, attr: { title: item.path } });
     const actions = row.createDiv({ cls: "sd-audit-actions" });
     actions.createSpan({
@@ -129,7 +137,6 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
       continue;
     }
     const batchIds = batchFor(item);
-    const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
     if (batchIds && !batchShown.has(groupKey)) {
       batchShown.add(groupKey);
       actions.createEl("button", { cls: "mod-cta", text: tf("全部采纳同源({n})", { n: batchIds.length }) }).onclick = () =>

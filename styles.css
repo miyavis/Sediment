@@ -1880,6 +1880,17 @@ settings:
   color: var(--text-muted);
 }
 
+/* 同源待审写入：后续项缩进挂在组头下面，视觉上表明属于同一份原文的多次 patch。 */
+.sd-feed-row-child {
+  padding-left: 14px;
+  opacity: 0.85;
+}
+
+.sd-feed-indent {
+  color: var(--text-faint);
+  user-select: none;
+}
+
 .sd-progress {
   height: 8px;
 }

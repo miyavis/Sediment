@@ -8602,7 +8602,7 @@ async function approvePendingBatch(view, ids) {
   view.render();
 }
 function renderPendingWrites(view, root) {
-  var _a2, _b, _c, _d;
+  var _a2, _b, _c, _d, _e, _f;
   const pending = (_a2 = view.plugin.store.data.pendingWrites) != null ? _a2 : [];
   const sourceGroups = /* @__PURE__ */ new Map();
   for (const item of pending) {
@@ -8628,8 +8628,15 @@ function renderPendingWrites(view, root) {
   card.createDiv({ cls: "sd-card-sub", text: t("\u6587\u4EF6\u82E5\u5728\u6302\u8D77\u540E\u88AB\u4FEE\u6539\uFF0C\u91C7\u7EB3\u4F1A\u56E0\u7248\u672C\u51B2\u7A81\u5931\u8D25\uFF1B\u53EF\u9A73\u56DE\u540E\u8BA9 Agent \u91CD\u53D1\u3002") });
   card.createDiv({ cls: "sd-card-sub", text: t("\u5931\u6548\u9879\uFF08\u76EE\u6807\u88AB\u5220\u9664/\u79FB\u52A8\uFF09\u53EA\u80FD\u9A73\u56DE\uFF0C\u8BA9 Agent \u91CD\u53D1\u3002") });
   const list = card.createDiv({ cls: "sd-feed-list" });
+  const renderedGroups = /* @__PURE__ */ new Set();
   for (const item of pending.slice(0, 20)) {
-    const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit" });
+    const groupKey = `${item.path}|${(_d = item.beforeHash) != null ? _d : ""}`;
+    const isChild = ((_f = (_e = sourceGroups.get(groupKey)) == null ? void 0 : _e.length) != null ? _f : 0) >= 2 && renderedGroups.has(groupKey);
+    renderedGroups.add(groupKey);
+    const row = list.createDiv({
+      cls: `sd-feed-row sd-feed-row-audit${isChild ? " sd-feed-row-child" : ""}`
+    });
+    if (isChild) row.createSpan({ cls: "sd-feed-indent", text: "\u2514" });
     row.createSpan({ text: `${localStamp(item.time).slice(5)} \xB7 ${item.agent} \xB7 ${item.path}`, attr: { title: item.path } });
     const actions = row.createDiv({ cls: "sd-audit-actions" });
     actions.createSpan({
@@ -8648,7 +8655,6 @@ function renderPendingWrites(view, root) {
       continue;
     }
     const batchIds = batchFor(item);
-    const groupKey = `${item.path}|${(_d = item.beforeHash) != null ? _d : ""}`;
     if (batchIds && !batchShown.has(groupKey)) {
       batchShown.add(groupKey);
       actions.createEl("button", { cls: "mod-cta", text: tf("\u5168\u90E8\u91C7\u7EB3\u540C\u6E90({n})", { n: batchIds.length }) }).onclick = () => void approvePendingBatch(view, batchIds);
