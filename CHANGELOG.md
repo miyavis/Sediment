@@ -2,6 +2,8 @@
 
 本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
 
+## [1.5.1] - 2026-12-01
+
 ## [1.5.0] - 2026-12-01
 
 ### 安全
