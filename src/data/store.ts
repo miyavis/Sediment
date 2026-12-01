@@ -24,7 +24,7 @@ import { redactSecrets } from "../agent/security";
 import { dateKey } from "../utils/dates";
 import { contentHash } from "../utils/hash";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
-import { fileExists, realPath } from "../utils/node";
+import { realPath } from "../utils/node";
 import { logError } from "../utils/log-error";
 
 /** 诊断日志保留上限：超出后丢弃最旧记录。诊断弹窗按此上限提示「还有更多」。 */

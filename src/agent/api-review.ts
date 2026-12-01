@@ -218,32 +218,8 @@ export const reviewMethods: ReviewMethods = {
     this: AgentApi,
     ids: string[]
   ): Promise<{ approved: string[]; failed: Array<{ id: string; error: string }> }> {
-    // 预检：按 ids 顺序在内存里模拟叠加一次，任一锚点失效就整体拒绝，
-    // 避免逐条落盘后停在中间态、与「全部采纳后内容」预览不一致。
-    const simulated = new Map<string, string>();
-    for (const id of ids) {
-      const record = this.getPendingWrite(id);
-      if (!record) continue;
-      let text = simulated.get(record.path);
-      if (text === undefined) {
-        const file = this.vault.getAbstractFileByPath(record.path);
-        text = file instanceof TFile ? await this.vault.read(file) : "";
-      }
-      if (record.request.kind === "write_note") {
-        if (typeof record.after === "string") text = record.after;
-      } else if (record.request.kind === "patch_note") {
-        const input = record.request.args.input;
-        if (!input || typeof input !== "object" || Array.isArray(input)) {
-          throw new ApiError("INVALID_PENDING", t("待审写入参数损坏，请驳回后让 Agent 重发"), 400);
-        }
-        const preview = applyPatchToText(text, input as PatchInput);
-        if (!preview.ok) {
-          throw new ApiError("PATCH_ANCHOR", t("同源批量中存在锚点已变化的补丁，请逐条检查后重试"), 409);
-        }
-        text = preview.result;
-      }
-      simulated.set(record.path, text);
-    }
+    // 每条采纳由 approvePendingWrite 独立复验锚点与内容哈希，
+    // 单条失败不会中断整批，失败项写入 failed 列表供用户逐条处理。
     const approved: string[] = [];
     const failed: Array<{ id: string; error: string }> = [];
     for (const id of ids) {
