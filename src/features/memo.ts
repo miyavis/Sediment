@@ -51,7 +51,8 @@ export function parseTodoItems(text: string): TodoItems {
 
   // 整体形如「父: 1. a 2. b」→ 拆出父名；父项也可独占一行（「父:」），子项全在下面。
   const first = lines[0];
-  const colon = first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+  // URL 里的冒号不是父子分隔符，避免把「联系 https://a.com: ...」拆出错误父项。
+  const colon = /:\/\//.test(first) ? null : first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
   if (colon) {
     const parent = colon[1].replace(NUMBER_PREFIX, "").replace(BULLET_PREFIX, "").trim();
     const rest = [colon[2], ...lines.slice(1)].flatMap(splitLine).filter(Boolean);
@@ -72,6 +73,7 @@ export function parseTodoPrefix(text: string): {
   date: string;
   time: string;
   invalidDate?: boolean;
+  invalidTime?: boolean;
 } | null {
   // 日期/时间只在首行解析，其余行原样保留，支持「#todo 明天 15:00 功能A:」换行再列子项。
   const match = text.match(/^\s*#(?:todo|task)\b[ \t]*([\s\S]*)$/i);
@@ -82,6 +84,7 @@ export function parseTodoPrefix(text: string): {
   let date = dateKey(now);
   let time = "";
   let invalidDate = false;
+  let invalidTime = false;
   /** 日期解析后回验：非法日期退回今天，并让调用方提示，而不是被 JS 静默归一化。 */
   const useDate = (candidate: string): void => {
     if (isValidDateKey(candidate)) date = candidate;
@@ -124,22 +127,39 @@ export function parseTodoPrefix(text: string): {
   // 下午3点 / 晚上8点 / 早上9点 / 中午12点半 / 3点半 / 3点
   const cnTime = rest.match(/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点(半)?\s*(.*)$/);
   if (timeMatch) {
-    time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+    const hour = Number(timeMatch[1]);
+    const minute = Number(timeMatch[2]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+    } else {
+      invalidTime = true; // 25:99 这类输入不落盘
+    }
     rest = timeMatch[3].trim();
   } else if (cnTime) {
     let hour = Number(cnTime[2]);
     const period = cnTime[1] ?? "";
-    if (period === "下午" || period === "晚上") { if (hour < 12) hour += 12; }
-    if (period === "凌晨") { if (hour === 12) hour = 0; }
+    if (period === "下午" || period === "晚上") {
+      if (hour < 12) hour += 12;
+      else if (hour === 12) hour = 0; // 「晚上12点」= 00:00，不是正午
+    }
+    if (period === "凌晨" && hour === 12) hour = 0;
     // 「中午12点」保持 12；「上午/早上」不变；无时段时按原样（用户可自行改）。
-    const minute = cnTime[3] ? "30" : "00";
-    time = `${String(hour).padStart(2, "0")}:${minute}`;
+    if (hour >= 0 && hour <= 23) {
+      const minute = cnTime[3] ? "30" : "00";
+      time = `${String(hour).padStart(2, "0")}:${minute}`;
+    } else {
+      invalidTime = true;
+    }
     rest = cnTime[4].trim();
   }
 
   const content = [rest, ...lines].join("\n").trim();
   if (!content) return null;
-  return { content, date, time, ...(invalidDate ? { invalidDate: true } : {}) };
+  return {
+    content, date, time,
+    ...(invalidDate ? { invalidDate: true } : {}),
+    ...(invalidTime ? { invalidTime: true } : {}),
+  };
 }
 
 /** flomo 式速记：回车即记，写入当天日记的速记段落。 */
@@ -163,6 +183,7 @@ export class MemoManager {
     const todo = parseTodoPrefix(clean);
     if (todo) {
       if (todo.invalidDate) new Notice(t("日期无效，已按今天处理"));
+      if (todo.invalidTime) new Notice(t("时间无效，已忽略"));
       const group = parseTodoItems(todo.content);
       // 一次输入多件事时，一次调用内展开：父项只写一次，子项各自带勾选框。
       // 空 items（如「#todo 1.」）不写入，返回 null 让入口保留输入。

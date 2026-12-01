@@ -168,7 +168,7 @@ export class SedimentSettingTab extends PluginSettingTab {
       .setName(t("速记段落标题"))
       .addText((text) =>
         text
-          .setPlaceholder("## 速记")
+          .setPlaceholder(t("例如：## 速记"))
           .setValue(settings.memoHeading)
           .onChange((value) => {
             settings.memoHeading = value || "## 速记";
@@ -498,7 +498,7 @@ export class SedimentSettingTab extends PluginSettingTab {
       .setDesc(t("逗号分隔，智能体沉淀笔记时会按分类建子目录。"))
       .addText((text) =>
         text
-          .setPlaceholder("技术,项目,方法,灵感,复盘")
+          .setPlaceholder(t("技术,项目,方法,灵感,复盘"))
           .setValue(settings.knowledgeCategories)
           .onChange((value) => {
             settings.knowledgeCategories = value;
@@ -512,7 +512,7 @@ export class SedimentSettingTab extends PluginSettingTab {
       .setDesc(t("逗号分隔；这些目录对 Agent 的读写和搜索全部隐藏。"))
       .addText((text) =>
         text
-          .setPlaceholder("例如：财务,私人日记")
+          .setPlaceholder(t("例如：财务,私人日记"))
           .setValue(settings.deniedFolders)
           .onChange((value) => {
             settings.deniedFolders = value;
@@ -525,7 +525,7 @@ export class SedimentSettingTab extends PluginSettingTab {
       .setDesc(t("逗号分隔；带这些标签的笔记对 Agent 不可读写。"))
       .addText((text) =>
         text
-          .setPlaceholder("例如：私密,密码")
+          .setPlaceholder(t("例如：私密,密码"))
           .setValue(settings.deniedTags)
           .onChange((value) => {
             settings.deniedTags = value;

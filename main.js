@@ -1048,6 +1048,13 @@ var EN = {
   "\u6570\u636E\u4FDD\u7559\u4E0A\u9650": "Data retention limits",
   "\u4E3A\u4FDD\u8BC1\u6D41\u7545\uFF0C\u901F\u8BB0\u4FDD\u7559\u6700\u8FD1 2000 \u6761\uFF0C\u8C03\u7528/\u5BA1\u6279\u8BB0\u5F55\u5404 500 \u6761\uFF0C\u5FEB\u7167 200 \u6761\uFF1B\u8D85\u51FA\u540E\u65E7\u8BB0\u5F55\u4F1A\u88AB\u4E22\u5F03\u3002\u901F\u8BB0\u540C\u65F6\u53CC\u5199\u65E5\u8BB0\uFF0C\u53EF\u4ECE\u65E5\u8BB0\u627E\u56DE\u3002": "To stay responsive, memos keep the latest 2000 entries, tool calls / review decisions 500 each, and snapshots 200. Older entries are dropped. Memos are also written into daily notes, so they can be recovered there.",
   "\u5408\u5E76\u9884\u89C8\uFF1A{n} \u6761\u540C\u6E90\u5199\u5165\u4F9D\u6B21\u91C7\u7EB3\u540E\u7684\u7ED3\u679C": "Merged preview: result of approving {n} writes from the same source in order",
+  "\u8BBF\u95EE\u88AB\u62D2\u7EDD\uFF1A{path} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E": "Access denied: {path} has a denied tag",
+  "\u65F6\u95F4\u65E0\u6548\uFF0C\u5DF2\u5FFD\u7565": "Invalid time ignored",
+  "\u540C\u6E90\u6279\u91CF\u4E2D\u5B58\u5728\u951A\u70B9\u5DF2\u53D8\u5316\u7684\u8865\u4E01\uFF0C\u8BF7\u9010\u6761\u68C0\u67E5\u540E\u91CD\u8BD5": "A patch in this batch has a stale anchor; review items individually and retry",
+  "\u4F8B\u5982\uFF1A## \u901F\u8BB0": "e.g. ## Memo",
+  "\u4F8B\u5982\uFF1A\u8D22\u52A1,\u79C1\u4EBA\u65E5\u8BB0": "e.g. Finance,Private journal",
+  "\u4F8B\u5982\uFF1A\u79C1\u5BC6,\u5BC6\u7801": "e.g. private,password",
+  "\u6280\u672F,\u9879\u76EE,\u65B9\u6CD5,\u7075\u611F,\u590D\u76D8": "Tech,Project,Method,Idea,Retro",
   "\u5B50\u4EFB\u52A1\u5168\u90E8\u5B8C\u6210\uFF0C\u7236\u4EFB\u52A1\u5DF2\u81EA\u52A8\u5B8C\u6210": "All subtasks done; parent task completed automatically",
   "#todo \u660E\u5929 15:00 \u529F\u80FDA: \u8BBE\u8BA1 | \u5B9E\u73B0 | \u6D4B\u8BD5": "#todo tomorrow 15:00 Feature A: Design | Implement | Test",
   "#todo \u660E\u5929 15:00 \u529F\u80FDA:\n- \u8BBE\u8BA1\n- \u5B9E\u73B0\n- \u6D4B\u8BD5": "#todo tomorrow 15:00 Feature A:\n- Design\n- Implement\n- Test",
@@ -2085,7 +2092,8 @@ var reviewMethods = {
       "claim_agent_task",
       "complete_agent_task",
       "agent_task_claim",
-      "agent_task_complete"
+      "agent_task_complete",
+      "revert_agent_change"
     ]);
     const expectAbsent = before === "" && !ENTRY_KINDS.has(kind);
     if (meta.source !== "bridge") {
@@ -2209,6 +2217,7 @@ var reviewMethods = {
       this.plugin.store.removePendingWrite(id);
       if (appliedHash) {
         await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
+          if (sibling.request.kind === "write_note") return sibling.after;
           if (sibling.request.kind !== "patch_note") return null;
           const input = sibling.request.args.input;
           if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -2233,6 +2242,30 @@ var reviewMethods = {
    *  逐条走与单条采纳相同的复验/replay/rebase，某条锚点已被改掉则该条失败、其余继续，
    *  避免一次改写拆成多条时「采纳一条、其余全废」。 */
   async approvePendingBatch(ids) {
+    const simulated = /* @__PURE__ */ new Map();
+    for (const id of ids) {
+      const record = this.getPendingWrite(id);
+      if (!record) continue;
+      let text = simulated.get(record.path);
+      if (text === void 0) {
+        const file = this.vault.getAbstractFileByPath(record.path);
+        text = file instanceof import_obsidian3.TFile ? await this.vault.read(file) : "";
+      }
+      if (record.request.kind === "write_note") {
+        if (typeof record.after === "string") text = record.after;
+      } else if (record.request.kind === "patch_note") {
+        const input = record.request.args.input;
+        if (!input || typeof input !== "object" || Array.isArray(input)) {
+          throw new ApiError("INVALID_PENDING", t("\u5F85\u5BA1\u5199\u5165\u53C2\u6570\u635F\u574F\uFF0C\u8BF7\u9A73\u56DE\u540E\u8BA9 Agent \u91CD\u53D1"), 400);
+        }
+        const preview = applyPatchToText(text, input);
+        if (!preview.ok) {
+          throw new ApiError("PATCH_ANCHOR", t("\u540C\u6E90\u6279\u91CF\u4E2D\u5B58\u5728\u951A\u70B9\u5DF2\u53D8\u5316\u7684\u8865\u4E01\uFF0C\u8BF7\u9010\u6761\u68C0\u67E5\u540E\u91CD\u8BD5"), 409);
+        }
+        text = preview.result;
+      }
+      simulated.set(record.path, text);
+    }
     const approved = [];
     const failed = [];
     for (const id of ids) {
@@ -2250,6 +2283,9 @@ var reviewMethods = {
   /** 驳回：丢弃挂起请求（不落盘），永久记一条 rejected 决定到审计时间线。 */
   rejectPendingWrite(id) {
     var _a2, _b, _c;
+    if (this.approving.has(id)) {
+      throw new ApiError("PENDING_IN_FLIGHT", t("\u8BE5\u5F85\u5BA1\u5199\u5165\u6B63\u5728\u91C7\u7EB3\u4E2D\uFF0C\u8BF7\u7A0D\u5019"), 409);
+    }
     const removed = this.plugin.store.removePendingWrite(id);
     if (!removed) throw new ApiError("NOT_FOUND", tf("\u5F85\u5BA1\u5199\u5165\u4E0D\u5B58\u5728\uFF1A{id}", { id }), 404);
     this.settlePendingCall(removed, false);
@@ -2288,6 +2324,7 @@ var reviewMethods = {
         break;
       case "add_knowledge":
         result = await this.addKnowledge(
+          // 防冒充：提案身份优先，忽略 input 里自报的 agent。
           { ...proposal.args.input, agent: proposal.agent },
           false,
           meta
@@ -2360,6 +2397,9 @@ var reviewMethods = {
         return;
       case "complete_agent_task":
         await this.completeAgentTask(str(args.id), args.resultPath ? str(args.resultPath) : void 0, false, meta);
+        return;
+      case "revert_agent_change":
+        await this.revertAgentChange(str(args.id), meta);
         return;
       default:
         throw new ApiError("INVALID_PENDING", tf("\u672A\u77E5\u7684\u5F85\u5BA1\u5199\u5165\u7C7B\u578B\uFF1A{kind}", { kind: request.kind }), 400);
@@ -2671,7 +2711,7 @@ var queryMethods = {
   getAgentChanges(limit = 20) {
     return this.plugin.store.data.snapshots.slice(0, Math.max(1, Math.min(limit, 100)));
   },
-  async revertAgentChange(snapshotId, _meta) {
+  async revertAgentChange(snapshotId, meta) {
     const snapshot = this.plugin.store.data.snapshots.find((item) => item.id === snapshotId);
     if (!snapshot) throw new ApiError("NOT_FOUND", `\u5FEB\u7167\u4E0D\u5B58\u5728\uFF1A${snapshotId}`, 404);
     const safe = safeAgentPath(snapshot.path, this.vault.configDir);
@@ -2680,6 +2720,19 @@ var queryMethods = {
     if (!(file instanceof import_obsidian4.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
     if (this.hasDeniedTag(file)) {
       throw new ApiError("FORBIDDEN", `\u64A4\u9500\u88AB\u62D2\u7EDD\uFF1A${safe} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E`, 403);
+    }
+    if (!(meta == null ? void 0 : meta.replay) && this.isConfirmMode()) {
+      const before = await this.vault.read(file);
+      const after = readBackup(this.plugin, snapshotId);
+      return this.holdForConfirm(
+        "revert_agent_change",
+        safe,
+        "revert_agent_change",
+        { id: snapshotId },
+        before,
+        after,
+        meta
+      );
     }
     await restoreBackup(this.plugin, file, snapshotId);
     return { path: safe, reverted: true };
@@ -2777,6 +2830,9 @@ var noteQueryMethods = {
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
     if (!(file instanceof import_obsidian5.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
+    if (this.hasDeniedTag(file)) {
+      throw new ApiError("FORBIDDEN", tf("\u8BBF\u95EE\u88AB\u62D2\u7EDD\uFF1A{path} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E", { path: safe }), 403);
+    }
     const cache = this.plugin.app.metadataCache.getFileCache(file);
     return {
       path: safe,
@@ -2792,8 +2848,15 @@ var noteQueryMethods = {
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
     if (!(file instanceof import_obsidian5.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`);
+    if (this.hasDeniedTag(file)) {
+      throw new ApiError("FORBIDDEN", tf("\u8BBF\u95EE\u88AB\u62D2\u7EDD\uFF1A{path} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E", { path: safe }), 403);
+    }
     const resolved = (_a2 = this.plugin.app.metadataCache.resolvedLinks) != null ? _a2 : {};
-    const allowed = (target) => !this.isDeniedPath(target) && target !== safe;
+    const allowed = (target) => {
+      if (this.isDeniedPath(target) || target === safe || !this.isAllowedByMode(target)) return false;
+      const neighbor = this.vault.getAbstractFileByPath(target);
+      return !(neighbor instanceof import_obsidian5.TFile && this.hasDeniedTag(neighbor));
+    };
     const outgoing = include.includes("outgoing") ? Object.keys((_b = resolved[safe]) != null ? _b : {}).filter(allowed) : [];
     const backlinks = include.includes("backlinks") ? Object.entries(resolved).filter(([source, links]) => allowed(source) && Object.prototype.hasOwnProperty.call(links, safe)).map(([source]) => source) : [];
     let sameTag = [];
@@ -2813,6 +2876,12 @@ var import_obsidian6 = require("obsidian");
 var CHECKBOX = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
 var TASK_TAG = /(^|\s)#(task|todo)\b/i;
 var TEMPLATE_FOLDER = /(^|\/)[Tt]emplates\//;
+function checkboxDepth(prefix) {
+  const indent = prefix.replace(/[-*+]\s+$/, "");
+  return Math.floor(
+    [...indent].reduce((n, ch) => n + (ch === "	" ? 4 : 1), 0) / 4
+  );
+}
 function inFolder(path, folder) {
   if (!folder) return /^[^/]*\d{4}-\d{2}-\d{2}[^/]*\.md$/.test(path);
   return path === folder || path.startsWith(`${folder}/`);
@@ -2825,9 +2894,7 @@ function scanCheckboxLines(data) {
   data.split("\n").forEach((raw, index) => {
     const match = raw.match(CHECKBOX);
     if (!match) return;
-    const depth = Math.floor(
-      match[1].split("").reduce((n, ch) => n + (ch === "	" ? 4 : 1), 0) / 4
-    );
+    const depth = checkboxDepth(match[1]);
     result.push({
       line: index + 1,
       depth,
@@ -2922,8 +2989,7 @@ var TaskManager = class {
         for (let index = 0; index < lines.length; index += 1) {
           const match = lines[index].match(CHECKBOX);
           if (!match) continue;
-          const prefix = match[1];
-          const depth = prefix.split("").reduce((n, ch) => n + (ch === "	" ? 4 : 1), 0) / 4 | 0;
+          const depth = checkboxDepth(match[1]);
           items.push({
             path: file.path,
             line: index + 1,
@@ -2938,7 +3004,13 @@ var TaskManager = class {
       }
       result.push(...items);
     }
-    return result;
+    const seen = /* @__PURE__ */ new Set();
+    return result.filter((item) => {
+      const key = `${item.path}:${item.line}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
   /** 今日/遗留/未来/未安排/Agent 五组一次扫描完成（今日页渲染专用）。
    *  今日组在数据层过滤已完成项，调用方不必各自再 filter。 */
@@ -2956,9 +3028,10 @@ var TaskManager = class {
     };
   }
   async list(scope = "all", opts = {}) {
+    var _a2;
     if (scope === "agent") return this.agentTasks();
     const all = await this.scanFileTasks(opts);
-    const today = dateKey(/* @__PURE__ */ new Date());
+    const today = dateKey((_a2 = opts.date) != null ? _a2 : /* @__PURE__ */ new Date());
     if (scope === "today") return all.filter((task) => task.date === today);
     if (scope === "overdue") return all.filter((task) => !task.checked && task.date < today);
     return all;
@@ -2971,7 +3044,7 @@ var TaskManager = class {
     if (!Number.isInteger(line) || line < 1) throw new Error(t("\u884C\u53F7\u5FC5\u987B\u4E3A\u6B63\u6574\u6570"));
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof import_obsidian6.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${path}`);
-    let parentLine;
+    const parentLines = [];
     await this.plugin.app.vault.process(file, (data) => {
       const lines = data.split("\n");
       const index = line - 1;
@@ -2983,29 +3056,33 @@ var TaskManager = class {
       }
       lines[index] = toggleCheckboxLine(target);
       const boxes = scanCheckboxLines(data);
-      const child = boxes.find((item) => item.line === line);
-      if (child && child.depth > 0) {
-        const parentNo = parentCheckboxLine(boxes, line);
-        if (parentNo !== null) {
-          const parentIndex = boxes.findIndex((item) => item.line === parentNo);
-          const parentDepth = boxes[parentIndex].depth;
-          const children = [];
-          for (let i = parentIndex + 1; i < boxes.length; i += 1) {
-            if (boxes[i].depth <= parentDepth) break;
-            children.push(boxes[i]);
-          }
-          const allDone = children.length > 0 && children.every(
-            (item) => item.line === line || item.checked
-          );
-          if (allDone && !boxes[parentIndex].checked) {
-            lines[parentNo - 1] = toggleCheckboxLine(lines[parentNo - 1]);
-            parentLine = parentNo;
-          }
+      const checked = new Map(boxes.map((item) => [item.line, item.checked]));
+      checked.set(line, true);
+      let currentLine = line;
+      for (; ; ) {
+        const parentNo = parentCheckboxLine(boxes, currentLine);
+        if (parentNo === null) break;
+        const parentIndex = boxes.findIndex((item) => item.line === parentNo);
+        const parentDepth = boxes[parentIndex].depth;
+        const children = [];
+        for (let i = parentIndex + 1; i < boxes.length; i += 1) {
+          if (boxes[i].depth <= parentDepth) break;
+          children.push(boxes[i]);
         }
+        const allDone = children.length > 0 && children.every(
+          (item) => item.line === currentLine || checked.get(item.line) === true
+        );
+        if (!allDone) break;
+        if (!checked.get(parentNo)) {
+          lines[parentNo - 1] = toggleCheckboxLine(lines[parentNo - 1]);
+          parentLines.push(parentNo);
+        }
+        checked.set(parentNo, true);
+        currentLine = parentNo;
       }
       return lines.join("\n");
     });
-    return parentLine === void 0 ? {} : { parentLine };
+    return { parentLines };
   }
   async delegate(path, line) {
     const tasks = await this.list("all");
@@ -4847,6 +4924,7 @@ function summarizeAgentUsage(usage, nowMs = Date.now()) {
 
 // src/data/store.ts
 var DIAGNOSTICS_CAP = 300;
+var BACKUP_NAME = /^data-\d{4}-\d{2}-\d{2}-\d{6}-\d{3}-[a-z0-9]{4}$/;
 var nodeSetTimeout = typeof activeWindow === "undefined" ? setTimeout : activeWindow.setTimeout.bind(activeWindow);
 function delay(ms) {
   return new Promise((resolve) => {
@@ -4865,6 +4943,12 @@ function withoutSecrets(value) {
 }
 function isStr(value) {
   return typeof value === "string";
+}
+function tokenOf(value, fallback) {
+  if (isRecord2(value) && isRecord2(value.settings) && isStr(value.settings.agentServerToken)) {
+    return value.settings.agentServerToken;
+  }
+  return fallback;
 }
 function validMemo(value) {
   if (!isRecord2(value)) return false;
@@ -4963,7 +5047,7 @@ var Store = class {
     if (schedule) this.scheduleSave(2e3);
   }
   async preserveRecoveryCopy(raw) {
-    var _a2, _b;
+    var _a2, _b, _c, _d;
     try {
       const adapter = (_b = (_a2 = this.plugin.app) == null ? void 0 : _a2.vault) == null ? void 0 : _b.adapter;
       if (!(adapter == null ? void 0 : adapter.write)) return "";
@@ -4971,7 +5055,8 @@ var Store = class {
       await ensureFolder(this.plugin.app.vault, recoveryDir);
       const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
       const path = `${recoveryDir}/data-${stamp}.json`;
-      await adapter.write(path, JSON.stringify(withoutSecrets(raw), null, 2));
+      const text = JSON.stringify(withoutSecrets(raw), null, 2);
+      await adapter.write(path, redactSecrets(text, [tokenOf(raw, (_d = (_c = this.data.settings) == null ? void 0 : _c.agentServerToken) != null ? _d : "")]));
       return path;
     } catch (error) {
       logError(this, "\u6062\u590D\u526F\u672C\u521B\u5EFA\u5931\u8D25", error);
@@ -5121,7 +5206,7 @@ var Store = class {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         await this.plugin.saveData(this.data);
-        const snapshotAtSave = this.data;
+        const snapshotAtSave = JSON.parse(JSON.stringify(this.data));
         void this.backupData(false, snapshotAtSave).catch((error) => {
           logError(this, "\u81EA\u52A8\u5907\u4EFD\u5931\u8D25", error);
         });
@@ -5146,6 +5231,7 @@ var Store = class {
     return next;
   }
   async performBackup(force, data) {
+    var _a2, _b;
     if (!this.data.settings.backupEnabled && !force) return 0;
     const now = Date.now();
     if (!force && now - this.lastBackupAt < 36e5) return 0;
@@ -5154,11 +5240,15 @@ var Store = class {
     const date = /* @__PURE__ */ new Date();
     const stamp = `${dateKey(date)}-${String(date.getHours()).padStart(2, "0")}${String(date.getMinutes()).padStart(2, "0")}${String(date.getSeconds()).padStart(2, "0")}-${String(date.getMilliseconds()).padStart(3, "0")}-${Math.random().toString(36).slice(2, 6)}`;
     const path = folder ? `${folder}/data-${stamp}.json` : `data-${stamp}.json`;
-    await this.plugin.app.vault.adapter.write(path, JSON.stringify(withoutSecrets(data), null, 2));
+    const text = JSON.stringify(withoutSecrets(data), null, 2);
+    await this.plugin.app.vault.adapter.write(
+      path,
+      redactSecrets(text, [tokenOf(data, (_b = (_a2 = this.data.settings) == null ? void 0 : _a2.agentServerToken) != null ? _b : "")])
+    );
     this.lastBackupAt = now;
     if (!folder) return 1;
     const keep = Math.max(1, this.data.settings.backupKeep);
-    const backups = this.plugin.app.vault.getFiles().filter((file) => file.extension === "json" && file.basename.startsWith("data-") && file.path.startsWith(`${folder}/`) && !file.path.slice(folder.length + 1).includes("/")).sort((a, b) => b.stat.mtime - a.stat.mtime);
+    const backups = this.plugin.app.vault.getFiles().filter((file) => file.extension === "json" && BACKUP_NAME.test(file.basename) && file.path.startsWith(`${folder}/`) && !file.path.slice(folder.length + 1).includes("/")).sort((a, b) => b.stat.mtime - a.stat.mtime);
     for (const old of backups.slice(keep)) await this.plugin.app.fileManager.trashFile(old);
     return 1;
   }
@@ -5268,6 +5358,8 @@ var Store = class {
    *  countUsage=false 用于采纳补记，避免同一次请求在客户端调用统计里算两次。 */
   logToolCall(record, countUsage = true) {
     if (record.path) record.path = this.redact(record.path);
+    if (record.agent) record.agent = this.redact(record.agent);
+    if (record.tool) record.tool = this.redact(record.tool);
     this.data.toolCalls.unshift(record);
     if (this.data.toolCalls.length > 500) this.data.toolCalls.length = 500;
     if (countUsage) recordAgentUsage(this.data.agentUsage, record.agent, record.time, record.tool);
@@ -5318,10 +5410,10 @@ var Store = class {
       time: (/* @__PURE__ */ new Date()).toISOString(),
       pendingId: record.id,
       decision,
-      tool: record.tool,
-      agent: record.agent,
-      path: record.path,
-      ...reason ? { reason } : {}
+      tool: this.redact(record.tool),
+      agent: this.redact(record.agent),
+      path: this.redact(record.path),
+      ...reason ? { reason: this.redact(reason) } : {}
     });
     if (this.data.writeDecisions.length > 500) this.data.writeDecisions.length = 500;
     this.scheduleSave();
@@ -5476,7 +5568,7 @@ function parseTodoItems(text) {
   const flat = lines.flatMap(splitLine).filter(Boolean);
   if (flat.length <= 1) return { items: flat };
   const first = lines[0];
-  const colon = first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+  const colon = /:\/\//.test(first) ? null : first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
   if (colon) {
     const parent = colon[1].replace(NUMBER_PREFIX, "").replace(BULLET_PREFIX, "").trim();
     const rest = [colon[2], ...lines.slice(1)].flatMap(splitLine).filter(Boolean);
@@ -5494,6 +5586,7 @@ function parseTodoPrefix(text) {
   let date = dateKey(now);
   let time = "";
   let invalidDate = false;
+  let invalidTime = false;
   const useDate = (candidate) => {
     if (isValidDateKey(candidate)) date = candidate;
     else {
@@ -5530,24 +5623,39 @@ function parseTodoPrefix(text) {
   const timeMatch = rest.match(/^(\d{1,2}):(\d{2})\s*(.*)$/);
   const cnTime = rest.match(/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点(半)?\s*(.*)$/);
   if (timeMatch) {
-    time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+    const hour = Number(timeMatch[1]);
+    const minute = Number(timeMatch[2]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+    } else {
+      invalidTime = true;
+    }
     rest = timeMatch[3].trim();
   } else if (cnTime) {
     let hour = Number(cnTime[2]);
     const period = (_b = cnTime[1]) != null ? _b : "";
     if (period === "\u4E0B\u5348" || period === "\u665A\u4E0A") {
       if (hour < 12) hour += 12;
+      else if (hour === 12) hour = 0;
     }
-    if (period === "\u51CC\u6668") {
-      if (hour === 12) hour = 0;
+    if (period === "\u51CC\u6668" && hour === 12) hour = 0;
+    if (hour >= 0 && hour <= 23) {
+      const minute = cnTime[3] ? "30" : "00";
+      time = `${String(hour).padStart(2, "0")}:${minute}`;
+    } else {
+      invalidTime = true;
     }
-    const minute = cnTime[3] ? "30" : "00";
-    time = `${String(hour).padStart(2, "0")}:${minute}`;
     rest = cnTime[4].trim();
   }
   const content = [rest, ...lines].join("\n").trim();
   if (!content) return null;
-  return { content, date, time, ...invalidDate ? { invalidDate: true } : {} };
+  return {
+    content,
+    date,
+    time,
+    ...invalidDate ? { invalidDate: true } : {},
+    ...invalidTime ? { invalidTime: true } : {}
+  };
 }
 var MemoManager = class {
   constructor(plugin) {
@@ -5563,6 +5671,7 @@ var MemoManager = class {
     const todo = parseTodoPrefix(clean);
     if (todo) {
       if (todo.invalidDate) new import_obsidian14.Notice(t("\u65E5\u671F\u65E0\u6548\uFF0C\u5DF2\u6309\u4ECA\u5929\u5904\u7406"));
+      if (todo.invalidTime) new import_obsidian14.Notice(t("\u65F6\u95F4\u65E0\u6548\uFF0C\u5DF2\u5FFD\u7565"));
       const group = parseTodoItems(todo.content);
       const added = await this.addTasks(group, todo.date, todo.time);
       if (!added) return null;
@@ -5843,9 +5952,11 @@ var PomodoroManager = class {
     this.remaining = saved.remaining;
     this.running = saved.running;
     if (this.running) {
-      const startedAt = typeof saved.startedAt === "number" ? saved.startedAt : saved.savedAt;
-      const startRemaining = typeof saved.startRemaining === "number" ? saved.startRemaining : saved.remaining;
-      const elapsed = Math.max(0, Math.floor((this.now() - startedAt) / 1e3));
+      const validStamp = (value) => typeof value === "number" && Number.isFinite(value) && value > 0;
+      const recovered = !validStamp(saved.startedAt) && !validStamp(saved.savedAt);
+      const startedAt = validStamp(saved.startedAt) ? saved.startedAt : validStamp(saved.savedAt) ? saved.savedAt : this.now();
+      const startRemaining = typeof saved.startRemaining === "number" && Number.isFinite(saved.startRemaining) ? saved.startRemaining : saved.remaining;
+      const elapsed = recovered ? 0 : Math.max(0, Math.floor((this.now() - startedAt) / 1e3));
       this.remaining = startRemaining - elapsed;
       this.runStartedAt = startedAt;
       this.runStartRemaining = startRemaining;
@@ -6843,6 +6954,23 @@ function buildExportJson(store, options) {
     tags: log.tags,
     ...options.includePaths ? { files: log.files } : {}
   }));
+  const days = options.includePaths ? store.data.days : Object.fromEntries(
+    Object.entries(store.data.days).map(([key, day]) => {
+      var _a3;
+      return [
+        key,
+        {
+          ...day,
+          folderWords: Object.fromEntries(
+            Object.entries((_a3 = day.folderWords) != null ? _a3 : {}).map(([folder, words]) => [
+              `path:${contentHash(folder).slice(0, 10)}`,
+              words
+            ])
+          )
+        }
+      ];
+    })
+  );
   const payload = {
     exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
     plugin: "sediment",
@@ -6851,7 +6979,7 @@ function buildExportJson(store, options) {
       paths: options.includePaths ? "included" : "removed",
       secrets: "never-exported"
     },
-    days: store.data.days,
+    days,
     memos,
     workLogs,
     focusSessions: (_a2 = store.data.focusSessions) != null ? _a2 : []
@@ -7343,7 +7471,7 @@ function configureAgent(plugin, target) {
     root2.sediment = buildEntry(plugin, target, bridge);
     data[target.rootKey] = root2;
   }
-  writeTextFile(`${target.configPath}.bak`, raw, "utf8");
+  writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
   restrictFilePermissions(`${target.configPath}.bak`);
   writeTextFileAtomic(target.configPath, JSON.stringify(data, null, 2), "utf8");
   restrictFilePermissions(target.configPath);
@@ -7386,6 +7514,7 @@ function removeFromClient(target) {
     const updated = removeTomlServer(raw, "sediment");
     if (updated === raw) return false;
     writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
+    restrictFilePermissions(`${target.configPath}.bak`);
     writeTextFile(target.configPath, updated, "utf8");
     return true;
   }
@@ -7393,6 +7522,7 @@ function removeFromClient(target) {
     const updated = removeYamlServer(raw, "sediment");
     if (updated === raw) return false;
     writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
+    restrictFilePermissions(`${target.configPath}.bak`);
     writeTextFile(target.configPath, updated, "utf8");
     return true;
   }
@@ -7409,6 +7539,7 @@ function removeFromClient(target) {
   }
   data[target.rootKey] = root;
   writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
+  restrictFilePermissions(`${target.configPath}.bak`);
   writeTextFile(target.configPath, JSON.stringify(data, null, 2), "utf8");
   return true;
 }
@@ -8029,7 +8160,7 @@ var SedimentSettingTab = class extends import_obsidian22.PluginSettingTab {
       })
     );
     new import_obsidian22.Setting(containerEl).setName(t("\u901F\u8BB0\u6BB5\u843D\u6807\u9898")).addText(
-      (text) => text.setPlaceholder("## \u901F\u8BB0").setValue(settings.memoHeading).onChange((value) => {
+      (text) => text.setPlaceholder(t("\u4F8B\u5982\uFF1A## \u901F\u8BB0")).setValue(settings.memoHeading).onChange((value) => {
         settings.memoHeading = value || "## \u901F\u8BB0";
         save();
       })
@@ -8231,20 +8362,20 @@ var SedimentSettingTab = class extends import_obsidian22.PluginSettingTab {
       })
     );
     new import_obsidian22.Setting(containerEl).setName(t("\u77E5\u8BC6\u5E93\u5206\u7C7B")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF0C\u667A\u80FD\u4F53\u6C89\u6DC0\u7B14\u8BB0\u65F6\u4F1A\u6309\u5206\u7C7B\u5EFA\u5B50\u76EE\u5F55\u3002")).addText(
-      (text) => text.setPlaceholder("\u6280\u672F,\u9879\u76EE,\u65B9\u6CD5,\u7075\u611F,\u590D\u76D8").setValue(settings.knowledgeCategories).onChange((value) => {
+      (text) => text.setPlaceholder(t("\u6280\u672F,\u9879\u76EE,\u65B9\u6CD5,\u7075\u611F,\u590D\u76D8")).setValue(settings.knowledgeCategories).onChange((value) => {
         settings.knowledgeCategories = value;
         save();
         this.plugin.refreshViews();
       })
     );
     new import_obsidian22.Setting(containerEl).setName(t("Agent \u7981\u6B62\u8BBF\u95EE\u7684\u6587\u4EF6\u5939")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF1B\u8FD9\u4E9B\u76EE\u5F55\u5BF9 Agent \u7684\u8BFB\u5199\u548C\u641C\u7D22\u5168\u90E8\u9690\u85CF\u3002")).addText(
-      (text) => text.setPlaceholder("\u4F8B\u5982\uFF1A\u8D22\u52A1,\u79C1\u4EBA\u65E5\u8BB0").setValue(settings.deniedFolders).onChange((value) => {
+      (text) => text.setPlaceholder(t("\u4F8B\u5982\uFF1A\u8D22\u52A1,\u79C1\u4EBA\u65E5\u8BB0")).setValue(settings.deniedFolders).onChange((value) => {
         settings.deniedFolders = value;
         save();
       })
     );
     new import_obsidian22.Setting(containerEl).setName(t("Agent \u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF1B\u5E26\u8FD9\u4E9B\u6807\u7B7E\u7684\u7B14\u8BB0\u5BF9 Agent \u4E0D\u53EF\u8BFB\u5199\u3002")).addText(
-      (text) => text.setPlaceholder("\u4F8B\u5982\uFF1A\u79C1\u5BC6,\u5BC6\u7801").setValue(settings.deniedTags).onChange((value) => {
+      (text) => text.setPlaceholder(t("\u4F8B\u5982\uFF1A\u79C1\u5BC6,\u5BC6\u7801")).setValue(settings.deniedTags).onChange((value) => {
         settings.deniedTags = value;
         save();
       })
@@ -9133,7 +9264,7 @@ async function approvePendingBatch(view, ids) {
 var sourceCollapsed = /* @__PURE__ */ new WeakMap();
 function combinedWriteResult(pending, ids) {
   const items = ids.map((id) => pending.find((p) => p.id === id)).filter((p) => !!p);
-  if (items.length === 0) return null;
+  if (items.length === 0 || items.some((item) => item.expectAbsent)) return null;
   let text = items[0].before;
   for (const item of items) {
     if (item.request.kind === "patch_note") {
@@ -9186,7 +9317,7 @@ function renderPendingWrites(view, root) {
   const pending = (_a2 = view.plugin.store.data.pendingWrites) != null ? _a2 : [];
   const sourceGroups = /* @__PURE__ */ new Map();
   for (const item of pending) {
-    if (item.stale) continue;
+    if (item.stale || item.expectAbsent) continue;
     const key = `${item.path}|${(_b = item.beforeHash) != null ? _b : ""}`;
     const ids = (_c = sourceGroups.get(key)) != null ? _c : [];
     ids.push(item.id);
@@ -9288,10 +9419,12 @@ function renderPendingWrites(view, root) {
     };
     actions.createEl("button", { text: t("\u9A73\u56DE") }).onclick = () => confirmReject(view, [item.id], item.path);
   };
+  const visibleIds = new Set(pending.slice(0, page.visible).map((item) => item.id));
   for (const item of pending.slice(0, page.visible)) {
     const groupKey = `${item.path}|${(_f = item.beforeHash) != null ? _f : ""}`;
     const ids = (_g = sourceGroups.get(groupKey)) != null ? _g : [];
-    const groupIds = ids.length >= 2 ? (_h = batchFor(item)) != null ? _h : ids : ids;
+    const allGroupIds = ids.length >= 2 ? (_h = batchFor(item)) != null ? _h : ids : ids;
+    const groupIds = allGroupIds.filter((id) => visibleIds.has(id));
     const combined = groupIds.length >= 2 ? combinedWriteResult(pending, groupIds) : null;
     if (groupIds.length >= 2 && combined !== null) {
       if (renderedGroups.has(groupKey)) continue;
@@ -9299,6 +9432,7 @@ function renderPendingWrites(view, root) {
       renderDocRow(item, groupIds, combined);
       if (!collapsed.has(groupKey)) {
         for (const id of ids) {
+          if (!visibleIds.has(id)) continue;
           const child = pending.find((p) => p.id === id);
           if (child) renderChangeRow(child);
         }
@@ -10309,8 +10443,13 @@ function renderHeatmap(view, root) {
       const record = store.getDay(key);
       const cellValue = Number(record[view.metric]) || 0;
       const element = column.createDiv({
-        cls: "sd-cell",
-        attr: { "data-date": key, role: "gridcell", tabindex: "-1" }
+        cls: `sd-cell${view.selected === key ? " is-selected" : ""}`,
+        attr: {
+          "data-date": key,
+          role: "gridcell",
+          "aria-selected": view.selected === key ? "true" : "false",
+          tabindex: "-1"
+        }
       });
       if (date > today) {
         element.addClass("sd-future");
@@ -10907,6 +11046,15 @@ function scanAgentState(plugin) {
 
 // src/views/dashboard-view.ts
 var DASHBOARD_VIEW_TYPE = "sediment-dashboard";
+function dedupeTasks(items) {
+  var _a2;
+  const unique = /* @__PURE__ */ new Map();
+  for (const task of items) {
+    const key = task.path ? `${task.path}:${task.line}` : `memo:${(_a2 = task.memoId) != null ? _a2 : task.text}`;
+    if (!unique.has(key)) unique.set(key, task);
+  }
+  return [...unique.values()];
+}
 var DashboardView = class extends import_obsidian29.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
@@ -11233,19 +11381,21 @@ var DashboardView = class extends import_obsidian29.ItemView {
           void this.plugin.tasks.complete(task.path, task.line, task.text).then((result) => {
             var _a4, _b2, _c2, _d;
             new import_obsidian29.Notice(t("\u5F85\u529E\u5DF2\u5B8C\u6210"));
-            if (result.parentLine) {
+            if (result.parentLines.length > 0) {
               const taskList = row.closest(".sd-task-list");
-              const parentRow = taskList == null ? void 0 : taskList.querySelector(
-                `[data-task-line="${result.parentLine}"]`
-              );
-              parentRow == null ? void 0 : parentRow.addClass("is-done");
-              const parentBox = parentRow == null ? void 0 : parentRow.querySelector("input.sd-task-checkbox");
-              if (parentBox) parentBox.checked = true;
-              const parentCount = (_a4 = parentRow == null ? void 0 : parentRow.closest(".sd-task-group")) == null ? void 0 : _a4.querySelector(".sd-task-group-count");
-              if (parentCount) {
-                const text = (_b2 = parentCount.textContent) != null ? _b2 : "";
-                const value = Number((_d = (_c2 = text.match(/\d+/)) == null ? void 0 : _c2[0]) != null ? _d : "0");
-                parentCount.setText(text.replace(String(value), String(Math.max(0, value - 1))));
+              for (const parentLine of result.parentLines) {
+                const parentRow = taskList == null ? void 0 : taskList.querySelector(
+                  `[data-task-line="${parentLine}"]`
+                );
+                parentRow == null ? void 0 : parentRow.addClass("is-done");
+                const parentBox = parentRow == null ? void 0 : parentRow.querySelector("input.sd-task-checkbox");
+                if (parentBox) parentBox.checked = true;
+                const parentCount = (_a4 = parentRow == null ? void 0 : parentRow.closest(".sd-task-group")) == null ? void 0 : _a4.querySelector(".sd-task-group-count");
+                if (parentCount) {
+                  const text = (_b2 = parentCount.textContent) != null ? _b2 : "";
+                  const value = Number((_d = (_c2 = text.match(/\d+/)) == null ? void 0 : _c2[0]) != null ? _d : "0");
+                  parentCount.setText(text.replace(String(value), String(Math.max(0, value - 1))));
+                }
               }
               new import_obsidian29.Notice(t("\u5B50\u4EFB\u52A1\u5168\u90E8\u5B8C\u6210\uFF0C\u7236\u4EFB\u52A1\u5DF2\u81EA\u52A8\u5B8C\u6210"));
             }
@@ -11306,8 +11456,9 @@ var DashboardView = class extends import_obsidian29.ItemView {
       ...unscheduled,
       ...agent
     ]);
-    void load.then((items) => {
+    void load.then((rawItems) => {
       var _a2;
+      const items = dedupeTasks(rawItems);
       list.empty();
       if (items.length === 0) {
         card.addClass("sd-card-empty");
@@ -11992,8 +12143,8 @@ ${area.value}`;
     for (const file of files) {
       let category = t("\u5DE5\u4F5C\u65E5\u5FD7");
       if (knowledgeFolder && file.path.startsWith(`${knowledgeFolder}/`)) {
-        const parts = file.path.split("/");
-        category = parts.length > 1 ? parts[1] : t("\u672A\u5206\u7C7B");
+        const relative = file.path.slice(knowledgeFolder.length + 1);
+        category = relative.split("/")[0] || t("\u672A\u5206\u7C7B");
       }
       const group = (_a2 = groups.get(category)) != null ? _a2 : [];
       group.push(file);

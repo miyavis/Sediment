@@ -538,7 +538,7 @@ export class AgentApi {
     return queryMethods.getAgentChanges.call(this, limit);
   }
 
-  async revertAgentChange(snapshotId: string, meta?: WriteMeta): Promise<{ path: string; reverted: true }> {
+  async revertAgentChange(snapshotId: string, meta?: WriteMeta): Promise<{ path: string; reverted: true } | AgentPendingResult> {
     return queryMethods.revertAgentChange.call(this, snapshotId, meta);
   }
 

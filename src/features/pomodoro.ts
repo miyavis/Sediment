@@ -126,10 +126,17 @@ export class PomodoroManager {
     this.running = saved.running;
     if (this.running) {
       // 新数据按 startedAt/startRemaining 换算；旧数据回退 savedAt/remaining。
-      const startedAt = typeof saved.startedAt === "number" ? saved.startedAt : saved.savedAt;
+      const validStamp = (value: unknown): value is number =>
+        typeof value === "number" && Number.isFinite(value) && value > 0;
+      // 脏数据（startedAt/savedAt 缺失或 0）不能当成 1970 时间戳补记。
+      const recovered = !validStamp(saved.startedAt) && !validStamp(saved.savedAt);
+      const startedAt = validStamp(saved.startedAt) ? saved.startedAt
+        : validStamp(saved.savedAt) ? saved.savedAt : this.now();
       const startRemaining =
-        typeof saved.startRemaining === "number" ? saved.startRemaining : saved.remaining;
-      const elapsed = Math.max(0, Math.floor((this.now() - startedAt) / 1000));
+        typeof saved.startRemaining === "number" && Number.isFinite(saved.startRemaining)
+          ? saved.startRemaining
+          : saved.remaining;
+      const elapsed = recovered ? 0 : Math.max(0, Math.floor((this.now() - startedAt) / 1000));
       this.remaining = startRemaining - elapsed;
       this.runStartedAt = startedAt;
       this.runStartRemaining = startRemaining;

@@ -94,7 +94,7 @@ const sourceCollapsed = new WeakMap<DashboardView, Set<string>>();
  */
 export function combinedWriteResult(pending: PendingWriteRecord[], ids: string[]): string | null {
   const items = ids.map((id) => pending.find((p) => p.id === id)).filter((p): p is PendingWriteRecord => !!p);
-  if (items.length === 0) return null;
+  if (items.length === 0 || items.some((item) => item.expectAbsent)) return null;
   let text = items[0].before;
   for (const item of items) {
     if (item.request.kind === "patch_note") {
@@ -160,7 +160,9 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   // 采纳一条后其余会自动 rebase，不会互相失效；提供一次批量入口。
   const sourceGroups = new Map<string, string[]>();
   for (const item of pending) {
-    if (item.stale) continue;
+    // expectAbsent 项要求目标不存在，采纳首条后其余同源项会因文件已存在而复验失败，
+    // 不能与普通写入组成同源批量；保留为独立待审项逐条处理。
+    if (item.stale || item.expectAbsent) continue;
     const key = `${item.path}|${item.beforeHash ?? ""}`;
     const ids = sourceGroups.get(key) ?? [];
     ids.push(item.id); // pending 按最新在前，popup 里按 time 升序采纳
@@ -268,10 +270,13 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     actions.createEl("button", { text: t("驳回") }).onclick = () => confirmReject(view, [item.id], item.path);
   };
 
+  const visibleIds = new Set(pending.slice(0, page.visible).map((item) => item.id));
   for (const item of pending.slice(0, page.visible)) {
     const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
     const ids = sourceGroups.get(groupKey) ?? [];
-    const groupIds = ids.length >= 2 ? batchFor(item) ?? ids : ids;
+    const allGroupIds = ids.length >= 2 ? batchFor(item) ?? ids : ids;
+    // 组头操作只覆盖当前分页可见成员，避免操作未显示条目或下一页重复渲染组头。
+    const groupIds = allGroupIds.filter((id) => visibleIds.has(id));
     // 只有能可靠算出「全部采纳后内容」才提供批量入口；否则退回逐条预览，避免合并预览显示成单条差异。
     const combined = groupIds.length >= 2 ? combinedWriteResult(pending, groupIds) : null;
     if (groupIds.length >= 2 && combined !== null) {
@@ -281,6 +286,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
       renderDocRow(item, groupIds, combined);
       if (!collapsed.has(groupKey)) {
         for (const id of ids) {
+          if (!visibleIds.has(id)) continue; // 同源组也不能越过当前分页
           const child = pending.find((p) => p.id === id);
           if (child) renderChangeRow(child);
         }

@@ -1262,9 +1262,9 @@ test("Store.backupData：库根目录只备份不清理", async () => {
 
 test("Store.backupData：正常目录按保留份数清理，不误删目录外文件", async () => {
   const { vault, trashed } = fakeVault([
-    { path: "Sediment/backups/data-2026-11-18-0800.json", mtime: 1 },
-    { path: "Sediment/backups/data-2026-11-19-0800.json", mtime: 2 },
-    { path: "Sediment/backups/data-2026-11-20-0800.json", mtime: 3 },
+    { path: "Sediment/backups/data-2026-11-18-080000-123-abcd.json", mtime: 1 },
+    { path: "Sediment/backups/data-2026-11-19-080000-123-abcd.json", mtime: 2 },
+    { path: "Sediment/backups/data-2026-11-20-080000-123-abcd.json", mtime: 3 },
     { path: "data-root.json", mtime: 0 },
     { path: "Sediment/backups/sub/data-nested.json", mtime: 0 },
   ]);
@@ -1277,7 +1277,7 @@ test("Store.backupData：正常目录按保留份数清理，不误删目录外�
 
   assert.equal(count, 1);
   // 新备份不在 getFiles 列表里，列表中最旧的一份被清理。
-  assert.deepEqual(trashed, ["Sediment/backups/data-2026-11-18-0800.json"]);
+  assert.deepEqual(trashed, ["Sediment/backups/data-2026-11-18-080000-123-abcd.json"]);
 });
 
 test("Store.backupData：写入失败抛错且不占用节流窗口", async () => {
@@ -1360,7 +1360,7 @@ test("Store.backupData：库内备份不写令牌，恢复副本同样脱敏", a
 });
 
 test("Store.restoreDataBackup：恢复数据域但保留当前令牌与设置", async () => {
-  const backupName = "data-2026-11-20-0800.json";
+  const backupName = "data-2026-11-20-080000-123-abcd.json";
   const backupPath = `Sediment/backups/${backupName}`;
   const { vault, written } = fakeVault([{ path: backupPath }]);
   written.push([backupPath, JSON.stringify({
@@ -1396,8 +1396,8 @@ test("redactConfigBackup：JSON / TOML / YAML 备份均移除 SEDIMENT_TOKEN", (
 
 test("Store.listDataBackups：只列备份目录内 data 快照，按时间倒序", async () => {
   const { vault } = fakeVault([
-    { path: "Sediment/backups/data-2026-11-19-0800.json", mtime: 200, size: 20 },
-    { path: "Sediment/backups/data-2026-11-20-0800.json", mtime: 300, size: 30 },
+    { path: "Sediment/backups/data-2026-11-19-080000-123-abcd.json", mtime: 200, size: 20 },
+    { path: "Sediment/backups/data-2026-11-20-080000-123-abcd.json", mtime: 300, size: 30 },
     { path: "Sediment/backups/notes.json", mtime: 400, size: 5 },
     { path: "Sediment/backups/sub/data-nested.json", mtime: 500, size: 5 },
     { path: "data-root.json", mtime: 600, size: 5 },
@@ -1410,13 +1410,13 @@ test("Store.listDataBackups：只列备份目录内 data 快照，按时间倒�
   const backups = store.listDataBackups();
 
   assert.deepEqual(backups, [
-    { name: "data-2026-11-20-0800.json", savedAt: 300, size: 30 },
-    { name: "data-2026-11-19-0800.json", savedAt: 200, size: 20 },
+    { name: "data-2026-11-20-080000-123-abcd.json", savedAt: 300, size: 30 },
+    { name: "data-2026-11-19-080000-123-abcd.json", savedAt: 200, size: 20 },
   ]);
 });
 
 test("Store.restoreDataBackup：恢复备份、保留当前数据副本并重载内存态", async () => {
-  const backupName = "data-2026-11-19-0800.json";
+  const backupName = "data-2026-11-19-080000-123-abcd.json";
   const backupContent = JSON.stringify({
     version: 1,
     days: { "2026-11-19": { wordsAdded: 100 } },
@@ -1463,7 +1463,7 @@ test("Store.restoreDataBackup：拒绝路径穿越与不存在的备份", async 
 });
 
 test("Store.restoreDataBackup：备份内容损坏时拒绝恢复", async () => {
-  const backupName = "data-2026-11-19-0800.json";
+  const backupName = "data-2026-11-19-080000-123-abcd.json";
   const { vault, written } = fakeVault([
     { path: `Sediment/backups/${backupName}`, mtime: 200, size: 10 },
   ]);

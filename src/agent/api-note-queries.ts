@@ -4,7 +4,7 @@
 import { TFile } from "obsidian";
 import { t, tf } from "../i18n";
 import { normalizeFolder } from "../utils/vault";
-import { safeAgentPath } from "./api";
+import { ApiError, safeAgentPath } from "./api";
 import type { AgentApi, NoteSummary, SearchResult } from "./api";
 
 export interface NoteQueryMethods {
@@ -119,6 +119,9 @@ export const noteQueryMethods: NoteQueryMethods = {
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
     if (!(file instanceof TFile)) throw new Error(`笔记不存在：${safe}`);
+    if (this.hasDeniedTag(file)) {
+      throw new ApiError("FORBIDDEN", tf("访问被拒绝：{path} 带有禁止访问的标签", { path: safe }), 403);
+    }
     const cache = this.plugin.app.metadataCache.getFileCache(file);
     return {
       path: safe,
@@ -134,8 +137,15 @@ export const noteQueryMethods: NoteQueryMethods = {
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
     if (!(file instanceof TFile)) throw new Error(`笔记不存在：${safe}`);
+    if (this.hasDeniedTag(file)) {
+      throw new ApiError("FORBIDDEN", tf("访问被拒绝：{path} 带有禁止访问的标签", { path: safe }), 403);
+    }
     const resolved = this.plugin.app.metadataCache.resolvedLinks ?? {};
-    const allowed = (target: string): boolean => !this.isDeniedPath(target) && target !== safe;
+    const allowed = (target: string): boolean => {
+      if (this.isDeniedPath(target) || target === safe || !this.isAllowedByMode(target)) return false;
+      const neighbor = this.vault.getAbstractFileByPath(target);
+      return !(neighbor instanceof TFile && this.hasDeniedTag(neighbor));
+    };
     const outgoing = include.includes("outgoing") ? Object.keys(resolved[safe] ?? {}).filter(allowed) : [];
     const backlinks = include.includes("backlinks")
       ? Object.entries(resolved)

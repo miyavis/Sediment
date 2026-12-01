@@ -29,6 +29,9 @@ import { logError } from "../utils/log-error";
 /** 诊断日志保留上限：超出后丢弃最旧记录。诊断弹窗按此上限提示「还有更多」。 */
 export const DIAGNOSTICS_CAP = 300;
 
+/** 插件生成的备份名（毫秒 + 随机后缀）；清理时只认这种格式，不碰用户自有 data-*.json。 */
+const BACKUP_NAME = /^data-\d{4}-\d{2}-\d{2}-\d{6}-\d{3}-[a-z0-9]{4}$/;
+
 /** 弹窗窗口兼容：Obsidian 环境用 activeWindow.setTimeout；纯 Node 测试环境回退到顶层 setTimeout。 */
 const nodeSetTimeout: (fn: () => void, ms: number) => unknown =
   typeof activeWindow === "undefined" ? setTimeout : activeWindow.setTimeout.bind(activeWindow);
@@ -57,6 +60,14 @@ function withoutSecrets<T>(value: T): T {
 
 function isStr(value: unknown): value is string {
   return typeof value === "string";
+}
+
+/** 从任意快照里取出令牌，供整段文本兜底脱敏（load 阶段内存态可能还没加载）。 */
+function tokenOf(value: unknown, fallback: string): string {
+  if (isRecord(value) && isRecord(value.settings) && isStr(value.settings.agentServerToken)) {
+    return value.settings.agentServerToken;
+  }
+  return fallback;
 }
 
 function validMemo(value: unknown): value is import("../types").MemoRecord {
@@ -207,7 +218,8 @@ export class Store {
       await ensureFolder(this.plugin.app.vault, recoveryDir);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const path = `${recoveryDir}/data-${stamp}.json`;
-      await adapter.write(path, JSON.stringify(withoutSecrets(raw), null, 2));
+      const text = JSON.stringify(withoutSecrets(raw), null, 2);
+      await adapter.write(path, redactSecrets(text, [tokenOf(raw, this.data.settings?.agentServerToken ?? "")]));
       return path;
     } catch (error) {
       logError(this, "恢复副本创建失败", error);
@@ -389,8 +401,8 @@ export class Store {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         await this.plugin.saveData(this.data);
-        // 绑定保存点快照：备份对应刚保存的数据，不受后续写入影响（3.8）。
-        const snapshotAtSave = this.data;
+        // 绑定保存点快照：必须立即深拷贝，否则 backupChain 排队期间原地写入会污染备份。
+        const snapshotAtSave = JSON.parse(JSON.stringify(this.data)) as SedimentData;
         void this.backupData(false, snapshotAtSave).catch((error) => {
           logError(this, "自动备份失败", error);
         });
@@ -428,7 +440,12 @@ export class Store {
     const stamp = `${dateKey(date)}-${String(date.getHours()).padStart(2, "0")}${String(date.getMinutes()).padStart(2, "0")}${String(date.getSeconds()).padStart(2, "0")}-${String(date.getMilliseconds()).padStart(3, "0")}-${Math.random().toString(36).slice(2, 6)}`;
     const path = folder ? `${folder}/data-${stamp}.json` : `data-${stamp}.json`;
     // 备份写在库内普通目录（可能随同步外发），移除令牌；恢复时回填当前令牌。
-    await this.plugin.app.vault.adapter.write(path, JSON.stringify(withoutSecrets(data), null, 2));
+    // 再对整段文本兜底脱敏：Agent 可控字段里可能被塞入令牌。
+    const text = JSON.stringify(withoutSecrets(data), null, 2);
+    await this.plugin.app.vault.adapter.write(
+      path,
+      redactSecrets(text, [tokenOf(data, this.data.settings?.agentServerToken ?? "")])
+    );
     this.lastBackupAt = now;
 
     // 备份目录为库根目录（或空串）时只备份不清理，避免误删用户自有的 data-*.json 文件。
@@ -439,7 +456,7 @@ export class Store {
     // 这是「宁可多留一份、绝不误删」的有意取舍，不做激进的 keep-1 预扣（缓存若已收录反而会少留）。
     const backups = this.plugin.app.vault
       .getFiles()
-      .filter((file) => file.extension === "json" && file.basename.startsWith("data-") &&
+      .filter((file) => file.extension === "json" && BACKUP_NAME.test(file.basename) &&
         file.path.startsWith(`${folder}/`) && !file.path.slice(folder.length + 1).includes("/"))
       .sort((a, b) => b.stat.mtime - a.stat.mtime);
     for (const old of backups.slice(keep)) await this.plugin.app.fileManager.trashFile(old);
@@ -574,6 +591,9 @@ export class Store {
    *  countUsage=false 用于采纳补记，避免同一次请求在客户端调用统计里算两次。 */
   logToolCall(record: ToolCallRecord, countUsage = true): ToolCallRecord {
     if (record.path) record.path = this.redact(record.path);
+    // agent / tool 同样来自请求侧，令牌可能被塞进这些字段，统一脱敏。
+    if (record.agent) record.agent = this.redact(record.agent);
+    if (record.tool) record.tool = this.redact(record.tool);
     this.data.toolCalls.unshift(record);
     if (this.data.toolCalls.length > 500) this.data.toolCalls.length = 500;
     if (countUsage) recordAgentUsage(this.data.agentUsage, record.agent, record.time, record.tool);
@@ -633,10 +653,10 @@ export class Store {
       time: new Date().toISOString(),
       pendingId: record.id,
       decision,
-      tool: record.tool,
-      agent: record.agent,
-      path: record.path,
-      ...(reason ? { reason } : {}),
+      tool: this.redact(record.tool),
+      agent: this.redact(record.agent),
+      path: this.redact(record.path),
+      ...(reason ? { reason: this.redact(reason) } : {}),
     });
     if (this.data.writeDecisions.length > 500) this.data.writeDecisions.length = 500;
     this.scheduleSave();

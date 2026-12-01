@@ -18,6 +18,16 @@ import { scanAgentState, type AgentScan } from "./dashboard/scan-cache";
 
 export const DASHBOARD_VIEW_TYPE = "sediment-dashboard";
 
+/** 渲染前兜底去重：同一笔记行或同一 Agent 速记只保留一条。 */
+export function dedupeTasks(items: TaskItem[]): TaskItem[] {
+  const unique = new Map<string, TaskItem>();
+  for (const task of items) {
+    const key = task.path ? `${task.path}:${task.line}` : `memo:${task.memoId ?? task.text}`;
+    if (!unique.has(key)) unique.set(key, task);
+  }
+  return [...unique.values()];
+}
+
 /** 三段式主看板：今日 / 知识地层 / 智能体工坊。
  *  页签渲染逻辑位于 dashboard/sections/，本类保留生命周期与跨页签共享的辅助方法。 */
 export class DashboardView extends ItemView {
@@ -378,22 +388,24 @@ export class DashboardView extends ItemView {
           countEl?.setText(countText.replace(String(count), String(Math.max(0, count - 1))));
           void this.plugin.tasks.complete(task.path, task.line, task.text).then((result) => {
             new Notice(t("待办已完成"));
-            if (result.parentLine) {
-              // 最后一个子项完成时父项已自动落盘勾选，这里同步就地状态，不整页重绘。
+            if (result.parentLines.length > 0) {
+              // 所有自动勾选的祖先都就地同步，不整页重绘。
               const taskList = row.closest<HTMLElement>(".sd-task-list");
-              const parentRow = taskList?.querySelector<HTMLElement>(
-                `[data-task-line="${result.parentLine}"]`
-              );
-              parentRow?.addClass("is-done");
-              const parentBox = parentRow?.querySelector<HTMLInputElement>("input.sd-task-checkbox");
-              if (parentBox) parentBox.checked = true;
-              const parentCount = parentRow
-                ?.closest<HTMLElement>(".sd-task-group")
-                ?.querySelector<HTMLElement>(".sd-task-group-count");
-              if (parentCount) {
-                const text = parentCount.textContent ?? "";
-                const value = Number(text.match(/\d+/)?.[0] ?? "0");
-                parentCount.setText(text.replace(String(value), String(Math.max(0, value - 1))));
+              for (const parentLine of result.parentLines) {
+                const parentRow = taskList?.querySelector<HTMLElement>(
+                  `[data-task-line="${parentLine}"]`
+                );
+                parentRow?.addClass("is-done");
+                const parentBox = parentRow?.querySelector<HTMLInputElement>("input.sd-task-checkbox");
+                if (parentBox) parentBox.checked = true;
+                const parentCount = parentRow
+                  ?.closest<HTMLElement>(".sd-task-group")
+                  ?.querySelector<HTMLElement>(".sd-task-group-count");
+                if (parentCount) {
+                  const text = parentCount.textContent ?? "";
+                  const value = Number(text.match(/\d+/)?.[0] ?? "0");
+                  parentCount.setText(text.replace(String(value), String(Math.max(0, value - 1))));
+                }
               }
               new Notice(t("子任务全部完成，父任务已自动完成"));
             }
@@ -466,7 +478,9 @@ export class DashboardView extends ItemView {
           ...unscheduled,
           ...agent,
         ]);
-    void load.then((items) => {
+    void load.then((rawItems) => {
+      // 渲染层再兜一次底：即使上游重复，也不在同一张卡片里画两行相同任务。
+      const items = dedupeTasks(rawItems);
       list.empty();
       if (items.length === 0) {
         card.addClass("sd-card-empty");

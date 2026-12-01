@@ -1,5 +1,5 @@
 import type { SedimentPlugin } from "../main";
-import { fileExists, readTextFile, removePath, writeTextFile } from "../utils/node";
+import { fileExists, readTextFile, removePath, restrictFilePermissions, writeTextFile } from "../utils/node";
 import { vaultGetFullPath } from "../utils/vault";
 import { detectAgents, isAgentConfigured, redactConfigBackup, type AgentTarget } from "../agent/setup";
 import { removeTomlServer, removeYamlServer } from "../agent/config-formats";
@@ -51,6 +51,7 @@ function removeFromClient(target: AgentTarget): boolean {
     const updated = removeTomlServer(raw, "sediment");
     if (updated === raw) return false;
     writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
+    restrictFilePermissions(`${target.configPath}.bak`);
     writeTextFile(target.configPath, updated, "utf8");
     return true;
   }
@@ -58,6 +59,7 @@ function removeFromClient(target: AgentTarget): boolean {
     const updated = removeYamlServer(raw, "sediment");
     if (updated === raw) return false;
     writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
+    restrictFilePermissions(`${target.configPath}.bak`);
     writeTextFile(target.configPath, updated, "utf8");
     return true;
   }
@@ -74,6 +76,7 @@ function removeFromClient(target: AgentTarget): boolean {
   }
   data[target.rootKey] = root;
   writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
+  restrictFilePermissions(`${target.configPath}.bak`);
   writeTextFile(target.configPath, JSON.stringify(data, null, 2), "utf8");
   return true;
 }

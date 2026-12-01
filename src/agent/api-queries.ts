@@ -6,11 +6,12 @@ import { buildWeeklyReview } from "../features/review";
 import { buildChangeTimeline } from "../features/change-timeline";
 import type { DayRecord, MemoRecord, ToolCallRecord, WorkLogRecord } from "../types";
 import { addDays, dateKey, lastNDays, parseKey } from "../utils/dates";
-import { restoreBackup } from "../features/audit";
+import { readBackup, restoreBackup } from "../features/audit";
 import { normalizeFolder } from "../utils/vault";
 import { ApiError, safeAgentPath } from "./api";
 import type {
   AgentApi,
+  AgentPendingResult,
   DailyContext,
   TodaySnapshot,
   WriteMeta,
@@ -33,7 +34,7 @@ export interface QueryMethods {
   getDailyContext(days?: number): DailyContext;
   generateWeeklyReview(date?: string): { date: string; markdown: string };
   getAgentChanges(limit?: number): Array<{ id: string; path: string; time: string; tool: string; agent: string }>;
-  revertAgentChange(snapshotId: string, meta?: WriteMeta): Promise<{ path: string; reverted: true }>;
+  revertAgentChange(snapshotId: string, meta?: WriteMeta): Promise<{ path: string; reverted: true } | AgentPendingResult>;
 }
 
 export const queryMethods: QueryMethods = {
@@ -190,7 +191,7 @@ export const queryMethods: QueryMethods = {
     return this.plugin.store.data.snapshots.slice(0, Math.max(1, Math.min(limit, 100)));
   },
 
-  async revertAgentChange(this: AgentApi, snapshotId: string, _meta?: WriteMeta) {
+  async revertAgentChange(this: AgentApi, snapshotId: string, meta?: WriteMeta) {
     const snapshot = this.plugin.store.data.snapshots.find((item) => item.id === snapshotId);
     if (!snapshot) throw new ApiError("NOT_FOUND", `快照不存在：${snapshotId}`, 404);
     const safe = safeAgentPath(snapshot.path, this.vault.configDir);
@@ -200,6 +201,15 @@ export const queryMethods: QueryMethods = {
     if (!(file instanceof TFile)) throw new ApiError("NOT_FOUND", `笔记不存在：${safe}`, 404);
     if (this.hasDeniedTag(file)) {
       throw new ApiError("FORBIDDEN", `撤销被拒绝：${safe} 带有禁止访问的标签`, 403);
+    }
+    // confirm 档下撤销也是写操作，必须挂起审批；UI 的恢复按钮走另一条已确认路径。
+    if (!meta?.replay && this.isConfirmMode()) {
+      const before = await this.vault.read(file);
+      const after = readBackup(this.plugin, snapshotId);
+      return this.holdForConfirm(
+        "revert_agent_change", safe, "revert_agent_change", { id: snapshotId },
+        before, after, meta
+      );
     }
     await restoreBackup(this.plugin, file, snapshotId);
     return { path: safe, reverted: true as const };

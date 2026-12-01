@@ -954,6 +954,14 @@ const EN: Record<string, string> = {
   "为保证流畅，速记保留最近 2000 条，调用/审批记录各 500 条，快照 200 条；超出后旧记录会被丢弃。速记同时双写日记，可从日记找回。":
     "To stay responsive, memos keep the latest 2000 entries, tool calls / review decisions 500 each, and snapshots 200. Older entries are dropped. Memos are also written into daily notes, so they can be recovered there.",
   "合并预览：{n} 条同源写入依次采纳后的结果": "Merged preview: result of approving {n} writes from the same source in order",
+  "访问被拒绝：{path} 带有禁止访问的标签": "Access denied: {path} has a denied tag",
+  "时间无效，已忽略": "Invalid time ignored",
+  "同源批量中存在锚点已变化的补丁，请逐条检查后重试":
+    "A patch in this batch has a stale anchor; review items individually and retry",
+  "例如：## 速记": "e.g. ## Memo",
+  "例如：财务,私人日记": "e.g. Finance,Private journal",
+  "例如：私密,密码": "e.g. private,password",
+  "技术,项目,方法,灵感,复盘": "Tech,Project,Method,Idea,Retro",
   "子任务全部完成，父任务已自动完成": "All subtasks done; parent task completed automatically",
   "#todo 明天 15:00 功能A: 设计 | 实现 | 测试":
     "#todo tomorrow 15:00 Feature A: Design | Implement | Test",

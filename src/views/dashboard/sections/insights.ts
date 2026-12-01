@@ -413,8 +413,13 @@ export function renderHeatmap(view: DashboardView, root: HTMLElement): void {
       const record = store.getDay(key);
       const cellValue = Number(record[view.metric]) || 0;
       const element = column.createDiv({
-        cls: "sd-cell",
-        attr: { "data-date": key, role: "gridcell", tabindex: "-1" },
+        cls: `sd-cell${view.selected === key ? " is-selected" : ""}`,
+        attr: {
+          "data-date": key,
+          role: "gridcell",
+          "aria-selected": view.selected === key ? "true" : "false",
+          tabindex: "-1",
+        },
       });
       if (date > today) {
         element.addClass("sd-future");

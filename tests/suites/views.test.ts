@@ -89,6 +89,7 @@ import {
   reviewBadgeCount,
 } from "../../src/views/dashboard/review-queue";
 import { combinedWriteResult, rejectConfirmMessage } from "../../src/views/dashboard/sections/agent";
+import { dedupeTasks } from "../../src/views/dashboard-view";
 import { SETTINGS_SECTIONS, settingsSection } from "../../src/ui/settings-sections";
 import {
   OllamaEmbeddingClient,
@@ -318,6 +319,8 @@ test("批量预览：write_note + patch_note 同源组按采纳顺序合并，�
   assert.equal(combinedWriteResult(pending, ["p"]), "A\nB2\n");
   const unsupported = { ...write, id: "u", request: { kind: "add_knowledge", args: {} } } as PendingWriteRecord;
   assert.equal(combinedWriteResult([unsupported, patch], ["u", "p"]), null);
+  const create = { ...write, id: "c", expectAbsent: true, before: "", beforeHash: "" } as PendingWriteRecord;
+  assert.equal(combinedWriteResult([create, patch], ["c", "p"]), null, "expectAbsent 项不能进入同源批量");
 });
 
 test("i18n：英文表覆盖源码中所有 t()/tf() 中文键", () => {
@@ -344,6 +347,24 @@ test("i18n：英文表覆盖源码中所有 t()/tf() 中文键", () => {
   for (const key of keys) if (t(key) === key) missing.push(key);
   setLocale(previous);
   assert.deepEqual(missing, [], `EN 表缺少翻译：${missing.join(" | ")}`);
+});
+
+test("看板去重：同一笔记行 / 同一 Agent 速记只保留一条", () => {
+  const base = { path: "daily/2026-12-01.md", line: 10, text: "甲", date: "2026-12-01", checked: false, depth: 0 };
+  assert.equal(dedupeTasks([base, { ...base }]).length, 1);
+  assert.equal(dedupeTasks([base, { ...base, line: 11 }]).length, 2);
+  const agent = { path: "", line: 0, text: "x", date: "2026-12-01", checked: false, depth: 0, memoId: "m1" };
+  assert.equal(dedupeTasks([agent, { ...agent }]).length, 1);
+});
+
+test("导出：默认脱敏时 folderWords 的目录名也要哈希", () => {
+  const store = fakeStore();
+  store.data.days["2026-11-19"].folderWords = { "私人/项目A": 120 };
+  const redacted = buildExportJson(store, DEFAULT_EXPORT_OPTIONS);
+  assert.ok(!redacted.includes("私人/项目A"));
+  assert.match(redacted, /path:[0-9a-f]{10}/);
+  const included = buildExportJson(store, { ...DEFAULT_EXPORT_OPTIONS, includePaths: true });
+  assert.ok(included.includes("私人/项目A"));
 });
 
 test("parseTodoItems：父事项 + 数字编号列表拆成父子待办", () => {
@@ -401,6 +422,15 @@ test("#todo 样例：日期 / 时间 / 父子编号一次解析", () => {
   assert.deepEqual(parseTodoItems(parsed!.content), {
     parent: "功能A", items: ["设计", "实现", "测试"],
   });
+});
+
+test("parseTodoPrefix：非法时间忽略，晚上 12 点按 00:00", () => {
+  const bad = parseTodoPrefix("#todo 明天 25:99 开会");
+  assert.equal(bad?.invalidTime, true);
+  assert.equal(bad?.time, "");
+  assert.equal(bad?.content, "开会");
+  assert.equal(parseTodoPrefix("#todo 晚上12点 休息")?.time, "00:00");
+  assert.equal(parseTodoPrefix("#todo 15:30 开会")?.time, "15:30");
 });
 
 test("#todo 多行样例：父项独占一行 + 项目符号子项端到端解析", () => {
@@ -741,10 +771,11 @@ test("lint-i18n：模板字符串静态中文算违规，插值内 t() 不误报
   assert.equal(findViolations('el.createDiv({ text: `Sediment ${v} · ${t("数据只留在本地")}` });').length, 0);
 });
 
-test("lint-i18n：?? 回退字面量与 cls 中文算违规；attr/placeholder 不在扫描范围", () => {
+test("lint-i18n：?? 回退字面量、cls 与 setPlaceholder 中文算违规；attr/placeholder 属性不在扫描范围", () => {
   assert.equal(findViolations('el.createEl("button", { text: label ?? "采用备份" });').length, 1);
   assert.equal(findViolations('el.createDiv({ cls: "中文类名" });').length, 1);
-  // 范围控制（宁缺毋滥）：title/placeholder 等参数不在 text/cls 扫描口径内。
+  assert.equal(findViolations('text.setPlaceholder("中文占位");').length, 1);
+  // 范围控制（宁缺毋滥）：title/placeholder 等属性参数不在 text/cls 扫描口径内。
   assert.equal(findViolations('el.createDiv({ attr: { title: "中文提示" } });').length, 0);
   assert.equal(findViolations('el.createEl("input", { placeholder: "中文占位" });').length, 0);
 });

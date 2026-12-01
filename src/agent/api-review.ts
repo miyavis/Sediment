@@ -45,6 +45,7 @@ export const reviewMethods: ReviewMethods = {
     const ENTRY_KINDS = new Set([
       "memo", "task_snapshot", "task_complete", "delegate_task", "snapshot_tasks",
       "claim_agent_task", "complete_agent_task", "agent_task_claim", "agent_task_complete",
+      "revert_agent_change",
     ]);
     const expectAbsent = before === "" && !ENTRY_KINDS.has(kind);
     // 先把调用标记为挂起，再加待审项：addPendingWrite 会触发界面软刷新，
@@ -183,6 +184,8 @@ export const reviewMethods: ReviewMethods = {
       // 否则 vault modify 事件会把它们误标 stale（「目标内容被修改」）。
       if (appliedHash) {
         await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
+          // 整篇写入的 after 是独立内容，不依赖 before，保留原预览即可。
+          if (sibling.request.kind === "write_note") return sibling.after;
           if (sibling.request.kind !== "patch_note") return null;
           const input = sibling.request.args.input;
           if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -211,6 +214,32 @@ export const reviewMethods: ReviewMethods = {
     this: AgentApi,
     ids: string[]
   ): Promise<{ approved: string[]; failed: Array<{ id: string; error: string }> }> {
+    // 预检：按 ids 顺序在内存里模拟叠加一次，任一锚点失效就整体拒绝，
+    // 避免逐条落盘后停在中间态、与「全部采纳后内容」预览不一致。
+    const simulated = new Map<string, string>();
+    for (const id of ids) {
+      const record = this.getPendingWrite(id);
+      if (!record) continue;
+      let text = simulated.get(record.path);
+      if (text === undefined) {
+        const file = this.vault.getAbstractFileByPath(record.path);
+        text = file instanceof TFile ? await this.vault.read(file) : "";
+      }
+      if (record.request.kind === "write_note") {
+        if (typeof record.after === "string") text = record.after;
+      } else if (record.request.kind === "patch_note") {
+        const input = record.request.args.input;
+        if (!input || typeof input !== "object" || Array.isArray(input)) {
+          throw new ApiError("INVALID_PENDING", t("待审写入参数损坏，请驳回后让 Agent 重发"), 400);
+        }
+        const preview = applyPatchToText(text, input as PatchInput);
+        if (!preview.ok) {
+          throw new ApiError("PATCH_ANCHOR", t("同源批量中存在锚点已变化的补丁，请逐条检查后重试"), 409);
+        }
+        text = preview.result;
+      }
+      simulated.set(record.path, text);
+    }
     const approved: string[] = [];
     const failed: Array<{ id: string; error: string }> = [];
     for (const id of ids) {
@@ -228,6 +257,11 @@ export const reviewMethods: ReviewMethods = {
 
   /** 驳回：丢弃挂起请求（不落盘），永久记一条 rejected 决定到审计时间线。 */
   rejectPendingWrite(this: AgentApi, id: string): { ok: true; path: string } {
+    // 采纳正在 replay 落盘时不能驳回：否则记录被移除但采纳仍会写入，
+    // 时间线同时出现 rejected 决定与实际落盘内容。
+    if (this.approving.has(id)) {
+      throw new ApiError("PENDING_IN_FLIGHT", t("该待审写入正在采纳中，请稍候"), 409);
+    }
     const removed = this.plugin.store.removePendingWrite(id);
     if (!removed) throw new ApiError("NOT_FOUND", tf("待审写入不存在：{id}", { id }), 404);
     this.settlePendingCall(removed, false);
@@ -267,6 +301,7 @@ export const reviewMethods: ReviewMethods = {
         break;
       case "add_knowledge":
         result = await this.addKnowledge(
+          // 防冒充：提案身份优先，忽略 input 里自报的 agent。
           { ...proposal.args.input, agent: proposal.agent },
           false,
           meta
@@ -344,6 +379,9 @@ export const reviewMethods: ReviewMethods = {
         return;
       case "complete_agent_task":
         await this.completeAgentTask(str(args.id), args.resultPath ? str(args.resultPath) : undefined, false, meta);
+        return;
+      case "revert_agent_change":
+        await this.revertAgentChange(str(args.id), meta);
         return;
       default:
         throw new ApiError("INVALID_PENDING", tf("未知的待审写入类型：{kind}", { kind: request.kind }), 400);

@@ -2147,7 +2147,8 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
 }
 
 .sd-memo-card:hover .sd-memo-actions,
-.sd-draft-card:hover .sd-memo-actions {
+.sd-draft-card:hover .sd-memo-actions,
+.sd-memo-actions:focus-within {
   opacity: 1;
 }
 
@@ -2281,9 +2282,9 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
 }
 
 .sd-diff-modes button.is-active {
-  color: var(--text-on-accent);
-  background: var(--interactive-accent);
-  border-color: var(--interactive-accent);
+  color: var(--text-normal);
+  background: var(--sd-accent-soft, var(--interactive-accent));
+  border-color: var(--sd-accent-strong, var(--interactive-accent));
 }
 
 .sd-diff-grid {
@@ -2431,8 +2432,9 @@ button.sd-task-open:not(.clickable-icon):hover {
 }
 
 .sd-subnav button.is-active {
-  color: var(--text-on-accent);
-  background: var(--interactive-accent);
+  color: var(--text-normal);
+  background: var(--sd-accent-soft, var(--interactive-accent));
+  border-color: var(--sd-accent-strong, var(--interactive-accent));
 }
 
 .sd-insight-content {
@@ -2456,9 +2458,9 @@ button.sd-task-open:not(.clickable-icon):hover {
 }
 
 .sd-trend-tabs button.is-active {
-  color: var(--text-on-accent);
-  background: var(--interactive-accent);
-  border-color: var(--interactive-accent);
+  color: var(--text-normal);
+  background: var(--sd-accent-soft, var(--interactive-accent));
+  border-color: var(--sd-accent-strong, var(--interactive-accent));
 }
 
 .sd-folder-list {
@@ -2819,6 +2821,12 @@ button.sd-task-open:not(.clickable-icon):hover {
 .sd-memo-view :focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
+}
+
+.sd-heatmap .sd-cell.is-selected {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+  z-index: 1;
 }
 
 .sd-heatmap .sd-cell:focus-visible {

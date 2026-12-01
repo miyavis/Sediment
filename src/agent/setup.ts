@@ -283,7 +283,7 @@ export function configureAgent(plugin: SedimentPlugin, target: AgentTarget): voi
     root.sediment = buildEntry(plugin, target, bridge);
     data[target.rootKey] = root;
   }
-  writeTextFile(`${target.configPath}.bak`, raw, "utf8");
+  writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
   restrictFilePermissions(`${target.configPath}.bak`);
   writeTextFileAtomic(target.configPath, JSON.stringify(data, null, 2), "utf8");
   restrictFilePermissions(target.configPath);

@@ -429,6 +429,13 @@ test("getActiveContext：白名单外与禁访标签笔记不得泄露正文", (
   assert.equal(tagged.getActiveContext().file, null);
 });
 
+test("只读接口：禁止标签笔记不得经元数据 / 图谱接口泄露", async () => {
+  const ctx = fakeConfirmPlugin({ deniedTags: "secret" }, { "笔记/secret.md": "#secret\n" });
+  ctx.plugin.app.metadataCache.getFileCache = () => ({ tags: [{ tag: "#secret" }], frontmatter: {} });
+  await assert.rejects(() => ctx.api.getNoteMetadata("笔记/secret.md"), /禁止访问的标签/);
+  assert.throws(() => ctx.api.getGraphNeighbors("笔记/secret.md"), /禁止访问的标签/);
+});
+
 test("写路径：目标文件带禁止标签时 assertPathAllowed 拒绝（A3）", () => {
   // obsidian.d.ts 声明 TFile 无参构造；测试桩接受 path，运行时 instanceof 需要真实桩类。
   const file = new (TFile as unknown as new (path: string) => TFile)("笔记/secret.md");
@@ -951,11 +958,35 @@ test("多待办：最后一个子项完成时父项自动勾选，无需再点�
     return current;
   };
   const first = await ctx.tasks.complete("daily/2026-11-30.md", 2, "设计");
-  assert.equal(first.parentLine, undefined, "还有子项未完成时不勾父项");
+  assert.deepEqual(first.parentLines, [], "还有子项未完成时不勾父项");
   assert.match(current, /- \[ \] 功能A/);
   const last = await ctx.tasks.complete("daily/2026-11-30.md", 3, "实现");
-  assert.equal(last.parentLine, 1, "最后一个子项完成时返回父项行号");
+  assert.deepEqual(last.parentLines, [1], "最后一个子项完成时返回父项行号");
   assert.match(current, /- \[x\] 功能A/);
+});
+
+test("多待办：三级清单逐级向上自动勾选", async () => {
+  const md = "- [ ] 顶层\n\t- [ ] 子\n\t\t- [ ] 孙\n";
+  const ctx = fakeConfirmPlugin({}, { "daily/2026-11-30.md": md });
+  let current = md;
+  ctx.plugin.app.vault.process = async (_f: unknown, fn: (data: string) => string) => {
+    current = fn(current);
+    return current;
+  };
+  const result = await ctx.tasks.complete("daily/2026-11-30.md", 3, "孙");
+  assert.deepEqual(result.parentLines, [2, 1], "子项和顶层都应自动勾选");
+  assert.match(current, /- \[x\] 顶层/);
+  assert.match(current, /- \[x\] 子/);
+});
+
+test("待办扫描：同一文件被重复列举时不产生重复任务行", async () => {
+  const today = dateKey(new Date());
+  const path = `Sediment/daily/${today}.md`;
+  const ctx = fakeConfirmPlugin({}, { [path]: "- [ ] 13:00 · L4打标信息补充\n" });
+  const original = ctx.plugin.app.vault.getMarkdownFiles;
+  ctx.plugin.app.vault.getMarkdownFiles = () => [...original(), ...original()];
+  const groups = await ctx.tasks.listGrouped();
+  assert.deepEqual(groups.today.map((item) => item.line), [1]);
 });
 
 test("待办来源：只扫日记与 #task 笔记，模板和知识笔记验收清单不进入待办", async () => {

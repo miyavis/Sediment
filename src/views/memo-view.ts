@@ -545,8 +545,9 @@ export class MemoView extends ItemView {
     for (const file of files) {
       let category = t("工作日志");
       if (knowledgeFolder && file.path.startsWith(`${knowledgeFolder}/`)) {
-        const parts = file.path.split("/");
-        category = parts.length > 1 ? parts[1] : t("未分类");
+        // 相对知识目录取第一段，避免默认两级目录恒为 "knowledge"。
+        const relative = file.path.slice(knowledgeFolder.length + 1);
+        category = relative.split("/")[0] || t("未分类");
       }
       const group = groups.get(category) ?? [];
       group.push(file);

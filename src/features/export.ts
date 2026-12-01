@@ -4,6 +4,7 @@ import { contentHash } from "../utils/hash";
 import { dateKey } from "../utils/dates";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
 import type { Vault } from "obsidian";
+import type { DayRecord } from "../types";
 
 export interface ExportOptions {
   /** true = 审计包（变更时间线），false = 每日指标/数据快照 */
@@ -75,6 +76,24 @@ export function buildExportJson(store: Store, options: ExportOptions): string {
     tags: log.tags,
     ...(options.includePaths ? { files: log.files } : {}),
   }));
+  // folderWords 的键是 vault 目录名：默认脱敏时不能原样导出，否则
+  // “paths: removed” 声明与实际内容不符。用与审计导出一致的短哈希代替。
+  const days: Record<string, DayRecord> = options.includePaths
+    ? store.data.days
+    : Object.fromEntries(
+        Object.entries(store.data.days).map(([key, day]) => [
+          key,
+          {
+            ...day,
+            folderWords: Object.fromEntries(
+              Object.entries(day.folderWords ?? {}).map(([folder, words]) => [
+                `path:${contentHash(folder).slice(0, 10)}`,
+                words,
+              ])
+            ),
+          },
+        ])
+      );
   const payload = {
     exportedAt: new Date().toISOString(),
     plugin: "sediment",
@@ -83,7 +102,7 @@ export function buildExportJson(store: Store, options: ExportOptions): string {
       paths: options.includePaths ? "included" : "removed",
       secrets: "never-exported",
     },
-    days: store.data.days,
+    days,
     memos,
     workLogs,
     focusSessions: store.data.focusSessions ?? [],

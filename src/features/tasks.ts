@@ -23,6 +23,8 @@ export interface TaskItem {
 /** 待办读源的访问约束：Agent 调用面传入谓词过滤越权路径，人用 UI 不传即不过滤。 */
 export interface TaskReadOptions {
   accessible?: (path: string) => boolean;
+  /** 注入"今天"口径，供 snapshot 与门禁校验使用同一时刻 */
+  date?: Date;
 }
 
 const CHECKBOX = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
@@ -30,6 +32,14 @@ const CHECKBOX = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
 const TASK_TAG = /(^|\s)#(task|todo)\b/i;
 /** 模板里的“检查清单/完成标准”是占位内容，永远不当成待办。 */
 const TEMPLATE_FOLDER = /(^|\/)[Tt]emplates\//;
+
+/** 只按列表符号之前的缩进算层级；符号后的空格不属于缩进。 */
+function checkboxDepth(prefix: string): number {
+  const indent = prefix.replace(/[-*+]\s+$/, "");
+  return Math.floor(
+    [...indent].reduce((n, ch) => n + (ch === "\t" ? 4 : 1), 0) / 4
+  );
+}
 
 function inFolder(path: string, folder: string): boolean {
   if (!folder) return /^[^/]*\d{4}-\d{2}-\d{2}[^/]*\.md$/.test(path);
@@ -56,9 +66,7 @@ export function scanCheckboxLines(data: string): CheckboxLine[] {
   data.split("\n").forEach((raw, index) => {
     const match = raw.match(CHECKBOX);
     if (!match) return;
-    const depth = Math.floor(
-      match[1].split("").reduce((n, ch) => n + (ch === "\t" ? 4 : 1), 0) / 4
-    );
+    const depth = checkboxDepth(match[1]);
     result.push({
       line: index + 1,
       depth,
@@ -163,8 +171,7 @@ export class TaskManager {
           const match = lines[index].match(CHECKBOX);
           if (!match) continue;
           // 缩进层级：Tab 或每 4 个空格算一级（Obsidian 原生列表缩进）。
-          const prefix = match[1];
-          const depth = prefix.split("").reduce((n, ch) => n + (ch === "\t" ? 4 : 1), 0) / 4 | 0;
+          const depth = checkboxDepth(match[1]);
           items.push({
             path: file.path,
             line: index + 1,
@@ -179,7 +186,15 @@ export class TaskManager {
       }
       result.push(...items);
     }
-    return result;
+    // 同一文件 + 行号只保留一条：元数据缓存滞后或同一文件被重复列举时，
+    // 看板会出现两条一模一样的任务（都显示同一个 L 行号）。
+    const seen = new Set<string>();
+    return result.filter((item) => {
+      const key = `${item.path}:${item.line}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
 
   /** 今日/遗留/未来/未安排/Agent 五组一次扫描完成（今日页渲染专用）。
@@ -207,7 +222,7 @@ export class TaskManager {
   async list(scope: "today" | "overdue" | "all" | "agent" = "all", opts: TaskReadOptions = {}): Promise<TaskItem[]> {
     if (scope === "agent") return this.agentTasks();
     const all = await this.scanFileTasks(opts);
-    const today = dateKey(new Date());
+    const today = dateKey(opts.date ?? new Date());
     if (scope === "today") return all.filter((task) => task.date === today);
     if (scope === "overdue") return all.filter((task) => !task.checked && task.date < today);
     return all;
@@ -217,11 +232,11 @@ export class TaskManager {
    * 勾选待办。expectedText 来自扫描结果：落盘前复验该行，避免行号漂移勾错行/假成功。
    * 子项全部完成时，同一 vault.process 内自动勾选父项；返回父项行号供 UI 就地更新。
    */
-  async complete(path: string, line: number, expectedText?: string): Promise<{ parentLine?: number }> {
+  async complete(path: string, line: number, expectedText?: string): Promise<{ parentLines: number[] }> {
     if (!Number.isInteger(line) || line < 1) throw new Error(t("行号必须为正整数"));
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) throw new Error(`笔记不存在：${path}`);
-    let parentLine: number | undefined;
+    const parentLines: number[] = [];
     await this.plugin.app.vault.process(file, (data) => {
       const lines = data.split("\n");
       const index = line - 1;
@@ -235,29 +250,34 @@ export class TaskManager {
       lines[index] = toggleCheckboxLine(target);
 
       const boxes = scanCheckboxLines(data);
-      const child = boxes.find((item) => item.line === line);
-      if (child && child.depth > 0) {
-        const parentNo = parentCheckboxLine(boxes, line);
-        if (parentNo !== null) {
-          const parentIndex = boxes.findIndex((item) => item.line === parentNo);
-          const parentDepth = boxes[parentIndex].depth;
-          const children: CheckboxLine[] = [];
-          for (let i = parentIndex + 1; i < boxes.length; i += 1) {
-            if (boxes[i].depth <= parentDepth) break;
-            children.push(boxes[i]);
-          }
-          const allDone = children.length > 0 && children.every(
-            (item) => item.line === line || item.checked
-          );
-          if (allDone && !boxes[parentIndex].checked) {
-            lines[parentNo - 1] = toggleCheckboxLine(lines[parentNo - 1]);
-            parentLine = parentNo;
-          }
+      const checked = new Map(boxes.map((item) => [item.line, item.checked] as const));
+      checked.set(line, true);
+      let currentLine = line;
+      // 自底向上逐级回溯：子项全完成时勾父项，父项全完成时继续勾祖父项。
+      for (;;) {
+        const parentNo = parentCheckboxLine(boxes, currentLine);
+        if (parentNo === null) break;
+        const parentIndex = boxes.findIndex((item) => item.line === parentNo);
+        const parentDepth = boxes[parentIndex].depth;
+        const children: CheckboxLine[] = [];
+        for (let i = parentIndex + 1; i < boxes.length; i += 1) {
+          if (boxes[i].depth <= parentDepth) break;
+          children.push(boxes[i]);
         }
+        const allDone = children.length > 0 && children.every(
+          (item) => item.line === currentLine || checked.get(item.line) === true
+        );
+        if (!allDone) break;
+        if (!checked.get(parentNo)) {
+          lines[parentNo - 1] = toggleCheckboxLine(lines[parentNo - 1]);
+          parentLines.push(parentNo);
+        }
+        checked.set(parentNo, true);
+        currentLine = parentNo;
       }
       return lines.join("\n");
     });
-    return parentLine === undefined ? {} : { parentLine };
+    return { parentLines };
   }
 
   async delegate(path: string, line: number): Promise<string> {
@@ -273,7 +293,7 @@ export class TaskManager {
   }
 
   /** 按需把遗留待办写入当天日记，不默认执行。 */
-  async snapshot(opts: TaskReadOptions & { date?: Date } = {}): Promise<number> {
+  async snapshot(opts: TaskReadOptions = {}): Promise<number> {
     const overdue = (await this.list("overdue", opts)).filter((item) => !item.checked);
     if (overdue.length === 0) return 0;
 

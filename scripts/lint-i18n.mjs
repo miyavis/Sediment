@@ -201,7 +201,7 @@ export function findViolations(source, file = "<source>") {
   const lines = source.split("\n");
   const strippedLines = stripped.split("\n");
   const violations = [];
-  const callRe = /\b(?:create(?:El|Div|Span)|setText|setName|setDesc|Notice)\s*\(/g;
+  const callRe = /\b(?:create(?:El|Div|Span)|setText|setName|setDesc|setPlaceholder|Notice)\s*\(/g;
   let match;
   while ((match = callRe.exec(stripped)) !== null) {
     const isPropSink = /\bcreate(?:El|Div|Span)\s*\(/.test(match[0]);
