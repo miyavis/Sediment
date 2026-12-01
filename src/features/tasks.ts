@@ -90,7 +90,7 @@ export function parentCheckboxLine(boxes: CheckboxLine[], childLine: number): nu
 /** 扫描 vault 里的 Obsidian 原生待办，不另存一份数据。 */
 export class TaskManager {
   /** 按路径 + mtime 缓存扫描结果：同一页签多次 list/listGrouped 不再重复 cachedRead。 */
-  private scanCache = new Map<string, { mtime: number; items: TaskItem[] }>();
+  private scanCache = new Map<string, { mtime: number; size: number; items: TaskItem[] }>();
 
   constructor(private plugin: SedimentPlugin) {}
 
@@ -153,8 +153,9 @@ export class TaskManager {
     const result: TaskItem[] = [];
     for (const file of this.plugin.app.vault.getMarkdownFiles()) {
       if (opts.accessible && !opts.accessible(file.path)) continue;
-      let items = this.scanCache.get(file.path)?.items;
-      if (!items || this.scanCache.get(file.path)?.mtime !== file.stat.mtime) {
+      const cacheEntry = this.scanCache.get(file.path);
+      let items = cacheEntry?.items;
+      if (!cacheEntry || !items || cacheEntry.mtime !== file.stat.mtime || cacheEntry.size !== file.stat.size) {
         if (!this.mayContainTasks(file.path, dailyFolder)) {
           this.scanCache.delete(file.path);
           continue;
@@ -182,7 +183,7 @@ export class TaskManager {
             depth,
           });
         }
-        this.scanCache.set(file.path, { mtime: file.stat.mtime, items });
+        this.scanCache.set(file.path, { mtime: file.stat.mtime, size: file.stat.size, items });
       }
       result.push(...items);
     }
@@ -223,7 +224,7 @@ export class TaskManager {
     if (scope === "agent") return this.agentTasks();
     const all = await this.scanFileTasks(opts);
     const today = dateKey(opts.date ?? new Date());
-    if (scope === "today") return all.filter((task) => task.date === today);
+    if (scope === "today") return all.filter((task) => !task.checked && task.date === today);
     if (scope === "overdue") return all.filter((task) => !task.checked && task.date < today);
     return all;
   }

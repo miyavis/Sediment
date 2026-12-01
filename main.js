@@ -224,6 +224,8 @@ var EN = {
   "\u6062\u590D\u526F\u672C\u521B\u5EFA\u5931\u8D25": "Failed to create a recovery copy",
   "\u6570\u636E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u78C1\u76D8\u7A7A\u95F4\u6216\u6587\u4EF6\u6743\u9650": "Failed to save data; check disk space or file permissions",
   "\u5907\u4EFD\u6587\u4EF6\u540D\u4E0D\u5408\u6CD5": "Invalid backup file name",
+  "\u5907\u4EFD\u76EE\u5F55\u4E0D\u5408\u6CD5\uFF1A\u4E0D\u5141\u8BB8 . \u6216 ..": "Invalid backup directory: . or .. not allowed",
+  "\u5907\u4EFD\u6587\u4EF6\u901A\u8FC7\u7B26\u53F7\u94FE\u63A5\u6307\u5411\u5E93\u5916\uFF0C\u7981\u6B62\u8BBF\u95EE": "Backup file symlink points outside vault, access denied",
   "\u5907\u4EFD\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u6E05\u7406\uFF1A{name}": "Backup missing or already cleaned up: {name}",
   "\u5907\u4EFD\u5185\u5BB9\u635F\u574F\uFF0C\u65E0\u6CD5\u6062\u590D\uFF1A{name}": "Backup content is corrupted and cannot be restored: {name}",
   // Task 10 第一轮加固：传输路 / 门禁 / 恢复语义 / UI 提示
@@ -1837,10 +1839,9 @@ var Tracker = class {
     const key = `${today}|${path}`;
     if (this.countedSessions.has(key)) return;
     this.countedSessions.add(key);
-    const list = (_a2 = this.store.data.editSessions[today]) != null ? _a2 : [];
-    if (!list.includes(path)) {
-      list.push(path);
-      this.store.data.editSessions[today] = list;
+    const existing = (_a2 = this.store.data.editSessions[today]) != null ? _a2 : [];
+    if (!existing.includes(path)) {
+      this.store.data.editSessions[today] = [...existing, path];
     }
     this.store.updateDay(this.store.todayKey(), (day) => {
       day.edits += 1;
@@ -2082,7 +2083,7 @@ var reviewMethods = {
   /** 把一次写入挂起为待审条目并返回给调用方；不落盘、不建目录、不写快照。 */
   holdForConfirm(tool, path, kind, args, before, after, meta = {}) {
     var _a2, _b;
-    const id = (_a2 = meta.id) != null ? _a2 : `pw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const id = (_a2 = meta.id) != null ? _a2 : `pw-${Date.now().toString(36)}-${Array.from(crypto.getRandomValues(new Uint8Array(4))).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
     const ENTRY_KINDS = /* @__PURE__ */ new Set([
       "memo",
       "task_snapshot",
@@ -2215,17 +2216,20 @@ var reviewMethods = {
         if (replayFailed) this.plugin.store.clearStaleExempt(siblings);
       }
       this.plugin.store.removePendingWrite(id);
-      if (appliedHash) {
-        await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
-          if (sibling.request.kind === "write_note") return sibling.after;
-          if (sibling.request.kind !== "patch_note") return null;
-          const input = sibling.request.args.input;
-          if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-          const preview = applyPatchToText(current, input);
-          return preview.ok ? preview.result : null;
-        });
+      try {
+        if (appliedHash) {
+          await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
+            if (sibling.request.kind === "write_note") return sibling.after;
+            if (sibling.request.kind !== "patch_note") return null;
+            const input = sibling.request.args.input;
+            if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+            const preview = applyPatchToText(current, input);
+            return preview.ok ? preview.result : null;
+          });
+        }
+      } finally {
+        this.plugin.store.clearStaleExempt(siblings);
       }
-      this.plugin.store.clearStaleExempt(siblings);
       this.settlePendingCall(record, true);
       (_c = (_b = this.plugin.store).recordWriteDecision) == null ? void 0 : _c.call(_b, record, "approved", record.source === "bridge" ? "user_approved" : void 0);
       if (record.source === "bridge") {
@@ -2967,13 +2971,13 @@ var TaskManager = class {
   }
   /** 单次全库扫描：拿到所有原生复选框，后续按作用域分组，避免同一页签重复读库。 */
   async scanFileTasks(opts) {
-    var _a2, _b;
     const dailyFolder = normalizeFolder(this.plugin.store.settings.dailyNoteFolder);
     const result = [];
     for (const file of this.plugin.app.vault.getMarkdownFiles()) {
       if (opts.accessible && !opts.accessible(file.path)) continue;
-      let items = (_a2 = this.scanCache.get(file.path)) == null ? void 0 : _a2.items;
-      if (!items || ((_b = this.scanCache.get(file.path)) == null ? void 0 : _b.mtime) !== file.stat.mtime) {
+      const cacheEntry = this.scanCache.get(file.path);
+      let items = cacheEntry == null ? void 0 : cacheEntry.items;
+      if (!cacheEntry || !items || cacheEntry.mtime !== file.stat.mtime || cacheEntry.size !== file.stat.size) {
         if (!this.mayContainTasks(file.path, dailyFolder)) {
           this.scanCache.delete(file.path);
           continue;
@@ -3000,7 +3004,7 @@ var TaskManager = class {
             depth
           });
         }
-        this.scanCache.set(file.path, { mtime: file.stat.mtime, items });
+        this.scanCache.set(file.path, { mtime: file.stat.mtime, size: file.stat.size, items });
       }
       result.push(...items);
     }
@@ -3032,7 +3036,7 @@ var TaskManager = class {
     if (scope === "agent") return this.agentTasks();
     const all = await this.scanFileTasks(opts);
     const today = dateKey((_a2 = opts.date) != null ? _a2 : /* @__PURE__ */ new Date());
-    if (scope === "today") return all.filter((task) => task.date === today);
+    if (scope === "today") return all.filter((task) => !task.checked && task.date === today);
     if (scope === "overdue") return all.filter((task) => !task.checked && task.date < today);
     return all;
   }
@@ -3823,7 +3827,7 @@ function redactAuditPath(path) {
 }
 function redactSecrets(text, secrets) {
   let result = String(text != null ? text : "");
-  for (const secret of secrets.filter((item) => item && item.length >= 4)) {
+  for (const secret of secrets.filter((item) => item && item.length > 0)) {
     result = result.split(secret).join("[REDACTED]");
   }
   return result;
@@ -3842,6 +3846,11 @@ var AgentServer = class {
     this.running = null;
     /** 配置变更串行链：防快速连续改端口/开关时并发 listen → EADDRINUSE。 */
     this.settingsChain = Promise.resolve();
+    /** 鉴权失败限速：连续失败次数与锁定截止时间。 */
+    this.authFailCount = 0;
+    this.authFailLockUntil = 0;
+    this.AUTH_FAIL_MAX = 5;
+    this.AUTH_FAIL_LOCK_MS = 6e4;
   }
   applySettings() {
     const next = this.settingsChain.then(() => this.performApplySettings());
@@ -3936,7 +3945,7 @@ var AgentServer = class {
     return parsed;
   }
   async handle(request, response) {
-    var _a2, _b, _c, _d, _e, _f;
+    var _a2, _b, _c, _d, _e;
     let failedCall = null;
     let statusCode = 200;
     const rawResponse = response;
@@ -3957,6 +3966,10 @@ var AgentServer = class {
       this.json(response, 400, { error: t("\u975E\u6CD5\u7684\u8BF7\u6C42 URL"), code: "INVALID_URL" });
       return;
     }
+    if (Date.now() < this.authFailLockUntil) {
+      this.json(response, 429, { error: "too many attempts", code: "RATE_LIMITED" });
+      return;
+    }
     if (!this.isLoopbackRequest(request)) {
       this.json(response, 403, { error: "forbidden host" });
       return;
@@ -3964,12 +3977,23 @@ var AgentServer = class {
     const supplied = String((_b = request.headers.authorization) != null ? _b : "").replace(/^Bearer\s+/i, "");
     const expected = this.plugin.store.settings.agentServerToken;
     if (!expected || !tokensMatch(supplied, expected)) {
-      this.plugin.store.logDiagnostic(
-        "security",
-        "\u672C\u5730 API \u9274\u6743\u5931\u8D25",
-        `source=${(_c = request.socket.remoteAddress) != null ? _c : "unknown"} path=${redactAuditPath(url.pathname)}`
-      );
-      if (request.method === "POST") (_d = request.resume) == null ? void 0 : _d.call(request);
+      this.authFailCount += 1;
+      if (this.authFailCount >= this.AUTH_FAIL_MAX) {
+        this.authFailLockUntil = Date.now() + this.AUTH_FAIL_LOCK_MS;
+        this.authFailCount = 0;
+        this.plugin.store.logDiagnostic(
+          "security",
+          "\u672C\u5730 API \u9274\u6743\u5931\u8D25\u6B21\u6570\u8FC7\u591A\uFF0C\u5DF2\u4E34\u65F6\u9501\u5B9A",
+          `lockUntilMs=${this.authFailLockUntil} path=${redactAuditPath(url.pathname)}`
+        );
+      } else {
+        this.plugin.store.logDiagnostic(
+          "security",
+          "\u672C\u5730 API \u9274\u6743\u5931\u8D25",
+          `path=${redactAuditPath(url.pathname)}`
+        );
+      }
+      if (request.method === "POST") (_c = request.resume) == null ? void 0 : _c.call(request);
       this.json(response, 401, { error: "unauthorized" });
       return;
     }
@@ -3989,7 +4013,7 @@ var AgentServer = class {
         }
         return parsed;
       };
-      const agent = str(query.get("agent"), "") || String((_e = request.headers["x-agent"]) != null ? _e : "");
+      const agent = str(query.get("agent"), "") || String((_d = request.headers["x-agent"]) != null ? _d : "");
       const loggedPath = (typeof body.path === "string" ? body.path : "") || str(query.get("path"), "") || (typeof body.snapshotId === "string" ? `snapshot:${body.snapshotId}` : "");
       const tool = `${request.method} ${url.pathname}`;
       const isWrite = request.method !== "GET" && request.method !== "HEAD";
@@ -4157,7 +4181,7 @@ var AgentServer = class {
             200,
             await api.updateFrontmatter(
               str(body.path),
-              (_f = body.updates) != null ? _f : {},
+              (_e = body.updates) != null ? _e : {},
               str(body.ifMatch) || void 0,
               false,
               writeMeta
@@ -4194,7 +4218,7 @@ var AgentServer = class {
         this.json(response, error.status, { error: error.message, code: error.code });
         return;
       }
-      logError(this.plugin.store, "\u672C\u5730 API \u8BF7\u6C42\u5904\u7406\u5931\u8D25", error);
+      logError(this.plugin.store, "\u672C\u5730 API \u8BF7\u6C42\u5904\u7406\u5931\u8D25", error instanceof Error ? error.message : String(error));
       this.json(response, 500, { error: sanitizeServerError(error), code: "INTERNAL" });
     }
   }
@@ -5207,7 +5231,7 @@ var Store = class {
       try {
         await this.plugin.saveData(this.data);
         const snapshotAtSave = JSON.parse(JSON.stringify(this.data));
-        void this.backupData(false, snapshotAtSave).catch((error) => {
+        await this.backupData(false, snapshotAtSave).catch((error) => {
           logError(this, "\u81EA\u52A8\u5907\u4EFD\u5931\u8D25", error);
         });
         return;
@@ -5236,6 +5260,9 @@ var Store = class {
     const now = Date.now();
     if (!force && now - this.lastBackupAt < 36e5) return 0;
     const folder = normalizeFolder(this.data.settings.backupFolder);
+    if (folder.split("/").some((part) => part === ".." || part === ".")) {
+      throw new Error(t("\u5907\u4EFD\u76EE\u5F55\u4E0D\u5408\u6CD5\uFF1A\u4E0D\u5141\u8BB8 . \u6216 .."));
+    }
     await ensureFolder(this.plugin.app.vault, folder);
     const date = /* @__PURE__ */ new Date();
     const stamp = `${dateKey(date)}-${String(date.getHours()).padStart(2, "0")}${String(date.getMinutes()).padStart(2, "0")}${String(date.getSeconds()).padStart(2, "0")}-${String(date.getMilliseconds()).padStart(3, "0")}-${Math.random().toString(36).slice(2, 6)}`;
@@ -5264,6 +5291,7 @@ var Store = class {
    * 文件名非法（含路径穿越）或备份损坏时抛错。
    */
   async restoreDataBackup(name) {
+    var _a2, _b;
     await this.waitForIdleIO();
     if (!/^data-[A-Za-z0-9._-]+\.json$/.test(name) || name.includes("..")) {
       throw new Error(t("\u5907\u4EFD\u6587\u4EF6\u540D\u4E0D\u5408\u6CD5"));
@@ -5272,6 +5300,16 @@ var Store = class {
     const path = folder ? `${folder}/${name}` : name;
     if (!this.plugin.app.vault.getAbstractFileByPath(path)) {
       throw new Error(tf("\u5907\u4EFD\u4E0D\u5B58\u5728\u6216\u5DF2\u88AB\u6E05\u7406\uFF1A{name}", { name }));
+    }
+    const adapter = this.plugin.app.vault.adapter;
+    const backupAbs = (_a2 = adapter.getFullPath) == null ? void 0 : _a2.call(adapter, folder != null ? folder : "");
+    const targetAbs = (_b = adapter.getFullPath) == null ? void 0 : _b.call(adapter, path);
+    if (backupAbs && targetAbs) {
+      const resolved = realPath(targetAbs);
+      const root = backupAbs.replace(/[\\/]+$/, "");
+      if (resolved !== root && !resolved.startsWith(`${root}/`) && !resolved.startsWith(`${root}\\`)) {
+        throw new Error(t("\u5907\u4EFD\u6587\u4EF6\u901A\u8FC7\u7B26\u53F7\u94FE\u63A5\u6307\u5411\u5E93\u5916\uFF0C\u7981\u6B62\u8BBF\u95EE"));
+      }
     }
     const content = await this.plugin.app.vault.adapter.read(path);
     let parsed;
@@ -5725,27 +5763,28 @@ var MemoManager = class {
     const file = existing instanceof import_obsidian14.TFile ? existing : await vault.create(path, `# ${date}
 
 `);
-    const content = await vault.read(file);
-    const stamp = time ? `${time} \xB7 ` : "";
-    const lines = group.parent ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `	- [ ] ${stamp}${s}`)] : items.map((s) => `- [ ] ${stamp}${s}`);
-    const block = lines.join("\n");
-    const heading = "## \u5F85\u529E";
-    const index = headingIndex(content, heading);
-    let next;
-    if (index >= 0) {
-      const lineEnd = content.indexOf("\n", index);
-      const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-      next = `${content.slice(0, insertAt)}${block}
+    await vault.process(file, (content) => {
+      const stamp = time ? `${time} \xB7 ` : "";
+      const lines = group.parent ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `	- [ ] ${stamp}${s}`)] : items.map((s) => `- [ ] ${stamp}${s}`);
+      const block = lines.join("\n");
+      const heading = "## \u5F85\u529E";
+      const index = headingIndex(content, heading);
+      let next;
+      if (index >= 0) {
+        const lineEnd = content.indexOf("\n", index);
+        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+        next = `${content.slice(0, insertAt)}${block}
 ${content.slice(insertAt)}`;
-    } else {
-      next = `${content.trimEnd()}
+      } else {
+        next = `${content.trimEnd()}
 
 ${heading}
 
 ${block}
 `;
-    }
-    await vault.modify(file, next);
+      }
+      return next;
+    });
     new import_obsidian14.Notice(t("\u5F85\u529E\u5DF2\u52A0\u5165\u65E5\u8BB0"));
     return true;
   }
@@ -5763,26 +5802,27 @@ ${block}
     const file = existing instanceof import_obsidian14.TFile ? existing : await vault.create(path, `# ${memo.date}
 
 `);
-    const content = await vault.read(file);
-    const heading = this.memoHeading();
-    const callout = `${this.calloutHeader(memo)}
+    await vault.process(file, (content) => {
+      const heading = this.memoHeading();
+      const callout = `${this.calloutHeader(memo)}
 ${memo.text.split("\n").map((line) => `> ${line}`).join("\n")}
 `;
-    const index = headingIndex(content, heading);
-    let next;
-    if (index >= 0) {
-      const lineEnd = content.indexOf("\n", index);
-      const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-      next = `${content.slice(0, insertAt)}
+      const index = headingIndex(content, heading);
+      let next;
+      if (index >= 0) {
+        const lineEnd = content.indexOf("\n", index);
+        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+        next = `${content.slice(0, insertAt)}
 ${callout}${content.slice(insertAt)}`;
-    } else {
-      next = `${content.trimEnd()}
+      } else {
+        next = `${content.trimEnd()}
 
 ${heading}
 
 ${callout}`;
-    }
-    await vault.modify(file, next);
+      }
+      return next;
+    });
   }
   calloutHeader(memo) {
     const tagStr = memo.tags.length ? ` ${memo.tags.map((tag) => `#${tag.replace(/^#/, "")}`).join(" ")}` : "";
@@ -5803,11 +5843,18 @@ ${callout}`;
     for (let i = 0; i < lines.length; i += 1) {
       if (lines[i].startsWith("> [!memo]") && lines[i].includes(anchor)) return rangeAt(i);
     }
-    const firstLine = `> ${(textOverride != null ? textOverride : memo.text).split("\n")[0]}`;
     const headerPrefix = `> [!memo] ${memo.time}`;
+    const memoLines = (textOverride != null ? textOverride : memo.text).split("\n");
     for (let i = 0; i < lines.length; i += 1) {
       if (!lines[i].startsWith(headerPrefix)) continue;
-      if (lines[i + 1] !== firstLine) continue;
+      let match = true;
+      for (let j = 0; j < memoLines.length; j += 1) {
+        if (lines[i + 1 + j] !== `> ${memoLines[j]}`) {
+          match = false;
+          break;
+        }
+      }
+      if (!match) continue;
       return rangeAt(i);
     }
     return null;
@@ -9333,7 +9380,7 @@ function renderPendingWrites(view, root) {
     return;
   }
   const page = pendingPage(pending.length, view.pendingShown);
-  view.pendingShown = Math.max(20, page.visible);
+  view.pendingShown = page.visible;
   const card = root.createDiv({ cls: "sd-card" });
   card.createDiv({ cls: "sd-card-title", text: tf("\u5F85\u5BA1\u5199\u5165 \xB7 {n}", { n: pending.length }) });
   card.createDiv({ cls: "sd-card-sub", text: t("\u300C\u786E\u8BA4\u540E\u5199\u5165\u300D\u6863\u4E0B\uFF0CAgent \u7684\u5199\u64CD\u4F5C\u6302\u8D77\u5728\u8FD9\u91CC\uFF0C\u91C7\u7EB3\u540E\u624D\u771F\u6B63\u843D\u76D8\uFF1B\u9A73\u56DE\u5219\u4E22\u5F03\u3002") });
@@ -11424,10 +11471,12 @@ var DashboardView = class extends import_obsidian29.ItemView {
       if (!task.path && task.memoId) {
         const memoId = task.memoId;
         const actions = row.createDiv({ cls: "sd-task-actions" });
-        actions.createEl("button", { text: t("\u8BA4\u9886") }).onclick = () => {
+        const claimBtn = actions.createEl("button", { text: t("\u8BA4\u9886") });
+        claimBtn.onclick = () => {
           void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
             new import_obsidian29.Notice(t("\u4EFB\u52A1\u5DF2\u8BA4\u9886"));
-            this.render();
+            row.addClass("is-claimed");
+            claimBtn.disabled = true;
           }).catch((error) => new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
         };
         const complete = actions.createEl("button", { text: t("\u5B8C\u6210") });
@@ -11440,7 +11489,7 @@ var DashboardView = class extends import_obsidian29.ItemView {
             }
             void this.plugin.agentApi.completeAgentTask(memoId, void 0, true).then(() => {
               new import_obsidian29.Notice(t("Agent \u5F85\u529E\u5DF2\u5B8C\u6210"));
-              this.render();
+              row.addClass("is-done");
             }).catch((error) => {
               complete.disabled = false;
               new import_obsidian29.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
@@ -11671,6 +11720,8 @@ var MemoView = class extends import_obsidian30.ItemView {
     this.filter = "";
     this.walkId = null;
     this.showArchived = false;
+    /** 知识区扫描缓存：避免每次 render() 都全库扫描 markdown 文件。key=limit，值={files, ts}。 */
+    this.knowledgeScanCache = /* @__PURE__ */ new Map();
   }
   getViewType() {
     return MEMO_VIEW_TYPE;
@@ -11814,7 +11865,8 @@ ${area.value}`;
         area.value = "";
         tagInput.value = "";
         this.walkId = memo.id;
-        this.render();
+        this.renderList(root);
+        area.focus();
       }).catch((error) => {
         new import_obsidian30.Notice(tf("\u901F\u8BB0\u5199\u5165\u5931\u8D25\uFF1A{error}", {
           error: error instanceof Error ? error.message : String(error)
@@ -12129,7 +12181,15 @@ ${area.value}`;
     (_a2 = root.querySelector(".sd-knowledge")) == null ? void 0 : _a2.remove();
     const settings = this.plugin.store.settings;
     const folders = [normalizeFolder(settings.knowledgeFolder), normalizeFolder(settings.workLogFolder)].filter((folder) => folder.length > 0);
-    const files = this.plugin.app.vault.getMarkdownFiles().filter((file) => folders.some((folder) => file.path.startsWith(`${folder}/`))).sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, limit);
+    const now = Date.now();
+    const cached = this.knowledgeScanCache.get(limit);
+    let files;
+    if (cached && now - cached.ts < 5e3) {
+      files = cached.files;
+    } else {
+      files = this.plugin.app.vault.getMarkdownFiles().filter((file) => folders.some((folder) => file.path.startsWith(`${folder}/`))).sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, limit);
+      this.knowledgeScanCache.set(limit, { files, ts: now });
+    }
     if (files.length === 0) {
       if (!compact) {
         root.createDiv({

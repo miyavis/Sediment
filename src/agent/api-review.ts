@@ -40,7 +40,7 @@ export const reviewMethods: ReviewMethods = {
     after: string,
     meta: WriteMeta = {}
   ): AgentPendingResult {
-    const id = meta.id ?? `pw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const id = meta.id ?? `pw-${Date.now().toString(36)}-${Array.from(crypto.getRandomValues(new Uint8Array(4))).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
     // 条目式写入（速记/工作日志/任务快照等）的 before 也为空串，不能当成「新建文件」。
     const ENTRY_KINDS = new Set([
       "memo", "task_snapshot", "task_complete", "delegate_task", "snapshot_tasks",
@@ -182,18 +182,22 @@ export const reviewMethods: ReviewMethods = {
       this.plugin.store.removePendingWrite(id);
       // 同源多条 patch 依次采纳：把其余同源项的基线推进到当前内容，
       // 否则 vault modify 事件会把它们误标 stale（「目标内容被修改」）。
-      if (appliedHash) {
-        await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
-          // 整篇写入的 after 是独立内容，不依赖 before，保留原预览即可。
-          if (sibling.request.kind === "write_note") return sibling.after;
-          if (sibling.request.kind !== "patch_note") return null;
-          const input = sibling.request.args.input;
-          if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-          const preview = applyPatchToText(current, input as PatchInput);
-          return preview.ok ? preview.result : null;
-        });
+      try {
+        if (appliedHash) {
+          await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
+            // 整篇写入的 after 是独立内容，不依赖 before，保留原预览即可。
+            if (sibling.request.kind === "write_note") return sibling.after;
+            if (sibling.request.kind !== "patch_note") return null;
+            const input = sibling.request.args.input;
+            if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+            const preview = applyPatchToText(current, input as PatchInput);
+            return preview.ok ? preview.result : null;
+          });
+        }
+      } finally {
+        // rebase 无论成功与否，都必须清理豁免，否则兄弟项永久豁免失效检测。
+        this.plugin.store.clearStaleExempt(siblings);
       }
-      this.plugin.store.clearStaleExempt(siblings);
       this.settlePendingCall(record, true);
       this.plugin.store.recordWriteDecision?.(record, "approved", record.source === "bridge" ? "user_approved" : undefined);
       if (record.source === "bridge") {

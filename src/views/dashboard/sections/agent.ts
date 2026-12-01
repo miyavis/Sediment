@@ -178,7 +178,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   }
   // 标题始终显示总数；默认只铺 20 条，剩余通过「再显示」按 20 递增，避免静默截断。
   const page = pendingPage(pending.length, view.pendingShown);
-  view.pendingShown = Math.max(20, page.visible);
+  view.pendingShown = page.visible;
   const card = root.createDiv({ cls: "sd-card" });
   card.createDiv({ cls: "sd-card-title", text: tf("待审写入 · {n}", { n: pending.length }) });
   card.createDiv({ cls: "sd-card-sub", text: t("「确认后写入」档下，Agent 的写操作挂起在这里，采纳后才真正落盘；驳回则丢弃。") });

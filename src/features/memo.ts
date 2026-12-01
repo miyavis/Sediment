@@ -244,24 +244,25 @@ export class MemoManager {
     const existing = vault.getAbstractFileByPath(path);
     const file: TFile =
       existing instanceof TFile ? existing : await vault.create(path, `# ${date}\n\n`);
-    const content = await vault.read(file);
-    const stamp = time ? `${time} · ` : "";
-    const lines = group.parent
-      ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `\t- [ ] ${stamp}${s}`)]
-      : items.map((s) => `- [ ] ${stamp}${s}`);
-    const block = lines.join("\n");
-    const heading = "## 待办";
-    const index = headingIndex(content, heading);
-    let next: string;
-    if (index >= 0) {
-      // 插到「## 待办」标题下一行（新的在前），与速记段落一致。
-      const lineEnd = content.indexOf("\n", index);
-      const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-      next = `${content.slice(0, insertAt)}${block}\n${content.slice(insertAt)}`;
-    } else {
-      next = `${content.trimEnd()}\n\n${heading}\n\n${block}\n`;
-    }
-    await vault.modify(file, next);
+    await vault.process(file, (content) => {
+      const stamp = time ? `${time} · ` : "";
+      const lines = group.parent
+        ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `\t- [ ] ${stamp}${s}`)]
+        : items.map((s) => `- [ ] ${stamp}${s}`);
+      const block = lines.join("\n");
+      const heading = "## 待办";
+      const index = headingIndex(content, heading);
+      let next: string;
+      if (index >= 0) {
+        // 插到「## 待办」标题下一行（新的在前），与速记段落一致。
+        const lineEnd = content.indexOf("\n", index);
+        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+        next = `${content.slice(0, insertAt)}${block}\n${content.slice(insertAt)}`;
+      } else {
+        next = `${content.trimEnd()}\n\n${heading}\n\n${block}\n`;
+      }
+      return next;
+    });
     new Notice(t("待办已加入日记"));
     return true;
   }
@@ -284,23 +285,24 @@ export class MemoManager {
         ? existing
         : await vault.create(path, `# ${memo.date}\n\n`);
 
-    const content = await vault.read(file);
-    const heading = this.memoHeading();
-    const callout = `${this.calloutHeader(memo)}\n${memo.text
-      .split("\n")
-      .map((line) => `> ${line}`)
-      .join("\n")}\n`;
+    await vault.process(file, (content) => {
+      const heading = this.memoHeading();
+      const callout = `${this.calloutHeader(memo)}\n${memo.text
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n")}\n`;
 
-    const index = headingIndex(content, heading);
-    let next: string;
-    if (index >= 0) {
-      const lineEnd = content.indexOf("\n", index);
-      const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-      next = `${content.slice(0, insertAt)}\n${callout}${content.slice(insertAt)}`;
-    } else {
-      next = `${content.trimEnd()}\n\n${heading}\n\n${callout}`;
-    }
-    await vault.modify(file, next);
+      const index = headingIndex(content, heading);
+      let next: string;
+      if (index >= 0) {
+        const lineEnd = content.indexOf("\n", index);
+        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+        next = `${content.slice(0, insertAt)}\n${callout}${content.slice(insertAt)}`;
+      } else {
+        next = `${content.trimEnd()}\n\n${heading}\n\n${callout}`;
+      }
+      return next;
+    });
   }
 
   private calloutHeader(memo: MemoRecord): string {
@@ -330,11 +332,19 @@ export class MemoManager {
     for (let i = 0; i < lines.length; i += 1) {
       if (lines[i].startsWith("> [!memo]") && lines[i].includes(anchor)) return rangeAt(i);
     }
-    const firstLine = `> ${(textOverride ?? memo.text).split("\n")[0]}`;
     const headerPrefix = `> [!memo] ${memo.time}`;
+    const memoLines = (textOverride ?? memo.text).split("\n");
     for (let i = 0; i < lines.length; i += 1) {
       if (!lines[i].startsWith(headerPrefix)) continue;
-      if (lines[i + 1] !== firstLine) continue;
+      // 回退匹配：比对整个 Callout 块（所有正文行），避免同一分钟多条速记首行相同时误伤相邻条目。
+      let match = true;
+      for (let j = 0; j < memoLines.length; j += 1) {
+        if (lines[i + 1 + j] !== `> ${memoLines[j]}`) {
+          match = false;
+          break;
+        }
+      }
+      if (!match) continue;
       return rangeAt(i);
     }
     return null;

@@ -32,7 +32,7 @@ export function redactAuditPath(path: string): string {
 /** 从文本中移除已知敏感串（令牌、密钥）。 */
 export function redactSecrets(text: string, secrets: string[]): string {
   let result = String(text ?? "");
-  for (const secret of secrets.filter((item) => item && item.length >= 4)) {
+  for (const secret of secrets.filter((item) => item && item.length > 0)) {
     result = result.split(secret).join("[REDACTED]");
   }
   return result;

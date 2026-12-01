@@ -1,4 +1,4 @@
-import { ItemView, Notice, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, TFile, type WorkspaceLeaf } from "obsidian";
 import { confirmAction } from "../ui/confirm-modal";
 import type { SedimentPlugin } from "../main";
 import { exportMemoCard } from "../features/embed";
@@ -19,6 +19,8 @@ export class MemoView extends ItemView {
   private filter = "";
   private walkId: string | null = null;
   private showArchived = false;
+  /** 知识区扫描缓存：避免每次 render() 都全库扫描 markdown 文件。key=limit，值={files, ts}。 */
+  private knowledgeScanCache = new Map<number, { files: TFile[]; ts: number }>();
 
   constructor(leaf: WorkspaceLeaf, private plugin: SedimentPlugin) {
     super(leaf);
@@ -179,7 +181,8 @@ export class MemoView extends ItemView {
         area.value = "";
         tagInput.value = "";
         this.walkId = memo.id;
-        this.render();
+        this.renderList(root);
+        area.focus();
       }).catch((error: unknown) => {
         new Notice(tf("速记写入失败：{error}", {
           error: error instanceof Error ? error.message : String(error),
@@ -525,11 +528,20 @@ export class MemoView extends ItemView {
     const settings = this.plugin.store.settings;
     const folders = [normalizeFolder(settings.knowledgeFolder), normalizeFolder(settings.workLogFolder)]
       .filter((folder) => folder.length > 0);
-    const files = this.plugin.app.vault
-      .getMarkdownFiles()
-      .filter((file) => folders.some((folder) => file.path.startsWith(`${folder}/`)))
-      .sort((a, b) => b.stat.mtime - a.stat.mtime)
-      .slice(0, limit);
+    // 缓存扫描结果：compact 模式下（renderAll 路径）每 5 秒复用一次，避免每次 render() 都全库扫描。
+    const now = Date.now();
+    const cached = this.knowledgeScanCache.get(limit);
+    let files: TFile[];
+    if (cached && now - cached.ts < 5_000) {
+      files = cached.files;
+    } else {
+      files = this.plugin.app.vault
+        .getMarkdownFiles()
+        .filter((file) => folders.some((folder) => file.path.startsWith(`${folder}/`)))
+        .sort((a, b) => b.stat.mtime - a.stat.mtime)
+        .slice(0, limit);
+      this.knowledgeScanCache.set(limit, { files, ts: now });
+    }
 
     if (files.length === 0) {
       if (!compact) {

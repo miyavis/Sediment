@@ -31,6 +31,11 @@ export class AgentServer {
   private running: { enabled: boolean; port: number; token: string } | null = null;
   /** 配置变更串行链：防快速连续改端口/开关时并发 listen → EADDRINUSE。 */
   private settingsChain: Promise<void> = Promise.resolve();
+  /** 鉴权失败限速：连续失败次数与锁定截止时间。 */
+  private authFailCount = 0;
+  private authFailLockUntil = 0;
+  private readonly AUTH_FAIL_MAX = 5;
+  private readonly AUTH_FAIL_LOCK_MS = 60_000;
 
   constructor(private plugin: SedimentPlugin) {}
 
@@ -168,6 +173,11 @@ export class AgentServer {
       this.json(response, 400, { error: t("非法的请求 URL"), code: "INVALID_URL" });
       return;
     }
+    // 鉴权失败限速：在锁定窗口内拒绝所有请求。
+    if (Date.now() < this.authFailLockUntil) {
+      this.json(response, 429, { error: "too many attempts", code: "RATE_LIMITED" });
+      return;
+    }
     // Host/Origin 校验：仅接受回环来源，挡住 DNS rebinding 与跨站脚本的探测（3.1）。
     if (!this.isLoopbackRequest(request)) {
       this.json(response, 403, { error: "forbidden host" });
@@ -177,11 +187,22 @@ export class AgentServer {
     const supplied = String(request.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
     const expected = this.plugin.store.settings.agentServerToken;
     if (!expected || !tokensMatch(supplied, expected)) {
-      this.plugin.store.logDiagnostic(
-        "security",
-        "本地 API 鉴权失败",
-        `source=${request.socket.remoteAddress ?? "unknown"} path=${redactAuditPath(url.pathname)}`
-      );
+      this.authFailCount += 1;
+      if (this.authFailCount >= this.AUTH_FAIL_MAX) {
+        this.authFailLockUntil = Date.now() + this.AUTH_FAIL_LOCK_MS;
+        this.authFailCount = 0;
+        this.plugin.store.logDiagnostic(
+          "security",
+          "本地 API 鉴权失败次数过多，已临时锁定",
+          `lockUntilMs=${this.authFailLockUntil} path=${redactAuditPath(url.pathname)}`
+        );
+      } else {
+        this.plugin.store.logDiagnostic(
+          "security",
+          "本地 API 鉴权失败",
+          `path=${redactAuditPath(url.pathname)}`
+        );
+      }
       // 排空 POST 请求体，避免 keep-alive 下未读数据堆积（3.2）。
       if (request.method === "POST") request.resume?.();
       this.json(response, 401, { error: "unauthorized" });
@@ -424,7 +445,7 @@ export class AgentServer {
         this.json(response, error.status, { error: error.message, code: error.code });
         return;
       }
-      logError(this.plugin.store, "本地 API 请求处理失败", error);
+      logError(this.plugin.store, "本地 API 请求处理失败", error instanceof Error ? error.message : String(error));
       this.json(response, 500, { error: sanitizeServerError(error), code: "INTERNAL" });
     }
   }

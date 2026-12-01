@@ -443,10 +443,13 @@ export class DashboardView extends ItemView {
       if (!task.path && task.memoId) {
         const memoId = task.memoId;
         const actions = row.createDiv({ cls: "sd-task-actions" });
-        actions.createEl("button", { text: t("认领") }).onclick = () => {
+        const claimBtn = actions.createEl("button", { text: t("认领") });
+        claimBtn.onclick = () => {
           void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
             new Notice(t("任务已认领"));
-            this.render();
+            // 就地标记已认领，不整页重建
+            row.addClass("is-claimed");
+            claimBtn.disabled = true;
           }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
         };
         const complete = actions.createEl("button", { text: t("完成") });
@@ -459,7 +462,7 @@ export class DashboardView extends ItemView {
             }
             void this.plugin.agentApi.completeAgentTask(memoId, undefined, true).then(() => {
               new Notice(t("Agent 待办已完成"));
-              this.render();
+              row.addClass("is-done");
             }).catch((error) => {
               complete.disabled = false;
               new Notice(error instanceof Error ? error.message : t("操作失败"));

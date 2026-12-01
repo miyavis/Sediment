@@ -24,6 +24,7 @@ import { redactSecrets } from "../agent/security";
 import { dateKey } from "../utils/dates";
 import { contentHash } from "../utils/hash";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
+import { fileExists, realPath } from "../utils/node";
 import { logError } from "../utils/log-error";
 
 /** 诊断日志保留上限：超出后丢弃最旧记录。诊断弹窗按此上限提示「还有更多」。 */
@@ -403,7 +404,8 @@ export class Store {
         await this.plugin.saveData(this.data);
         // 绑定保存点快照：必须立即深拷贝，否则 backupChain 排队期间原地写入会污染备份。
         const snapshotAtSave = JSON.parse(JSON.stringify(this.data)) as SedimentData;
-        void this.backupData(false, snapshotAtSave).catch((error) => {
+        // 备份与保存串行：await 完成后再返回，避免下次保存在备份尚未落地时开始。
+        await this.backupData(false, snapshotAtSave).catch((error) => {
           logError(this, "自动备份失败", error);
         });
         return;
@@ -434,6 +436,10 @@ export class Store {
     if (!force && now - this.lastBackupAt < 3_600_000) return 0;
 
     const folder = normalizeFolder(this.data.settings.backupFolder);
+    // 禁止路径穿越：备份目录不能包含 ".."，避免写入 Vault 外。
+    if (folder.split("/").some((part) => part === ".." || part === ".")) {
+      throw new Error(t("备份目录不合法：不允许 . 或 .."));
+    }
     await ensureFolder(this.plugin.app.vault, folder);
     const date = new Date();
     // 毫秒 + 随机后缀：并发/同分钟内多次备份不写同名文件，避免互相覆盖。
@@ -492,6 +498,17 @@ export class Store {
     const path = folder ? `${folder}/${name}` : name;
     if (!this.plugin.app.vault.getAbstractFileByPath(path)) {
       throw new Error(tf("备份不存在或已被清理：{name}", { name }));
+    }
+    // 软链校验：确认备份文件的真实路径仍在备份目录内，防止通过软链读取库外文件。
+    const adapter = this.plugin.app.vault.adapter as { getFullPath?: (path: string) => string };
+    const backupAbs = adapter.getFullPath?.(folder ?? "");
+    const targetAbs = adapter.getFullPath?.(path);
+    if (backupAbs && targetAbs) {
+      const resolved = realPath(targetAbs);
+      const root = backupAbs.replace(/[\\/]+$/, "");
+      if (resolved !== root && !resolved.startsWith(`${root}/`) && !resolved.startsWith(`${root}\\`)) {
+        throw new Error(t("备份文件通过符号链接指向库外，禁止访问"));
+      }
     }
     const content = await this.plugin.app.vault.adapter.read(path);
     let parsed: unknown;

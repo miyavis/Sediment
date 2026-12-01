@@ -391,10 +391,10 @@ export class Tracker {
     const key = `${today}|${path}`;
     if (this.countedSessions.has(key)) return;
     this.countedSessions.add(key);
-    const list = this.store.data.editSessions[today] ?? [];
-    if (!list.includes(path)) {
-      list.push(path);
-      this.store.data.editSessions[today] = list;
+    const existing = this.store.data.editSessions[today] ?? [];
+    if (!existing.includes(path)) {
+      // 不可变替换：避免并发编辑时对共享数组的竞争写入。
+      this.store.data.editSessions[today] = [...existing, path];
     }
     this.store.updateDay(this.store.todayKey(), (day) => {
       day.edits += 1;

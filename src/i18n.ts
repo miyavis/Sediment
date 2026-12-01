@@ -85,6 +85,8 @@ const EN: Record<string, string> = {
   "恢复副本创建失败": "Failed to create a recovery copy",
   "数据保存失败，请检查磁盘空间或文件权限": "Failed to save data; check disk space or file permissions",
   "备份文件名不合法": "Invalid backup file name",
+  "备份目录不合法：不允许 . 或 ..": "Invalid backup directory: . or .. not allowed",
+  "备份文件通过符号链接指向库外，禁止访问": "Backup file symlink points outside vault, access denied",
   "备份不存在或已被清理：{name}": "Backup missing or already cleaned up: {name}",
   "备份内容损坏，无法恢复：{name}": "Backup content is corrupted and cannot be restored: {name}",
   // Task 10 第一轮加固：传输路 / 门禁 / 恢复语义 / UI 提示
