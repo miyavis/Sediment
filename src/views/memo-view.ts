@@ -521,6 +521,7 @@ export class MemoView extends ItemView {
   }
 
   private renderKnowledge(root: HTMLElement, limit = 30, compact = false): void {
+    root.querySelector(".sd-knowledge")?.remove();
     const settings = this.plugin.store.settings;
     const folders = [normalizeFolder(settings.knowledgeFolder), normalizeFolder(settings.workLogFolder)]
       .filter((folder) => folder.length > 0);

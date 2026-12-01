@@ -12125,7 +12125,8 @@ ${area.value}`;
     }
   }
   renderKnowledge(root, limit = 30, compact = false) {
-    var _a2, _b, _c, _d, _e, _f;
+    var _a2, _b, _c, _d, _e, _f, _g;
+    (_a2 = root.querySelector(".sd-knowledge")) == null ? void 0 : _a2.remove();
     const settings = this.plugin.store.settings;
     const folders = [normalizeFolder(settings.knowledgeFolder), normalizeFolder(settings.workLogFolder)].filter((folder) => folder.length > 0);
     const files = this.plugin.app.vault.getMarkdownFiles().filter((file) => folders.some((folder) => file.path.startsWith(`${folder}/`))).sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, limit);
@@ -12146,7 +12147,7 @@ ${area.value}`;
         const relative = file.path.slice(knowledgeFolder.length + 1);
         category = relative.split("/")[0] || t("\u672A\u5206\u7C7B");
       }
-      const group = (_a2 = groups.get(category)) != null ? _a2 : [];
+      const group = (_b = groups.get(category)) != null ? _b : [];
       group.push(file);
       groups.set(category, group);
     }
@@ -12171,7 +12172,7 @@ ${area.value}`;
       head2.createSpan({ cls: "sd-category-count", text: String(items.length) });
       const list = section.createDiv({ cls: "sd-knowledge-list" });
       for (const file of items) {
-        const date = (_c = ((_b = file.basename.match(/^(\d{4}-\d{2}-\d{2})/)) != null ? _b : [])[1]) != null ? _c : "";
+        const date = (_d = ((_c = file.basename.match(/^(\d{4}-\d{2}-\d{2})/)) != null ? _c : [])[1]) != null ? _d : "";
         const display = file.basename.replace(/^\d{4}-\d{2}-\d{2}-/, "").replace(/^\d+-/, "");
         const title = display.length > 26 ? `${display.slice(0, 26)}\u2026` : display;
         const row = list.createDiv({ cls: "sd-knowledge-item" });
@@ -12182,11 +12183,11 @@ ${area.value}`;
         });
         button.onclick = () => void this.plugin.app.workspace.openLinkText(file.path, "", false);
         const cache = this.plugin.app.metadataCache.getFileCache(file);
-        const rawTags = (_d = frontmatterOf(cache)) == null ? void 0 : _d.tags;
+        const rawTags = (_e = frontmatterOf(cache)) == null ? void 0 : _e.tags;
         const tags = Array.isArray(rawTags) ? rawTags.slice(0, 3).map((tag) => `#${String(tag).replace(/^#/, "")}`) : [];
         row.createDiv({
           cls: "sd-knowledge-path",
-          text: [date, (_f = (_e = file.parent) == null ? void 0 : _e.path) != null ? _f : "", ...tags].filter(Boolean).join(" \xB7 ")
+          text: [date, (_g = (_f = file.parent) == null ? void 0 : _f.path) != null ? _g : "", ...tags].filter(Boolean).join(" \xB7 ")
         });
       }
     }
