@@ -89,7 +89,7 @@ settings:
 .sd-tab {
   padding: 4px 9px;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--text-normal);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
   border-radius: 6px;
@@ -101,9 +101,9 @@ settings:
 }
 
 .sd-tab.is-active {
-  color: var(--text-on-accent);
-  background: var(--interactive-accent);
-  border-color: var(--interactive-accent);
+  color: var(--text-normal);
+  background: var(--sd-accent-soft, var(--interactive-accent));
+  border-color: var(--sd-accent-strong, var(--interactive-accent));
 }
 
 /* Agent 页签待审徽章：复用 sd-audit-badge 的强调色语言；计数为 0 时不渲染。 */
@@ -119,8 +119,10 @@ settings:
 }
 
 .sd-tab.is-active .sd-tab-badge {
-  color: var(--text-on-accent);
-  background: color-mix(in srgb, var(--text-on-accent) 22%, transparent);
+  /* 浅色主题下 --text-on-accent 是白色，压在 accent-soft 浅紫底上几乎不可见；
+     跟随页签文字色（深色主题自动反色），底色用主色低透明混合与文字拉开对比。 */
+  color: var(--text-normal);
+  background: color-mix(in srgb, var(--interactive-accent) 20%, transparent);
 }
 
 /* 数据恢复卡的重操作警示（写入暂停 / 恢复副本失败相关提示）。 */
