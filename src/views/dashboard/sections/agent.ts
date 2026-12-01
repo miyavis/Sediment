@@ -10,7 +10,7 @@ import { summarizeAgentUsage } from "../../../data/agent-usage";
 import { localStamp } from "../../../utils/dates";
 import { frontmatterOf, normalizeFolder } from "../../../utils/vault";
 import { t, tf } from "../../../i18n";
-import { pendingChangeRows, reviewedChangeRows } from "../review-queue";
+import { pendingChangeRows, pendingPage, reviewedChangeRows } from "../review-queue";
 import { applyPatchToText, type PatchInput } from "../../../agent/api-patch";
 import type { DashboardView } from "../../dashboard-view";
 import { WORK_MODE_LABELS } from "../../../agent/work-mode";
@@ -137,6 +137,22 @@ async function rejectPendingBatch(view: DashboardView, ids: string[]): Promise<v
   view.render();
 }
 
+/** 驳回确认文案：单条带路径，同源批量带条数；两处 UI 共用，避免文案漂移。 */
+export function rejectConfirmMessage(count: number, path = ""): string {
+  return count > 1
+    ? tf("驳回这 {n} 条同源待审写入？目标文件不会被修改，Agent 可重新发起。", { n: count })
+    : tf("驳回「{path}」的待审写入？目标文件不会被修改，Agent 可重新发起。", { path });
+}
+
+/** 驳回前统一确认：单条与同源批量都走这里，避免一击丢弃待审写入。 */
+function confirmReject(view: DashboardView, ids: string[], path?: string): void {
+  void confirmAction(view.plugin.app, rejectConfirmMessage(ids.length, path), t("驳回")).then((ok) => {
+    if (!ok) return;
+    if (ids.length === 1) void rejectPendingWrite(view, ids[0]);
+    else void rejectPendingBatch(view, ids);
+  });
+}
+
 /** confirm 档挂起的 Agent 写入：预览走 DiffModal，采纳才真正落盘。 */
 export function renderPendingWrites(view: DashboardView, root: HTMLElement): void {
   const pending = view.plugin.store.data.pendingWrites ?? [];
@@ -158,6 +174,9 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     auditEmptyCard(root, t("待审写入"), t("暂无待审写入；「确认后写入」档下的写操作会挂起在这里。"));
     return;
   }
+  // 标题始终显示总数；默认只铺 20 条，剩余通过「再显示」按 20 递增，避免静默截断。
+  const page = pendingPage(pending.length, view.pendingShown);
+  view.pendingShown = Math.max(20, page.visible);
   const card = root.createDiv({ cls: "sd-card" });
   card.createDiv({ cls: "sd-card-title", text: tf("待审写入 · {n}", { n: pending.length }) });
   card.createDiv({ cls: "sd-card-sub", text: t("「确认后写入」档下，Agent 的写操作挂起在这里，采纳后才真正落盘；驳回则丢弃。") });
@@ -197,7 +216,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         `${item.path} · ${tf("合并预览：{n} 条同源写入依次采纳后的结果", { n: groupIds.length })}`,
         item.before,
         combined ?? item.after,
-        () => void rejectPendingBatch(view, groupIds),
+        () => confirmReject(view, groupIds, item.path),
         () => void approvePendingBatch(view, groupIds),
         {
           restore: t("全部驳回"),
@@ -227,7 +246,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         });
       };
       actions.createEl("button", { cls: "mod-cta", text: t("驳回") }).onclick = () =>
-        void rejectPendingWrite(view, item.id);
+        confirmReject(view, [item.id], item.path);
       return;
     }
     actions.createEl("button", { cls: "mod-cta", text: t("预览并审批") }).onclick = () => {
@@ -236,7 +255,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         `${item.path} · ${t("待审写入")}`,
         item.before,
         item.after,
-        () => void rejectPendingWrite(view, item.id),
+        () => confirmReject(view, [item.id], item.path),
         () => void approvePendingWrite(view, item.id),
         {
           restore: t("驳回丢弃"),
@@ -246,10 +265,10 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         }
       ).open();
     };
-    actions.createEl("button", { text: t("驳回") }).onclick = () => void rejectPendingWrite(view, item.id);
+    actions.createEl("button", { text: t("驳回") }).onclick = () => confirmReject(view, [item.id], item.path);
   };
 
-  for (const item of pending.slice(0, 20)) {
+  for (const item of pending.slice(0, page.visible)) {
     const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
     const ids = sourceGroups.get(groupKey) ?? [];
     const groupIds = ids.length >= 2 ? batchFor(item) ?? ids : ids;
@@ -282,10 +301,20 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         });
       };
       actions.createEl("button", { cls: "mod-cta", text: t("驳回") }).onclick = () =>
-        void rejectPendingWrite(view, item.id);
+        confirmReject(view, [item.id], item.path);
     } else {
       renderChangeRow(item);
     }
+  }
+  if (page.remaining > 0) {
+    const more = card.createEl("button", {
+      cls: "sd-task-more",
+      text: tf("再显示 {n} 条", { n: Math.min(20, page.remaining) }),
+    });
+    more.onclick = () => {
+      view.pendingShown = page.nextShown;
+      view.render();
+    };
   }
 }
 

@@ -41,6 +41,44 @@ export function toggleCheckboxLine(line: string): string {
   return line.replace(CHECKBOX, (_full, prefix: string, _state: string, text: string) => `${prefix}[x] ${text}`);
 }
 
+export interface CheckboxLine {
+  /** 1 起始行号 */
+  line: number;
+  /** Tab 或每 4 个空格一级 */
+  depth: number;
+  checked: boolean;
+  text: string;
+}
+
+/** 解析正文里所有复选框行，供父子任务自动完成判定复用。 */
+export function scanCheckboxLines(data: string): CheckboxLine[] {
+  const result: CheckboxLine[] = [];
+  data.split("\n").forEach((raw, index) => {
+    const match = raw.match(CHECKBOX);
+    if (!match) return;
+    const depth = Math.floor(
+      match[1].split("").reduce((n, ch) => n + (ch === "\t" ? 4 : 1), 0) / 4
+    );
+    result.push({
+      line: index + 1,
+      depth,
+      checked: match[2].toLowerCase() === "x",
+      text: match[3].trim(),
+    });
+  });
+  return result;
+}
+
+/** 向前找最近的、缩进更浅的复选框行作为父项；同级兄弟不阻断，直到遇到更浅层级。 */
+export function parentCheckboxLine(boxes: CheckboxLine[], childLine: number): number | null {
+  const childIndex = boxes.findIndex((item) => item.line === childLine);
+  if (childIndex < 0) return null;
+  for (let index = childIndex - 1; index >= 0; index -= 1) {
+    if (boxes[index].depth < boxes[childIndex].depth) return boxes[index].line;
+  }
+  return null;
+}
+
 /** 扫描 vault 里的 Obsidian 原生待办，不另存一份数据。 */
 export class TaskManager {
   /** 按路径 + mtime 缓存扫描结果：同一页签多次 list/listGrouped 不再重复 cachedRead。 */
@@ -175,11 +213,15 @@ export class TaskManager {
     return all;
   }
 
-  /** 勾选待办。expectedText 来自扫描结果：落盘前复验该行，避免行号漂移勾错行/假成功。 */
-  async complete(path: string, line: number, expectedText?: string): Promise<void> {
+  /**
+   * 勾选待办。expectedText 来自扫描结果：落盘前复验该行，避免行号漂移勾错行/假成功。
+   * 子项全部完成时，同一 vault.process 内自动勾选父项；返回父项行号供 UI 就地更新。
+   */
+  async complete(path: string, line: number, expectedText?: string): Promise<{ parentLine?: number }> {
     if (!Number.isInteger(line) || line < 1) throw new Error(t("行号必须为正整数"));
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) throw new Error(`笔记不存在：${path}`);
+    let parentLine: number | undefined;
     await this.plugin.app.vault.process(file, (data) => {
       const lines = data.split("\n");
       const index = line - 1;
@@ -191,8 +233,31 @@ export class TaskManager {
         throw new Error(t("列表已变化，请刷新后重试"));
       }
       lines[index] = toggleCheckboxLine(target);
+
+      const boxes = scanCheckboxLines(data);
+      const child = boxes.find((item) => item.line === line);
+      if (child && child.depth > 0) {
+        const parentNo = parentCheckboxLine(boxes, line);
+        if (parentNo !== null) {
+          const parentIndex = boxes.findIndex((item) => item.line === parentNo);
+          const parentDepth = boxes[parentIndex].depth;
+          const children: CheckboxLine[] = [];
+          for (let i = parentIndex + 1; i < boxes.length; i += 1) {
+            if (boxes[i].depth <= parentDepth) break;
+            children.push(boxes[i]);
+          }
+          const allDone = children.length > 0 && children.every(
+            (item) => item.line === line || item.checked
+          );
+          if (allDone && !boxes[parentIndex].checked) {
+            lines[parentNo - 1] = toggleCheckboxLine(lines[parentNo - 1]);
+            parentLine = parentNo;
+          }
+        }
+      }
       return lines.join("\n");
     });
+    return parentLine === undefined ? {} : { parentLine };
   }
 
   async delegate(path: string, line: number): Promise<string> {

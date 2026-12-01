@@ -82,12 +82,13 @@ import {
 import {
   filterAgentTasks,
   pendingChangeRows,
+  pendingPage,
   pendingReviewChanges,
   recentChangeRows,
   reviewedChangeRows,
   reviewBadgeCount,
 } from "../../src/views/dashboard/review-queue";
-import { combinedWriteResult } from "../../src/views/dashboard/sections/agent";
+import { combinedWriteResult, rejectConfirmMessage } from "../../src/views/dashboard/sections/agent";
 import { SETTINGS_SECTIONS, settingsSection } from "../../src/ui/settings-sections";
 import {
   OllamaEmbeddingClient,
@@ -356,6 +357,31 @@ test("parseTodoItems：父事项 + 数字编号列表拆成父子待办", () => 
   assert.deepEqual(parseTodoItems("1.5 倍速"), { items: ["1.5 倍速"] });
 });
 
+test("parseTodoItems：随手写法（项目符号 / 父项独占行 / | 拆件）", () => {
+  // 父项独占一行 + 行首项目符号
+  assert.deepEqual(parseTodoItems("功能A:\n- 设计\n- 实现\n- 测试"), {
+    parent: "功能A", items: ["设计", "实现", "测试"],
+  });
+  // 单行用 | 拆件，也支持父项
+  assert.deepEqual(parseTodoItems("功能A: 设计 | 实现 | 测试"), {
+    parent: "功能A", items: ["设计", "实现", "测试"],
+  });
+  assert.deepEqual(parseTodoItems("设计 | 实现"), { items: ["设计", "实现"] });
+  // 只有项目符号、没有父项
+  assert.deepEqual(parseTodoItems("- 设计\n* 实现\n+ 测试"), { items: ["设计", "实现", "测试"] });
+  // 父项独占一行 + 单条子项也成立；父项名里的编号会被清掉
+  assert.deepEqual(parseTodoItems("功能A:\n- 设计"), { parent: "功能A", items: ["设计"] });
+  assert.deepEqual(parseTodoItems("1. 功能A:\n- 设计\n- 实现"), { parent: "功能A", items: ["设计", "实现"] });
+  // 顿号 / 分号 / 逗号仍算正文，不误拆
+  assert.deepEqual(parseTodoItems("比较 A、B、C"), { items: ["比较 A、B、C"] });
+  assert.deepEqual(parseTodoItems("先做 A; 再做 B"), { items: ["先做 A; 再做 B"] });
+  // 新样例（速记框 #todo 按钮插入的那句）端到端可解析
+  const parsed = parseTodoPrefix("#todo 明天 15:00 功能A: 设计 | 实现 | 测试");
+  assert.deepEqual(parseTodoItems(parsed!.content), {
+    parent: "功能A", items: ["设计", "实现", "测试"],
+  });
+});
+
 test("parseTodoPrefix：非法日期回退今天并标记，不静默归一化", () => {
   const today = dateKey(new Date());
   const parsed = parseTodoPrefix("#todo 2026-13-45 15:00 开会");
@@ -365,6 +391,26 @@ test("parseTodoPrefix：非法日期回退今天并标记，不静默归一化",
   const valid = parseTodoPrefix("#todo 2027-01-05 9:30 开会");
   assert.equal(valid?.date, "2027-01-05");
   assert.equal(valid?.invalidDate, undefined);
+});
+
+test("#todo 样例：日期 / 时间 / 父子编号一次解析", () => {
+  const parsed = parseTodoPrefix("#todo 明天 15:00 功能A: 1. 设计 2. 实现 3. 测试");
+  assert.ok(parsed);
+  assert.equal(parsed!.time, "15:00");
+  assert.notEqual(parsed!.date, "");
+  assert.deepEqual(parseTodoItems(parsed!.content), {
+    parent: "功能A", items: ["设计", "实现", "测试"],
+  });
+});
+
+test("#todo 多行样例：父项独占一行 + 项目符号子项端到端解析", () => {
+  const input = "#todo 明天 15:00 功能A:\n- 设计\n- 实现\n- 测试";
+  const parsed = parseTodoPrefix(input);
+  assert.ok(parsed, "多行输入应识别为待办，而不是普通速记");
+  assert.equal(parsed!.time, "15:00");
+  assert.deepEqual(parseTodoItems(parsed!.content), {
+    parent: "功能A", items: ["设计", "实现", "测试"],
+  });
 });
 
 test("memo：只匹配独占一行的二级标题，不插到 ### 待办 下面", async () => {
@@ -519,6 +565,33 @@ test("reviewBadgeCount：徽章=草稿+变更+待审写入之和，为 0 或非�
   assert.equal(reviewBadgeCount(null), 0);
   assert.equal(reviewBadgeCount(undefined), 0);
   assert.equal(reviewBadgeCount({ drafts: -1, changes: 2, pendingWrites: 0 }), 0); // 不渲染负数徽章
+});
+
+test("pendingPage：待审队列默认 20 条一页，按 20 递增且总量缩小时收敛", () => {
+  assert.deepEqual(pendingPage(0, 20), { visible: 0, remaining: 0, nextShown: 20 });
+  assert.deepEqual(pendingPage(20, 20), { visible: 20, remaining: 0, nextShown: 40 });
+  assert.deepEqual(pendingPage(45, 20), { visible: 20, remaining: 25, nextShown: 40 });
+  assert.deepEqual(pendingPage(45, 40), { visible: 40, remaining: 5, nextShown: 60 });
+  assert.deepEqual(pendingPage(45, 60), { visible: 45, remaining: 0, nextShown: 65 });
+  assert.deepEqual(pendingPage(25, 999), { visible: 25, remaining: 0, nextShown: 45 });
+  assert.equal(pendingPage(Number.NaN, Number.NaN).visible, 0);
+  assert.equal(pendingPage(10, 0).visible, 10, "异常 shown 回退到默认页大小，不吞数据");
+});
+
+test("rejectConfirmMessage：单条带路径、同源批量带条数，确认文案不留占位符", () => {
+  const previous = getLocale();
+  setLocale("zh");
+  try {
+    const single = rejectConfirmMessage(1, "notes/a.md");
+    assert.match(single, /notes\/a\.md/);
+    assert.match(single, /不会被修改/);
+    assert.doesNotMatch(single, /\{path\}|\{n\}/);
+    const batch = rejectConfirmMessage(3);
+    assert.match(batch, /3 条/);
+    assert.doesNotMatch(batch, /\{n\}|\{path\}/);
+  } finally {
+    setLocale(previous);
+  }
 });
 
 test("filterAgentTasks：只保留速记委派的 Agent 子集，笔记原生待办不混入", () => {

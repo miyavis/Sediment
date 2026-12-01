@@ -475,6 +475,7 @@ const EN: Record<string, string> = {
   "已审查的写入在此回看差异或恢复，不计入待审。": "Reviewed writes: review diffs or restore here; not counted as pending.",
   "暂无 Agent 变更记录。": "No agent changes yet.",
   "待审写入 · {n}": "Pending writes · {n}",
+  "再显示 {n} 条": "Show {n} more",
   "「确认后写入」档下，Agent 的写操作挂起在这里，采纳后才真正落盘；驳回则丢弃。":
     "In confirm mode agent writes are held here; accept to apply them to disk, reject to discard.",
   "没有挂起的待审写入。": "No pending writes.",
@@ -537,6 +538,10 @@ const EN: Record<string, string> = {
   "遗留待办快照": "Overdue task snapshot",
   "转交待办": "Task delegation",
   "驳回": "Reject",
+  "驳回「{path}」的待审写入？目标文件不会被修改，Agent 可重新发起。":
+    "Reject the pending write to \"{path}\"? The target file will not be modified; the agent can resend.",
+  "驳回这 {n} 条同源待审写入？目标文件不会被修改，Agent 可重新发起。":
+    "Reject these {n} grouped pending writes? The target file will not be modified; the agent can resend.",
   "。草稿需手动审核；「确认后写入」档下 Agent 的写操作会挂起在「待审写入」列表，采纳后才落盘；「自动执行」档不挂起。":
     ". Drafts need manual review; in confirm mode agent writes are held in the Pending writes list until accepted; automatic mode applies them directly.",
   "confirm 模式下写入已挂起待审：{path}": "Write held for review in confirm mode: {path}",
@@ -949,6 +954,13 @@ const EN: Record<string, string> = {
   "为保证流畅，速记保留最近 2000 条，调用/审批记录各 500 条，快照 200 条；超出后旧记录会被丢弃。速记同时双写日记，可从日记找回。":
     "To stay responsive, memos keep the latest 2000 entries, tool calls / review decisions 500 each, and snapshots 200. Older entries are dropped. Memos are also written into daily notes, so they can be recovered there.",
   "合并预览：{n} 条同源写入依次采纳后的结果": "Merged preview: result of approving {n} writes from the same source in order",
+  "子任务全部完成，父任务已自动完成": "All subtasks done; parent task completed automatically",
+  "#todo 明天 15:00 功能A: 设计 | 实现 | 测试":
+    "#todo tomorrow 15:00 Feature A: Design | Implement | Test",
+  "#todo 明天 15:00 功能A:\n- 设计\n- 实现\n- 测试":
+    "#todo tomorrow 15:00 Feature A:\n- Design\n- Implement\n- Test",
+  "想到什么，随手记下…（可粘贴图片）\n例：#todo 明天 15:00 功能A: 设计 | 实现":
+    "Jot down anything… (images can be pasted)\nExample: #todo tomorrow 15:00 Feature A: Design | Implement",
 };
 
 /** 取当前语言的文案；英文未收录时回退中文源串。 */

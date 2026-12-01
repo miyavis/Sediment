@@ -329,6 +329,33 @@ test("styles.css 审核行可读性回归：mod-cta 对比度与信息列宽", (
   assert.match(span[0], /font-size:\s*11px/, "审核行信息字号不得低于 11px");
 });
 
+test("styles.css 视觉收口：页签 deep 配色与 caption 字号下限", () => {
+  const css = fs.readFileSync("styles.css", "utf8");
+  assert.equal(
+    (css.match(/font-size:\s*(?:9|10)(?:\.5)?px/g) ?? []).length,
+    0,
+    "9/10px 必须统一走 --sediment-caption-size"
+  );
+  const active = /\.sd-tab\.is-active,\s*\.sd-range\.is-active,\s*\.sd-metric-tab\.is-active\s*\{[^}]*\}/.exec(css);
+  assert.ok(active, "缺少 active 页签/档位规则");
+  assert.match(active[0], /color:\s*var\(--text-normal\)/, "active 页签须用主题正文色，不再用白字压中亮主色");
+  assert.match(active[0], /background:\s*var\(--sd-accent-soft/, "active 页签须用低饱和主色底");
+  const primary = /\.sd-today-action\.is-primary\s*\{[^}]*\}/.exec(css);
+  assert.ok(primary, "缺少主操作按钮规则");
+  assert.match(primary[0], /background:\s*var\(--sd-accent-strong/, "主按钮须用加深主色");
+  assert.match(primary[0], /color:\s*#fff/, "主按钮白字须落在加深主色上");
+  const cta = /\.sd-dashboard button\.mod-cta\s*\{[^}]*\}/.exec(css);
+  assert.ok(cta, "缺少看板 mod-cta 统一规则");
+  assert.match(cta[0], /background:\s*var\(--sd-accent-strong/, "看板内 mod-cta 须用加深主色");
+  assert.match(cta[0], /color:\s*#fff/, "看板内 mod-cta 须用白字压加深主色");
+  for (const tab of ["today", "insights", "agent"]) {
+    const block = new RegExp(`\\.sd-dashboard\\[data-tab="${tab}"\\]\\s*\\{[^}]*\\}`).exec(css);
+    assert.ok(block, `缺少 ${tab} 页签主色块`);
+    assert.match(block[0], /--sd-accent-strong:\s*color-mix/, `${tab} 缺少加深主色`);
+    assert.match(block[0], /--sd-accent-soft:\s*color-mix/, `${tab} 缺少主色柔底`);
+  }
+});
+
 test("上架准备：manifest 描述为英文且桌面专用，README 有英文概述，本地提交清单格式正确", () => {
   const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8")) as {
     description: string;

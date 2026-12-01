@@ -127,7 +127,7 @@ export class MemoView extends ItemView {
   private renderAll(root: HTMLElement): void {
     const form = root.createDiv({ cls: "sd-memo-form" });
     const area = form.createEl("textarea", { cls: "sd-memo-input" });
-    area.placeholder = t("想到什么，随手记下…（可粘贴图片）");
+    area.placeholder = t("想到什么，随手记下…（可粘贴图片）\n例：#todo 明天 15:00 功能A: 设计 | 实现");
     area.rows = 3;
     const row = form.createDiv({ cls: "sd-memo-row" });
     const tagInput = row.createEl("input", { type: "text", placeholder: t("标签，空格分隔") });
@@ -139,9 +139,16 @@ export class MemoView extends ItemView {
       const btn = shortcuts.createEl("button", { text: `#${tag}`, attr: { title: t("点击插入标签") } });
       btn.onclick = () => {
         if (tag === "todo") {
-          if (!/^\s*#todo\b/i.test(area.value)) area.value = `#todo ${area.value}`;
-          area.focus();
-          area.setSelectionRange(0, 0);
+          if (!/^\s*#todo\b/i.test(area.value)) {
+            // 插入可直接改写的样例，选中样例部分，用户打字即替换，不必记语法。
+            const example = t("#todo 明天 15:00 功能A:\n- 设计\n- 实现\n- 测试");
+            area.value = `${example}\n${area.value}`;
+            area.focus();
+            area.setSelectionRange("#todo ".length, example.length);
+          } else {
+            area.focus();
+            area.setSelectionRange(0, 0);
+          }
         } else if (!new RegExp(`(^|\\s)#${tag}\\b`).test(tagInput.value)) {
           tagInput.value = `${tagInput.value.trim()} #${tag}`.trim();
           tagInput.focus();

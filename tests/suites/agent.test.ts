@@ -942,6 +942,22 @@ test("任务：行号漂移与非法行号不得误勾或假成功", async () =>
   assert.ok(file);
 });
 
+test("多待办：最后一个子项完成时父项自动勾选，无需再点一次", async () => {
+  const md = "- [ ] 功能A\n\t- [ ] 设计\n\t- [ ] 实现\n";
+  const ctx = fakeConfirmPlugin({}, { "daily/2026-11-30.md": md });
+  let current = md;
+  ctx.plugin.app.vault.process = async (_f: unknown, fn: (data: string) => string) => {
+    current = fn(current);
+    return current;
+  };
+  const first = await ctx.tasks.complete("daily/2026-11-30.md", 2, "设计");
+  assert.equal(first.parentLine, undefined, "还有子项未完成时不勾父项");
+  assert.match(current, /- \[ \] 功能A/);
+  const last = await ctx.tasks.complete("daily/2026-11-30.md", 3, "实现");
+  assert.equal(last.parentLine, 1, "最后一个子项完成时返回父项行号");
+  assert.match(current, /- \[x\] 功能A/);
+});
+
 test("待办来源：只扫日记与 #task 笔记，模板和知识笔记验收清单不进入待办", async () => {
   const today = dateKey(new Date());
   const ctx = fakeConfirmPlugin({}, {

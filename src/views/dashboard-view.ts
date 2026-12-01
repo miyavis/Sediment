@@ -43,6 +43,8 @@ export class DashboardView extends ItemView {
   pendingFocusDate: string | null = null;
   /** 待办超过 30 条时由「还有 N 条」展开，重渲染后保持。 */
   tasksExpanded = false;
+  /** 待审写入分页：默认 20 条，点「再显示」按 20 递增，重渲染后保持。 */
+  pendingShown = 20;
   /** 一次 render 内的 Agent 工坊扫描缓存；render 开头清空。 */
   private agentScanCache: AgentScan | null = null;
 
@@ -356,6 +358,7 @@ export class DashboardView extends ItemView {
     const renderTask = (container: HTMLElement, task: TaskItem): void => {
       const row = container.createDiv({
         cls: `sd-task-item ${task.depth > 0 ? "sd-task-child" : "sd-task-top"}`,
+        attr: { "data-task-line": String(task.line) },
       });
       const main = row.createDiv({ cls: "sd-task-main" });
 
@@ -373,8 +376,27 @@ export class DashboardView extends ItemView {
           const countText = countEl?.textContent ?? "";
           const count = Number(countText.match(/\d+/)?.[0] ?? "0");
           countEl?.setText(countText.replace(String(count), String(Math.max(0, count - 1))));
-          void this.plugin.tasks.complete(task.path, task.line, task.text).then(() => {
+          void this.plugin.tasks.complete(task.path, task.line, task.text).then((result) => {
             new Notice(t("待办已完成"));
+            if (result.parentLine) {
+              // 最后一个子项完成时父项已自动落盘勾选，这里同步就地状态，不整页重绘。
+              const taskList = row.closest<HTMLElement>(".sd-task-list");
+              const parentRow = taskList?.querySelector<HTMLElement>(
+                `[data-task-line="${result.parentLine}"]`
+              );
+              parentRow?.addClass("is-done");
+              const parentBox = parentRow?.querySelector<HTMLInputElement>("input.sd-task-checkbox");
+              if (parentBox) parentBox.checked = true;
+              const parentCount = parentRow
+                ?.closest<HTMLElement>(".sd-task-group")
+                ?.querySelector<HTMLElement>(".sd-task-group-count");
+              if (parentCount) {
+                const text = parentCount.textContent ?? "";
+                const value = Number(text.match(/\d+/)?.[0] ?? "0");
+                parentCount.setText(text.replace(String(value), String(Math.max(0, value - 1))));
+              }
+              new Notice(t("子任务全部完成，父任务已自动完成"));
+            }
           }).catch((error) => {
             checkbox.disabled = false;
             checkbox.checked = false;

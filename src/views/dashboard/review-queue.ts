@@ -90,3 +90,19 @@ export function pendingReviewChanges(
 export function filterAgentTasks<T extends { path: string; memoId?: string }>(tasks: T[]): T[] {
   return tasks.filter((task) => Boolean(task.memoId) && !task.path);
 }
+
+/** 待审写入分页：默认 20 条一页，按 20 递增；总量缩小时自动收敛，标题始终用总数。 */
+export function pendingPage(
+  total: number,
+  shown: number,
+  step = 20
+): { visible: number; remaining: number; nextShown: number } {
+  const safeTotal = Math.max(0, Number.isFinite(total) ? Math.floor(total) : 0);
+  const safeStep = Math.max(1, Number.isFinite(step) ? Math.floor(step) : 20);
+  const safeShown = Math.min(
+    Math.max(safeStep, Number.isFinite(shown) ? Math.floor(shown) : safeStep),
+    Math.max(safeTotal, safeStep)
+  );
+  const visible = Math.min(safeTotal, safeShown);
+  return { visible, remaining: safeTotal - visible, nextShown: visible + safeStep };
+}

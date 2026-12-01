@@ -110,7 +110,7 @@ settings:
   display: inline-block;
   margin-left: 6px;
   padding: 0 6px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   line-height: 16px;
   color: var(--interactive-accent);
   background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
@@ -152,7 +152,7 @@ settings:
 }
 
 .sd-card-hint {
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -181,7 +181,7 @@ settings:
   flex-direction: column;
   gap: 3px;
   padding-top: 18px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -199,7 +199,7 @@ settings:
   display: grid;
   grid-template-columns: repeat(53, calc(var(--sediment-cell-size) + 3px));
   height: 16px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -259,7 +259,7 @@ settings:
   align-items: center;
   gap: 4px;
   margin-top: 8px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -281,7 +281,7 @@ settings:
 }
 
 .sd-detail-label {
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-muted);
 }
 
@@ -367,7 +367,7 @@ settings:
 }
 
 .sd-memo-time {
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -408,7 +408,7 @@ settings:
 
 .sd-tag {
   padding: 1px 6px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-muted);
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
@@ -568,9 +568,10 @@ settings:
 .sd-tab.is-active,
 .sd-range.is-active,
 .sd-metric-tab.is-active {
-  color: var(--text-on-accent);
-  background: var(--interactive-accent);
-  border-color: var(--interactive-accent);
+  /* 浅色主题下用深色文字压在低饱和主色底上；深色主题由 --text-normal 自动反色。 */
+  color: var(--text-normal);
+  background: var(--sd-accent-soft, color-mix(in srgb, var(--interactive-accent) 16%, var(--background-primary)));
+  border-color: var(--sd-accent-strong, var(--interactive-accent));
 }
 
 .sd-refresh {
@@ -603,9 +604,10 @@ settings:
 }
 
 .sd-today-action.is-primary {
-  color: var(--text-on-accent);
-  background: var(--interactive-accent);
-  border-color: var(--interactive-accent);
+  /* 加深后的主色保证白字 ≥4.5:1（原色为 2.7–4.4:1）。 */
+  color: #fff;
+  background: var(--sd-accent-strong, var(--interactive-accent));
+  border-color: var(--sd-accent-strong, var(--interactive-accent));
 }
 
 .sd-save-status,
@@ -758,7 +760,7 @@ settings:
 }
 
 .sd-mini-hint {
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -953,7 +955,7 @@ settings:
   grid-template-columns: 58px repeat(6, minmax(0, 1fr));
   gap: 2px;
   margin-top: 10px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
 }
 
 .sd-rhythm-label {
@@ -1123,7 +1125,7 @@ settings:
   align-items: center;
   gap: var(--sd-space-xl);
   padding: var(--sd-space-sm) 4px 0;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -1187,7 +1189,7 @@ settings:
 }
 
 .sd-category-count {
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -1222,7 +1224,7 @@ settings:
 }
 
 .sd-knowledge-path {
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -1479,7 +1481,7 @@ settings:
 
 .sd-agent-live {
   padding: 1px 6px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--color-green);
   background: color-mix(in srgb, var(--color-green) 14%, transparent);
   border-radius: 6px;
@@ -1487,14 +1489,14 @@ settings:
 
 .sd-agent-window {
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .sd-agent-last {
   margin-top: 3px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
 }
 
@@ -1599,7 +1601,7 @@ settings:
 }
 
 .sd-dashboard .sd-card-sub {
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   letter-spacing: 0.04em;
 }
 
@@ -1701,7 +1703,7 @@ settings:
 
 /* stylelint-disable-next-line no-duplicate-selectors */
 .sd-knowledge-path {
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   opacity: 0.72;
   white-space: nowrap;
   overflow: hidden;
@@ -1712,7 +1714,7 @@ settings:
 .sd-category-badge {
   padding: 2px 8px;
   border-radius: 6px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
 }
 
 /* stylelint-disable-next-line no-duplicate-selectors */
@@ -1980,7 +1982,7 @@ settings:
 }
 
 .sd-feed-row span {
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-faint);
   white-space: nowrap;
   overflow: hidden;
@@ -2044,7 +2046,7 @@ settings:
   display: inline-block;
   margin-left: 0;
   padding: 1px 8px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-muted);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
@@ -2087,7 +2089,7 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
 .sd-knowledge-path,
 .sd-memo-view .sd-knowledge-path {
   text-align: left;
-  font-size: 9px;
+  font-size: var(--sediment-caption-size);
   opacity: 0.6;
 }
 
@@ -2160,7 +2162,7 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
 
 .sd-memo-actions button {
   padding: 2px 8px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-muted);
   background: var(--background-primary);
   border: 1px solid var(--background-modifier-border);
@@ -2201,7 +2203,7 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
 
 .sd-audit-actions button {
   padding: 2px 8px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--text-normal);
   background: var(--background-secondary);
   border: 1px solid var(--background-modifier-border);
@@ -2518,7 +2520,7 @@ button.sd-task-open:not(.clickable-icon):hover {
 
 .sd-audit-badge {
   padding: 2px 7px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   color: var(--interactive-accent);
   background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
   border-radius: 6px;
@@ -2743,7 +2745,7 @@ button.sd-task-open:not(.clickable-icon):hover {
 .sd-health-badge {
   flex-shrink: 0;
   padding: 1px 7px;
-  font-size: 10px;
+  font-size: var(--sediment-caption-size);
   border-radius: 6px;
   color: var(--text-on-accent);
 }
@@ -2773,20 +2775,34 @@ button.sd-task-open:not(.clickable-icon):hover {
 }
 
 /* ===== P2：每页主色 + 材质 + 热力图键盘焦点 ===== */
-/* 按页签覆盖局部 --interactive-accent，看板内所有图表/圆环/按钮自动继承各自的主色。 */
+/* 按页签覆盖局部主色：原色供图表/圆环使用；strong 为加深色，供主 CTA 与 active 边框；
+   soft 为 16% 主色底，供 active 页签/档位承载深色文字（深浅主题均自动适配）。 */
 .sd-dashboard[data-tab="today"] {
   --interactive-accent: var(--sd-color-accent-4);
   --sd-accent: var(--sd-color-accent-4);
+  --sd-accent-strong: color-mix(in srgb, var(--sd-color-accent-4) 74%, #000);
+  --sd-accent-soft: color-mix(in srgb, var(--sd-color-accent-4) 16%, var(--background-primary));
 }
 
 .sd-dashboard[data-tab="insights"] {
   --interactive-accent: var(--sd-color-accent-2);
   --sd-accent: var(--sd-color-accent-2);
+  --sd-accent-strong: color-mix(in srgb, var(--sd-color-accent-2) 74%, #000);
+  --sd-accent-soft: color-mix(in srgb, var(--sd-color-accent-2) 16%, var(--background-primary));
 }
 
 .sd-dashboard[data-tab="agent"] {
   --interactive-accent: var(--sd-color-accent-3);
   --sd-accent: var(--sd-color-accent-3);
+  --sd-accent-strong: color-mix(in srgb, var(--sd-color-accent-3) 74%, #000);
+  --sd-accent-soft: color-mix(in srgb, var(--sd-color-accent-3) 16%, var(--background-primary));
+}
+
+/* 看板内所有主操作按钮统一落在加深主色上，白字对比 ≥4.5:1；图表仍用原色。 */
+.sd-dashboard button.mod-cta {
+  color: #fff;
+  background: var(--sd-accent-strong, var(--interactive-accent));
+  border-color: var(--sd-accent-strong, var(--interactive-accent));
 }
 
 /* 卡片材质：主色描边顶缘 + 半透明底色与轻投影。
@@ -2860,4 +2876,4 @@ button.sd-task-open:not(.clickable-icon):hover {
 .sd-agents-undetected { margin: 8px 0; }
 .sd-agents-undetected > summary { cursor: pointer; font-size: 12px; color: var(--text-muted); }
 .sd-agent-undetected { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; font-size: 12px; color: var(--text-muted); }
-.sd-agent-undetected-hint { font-size: 10px; color: var(--text-faint); word-break: break-all; }
+.sd-agent-undetected-hint { font-size: var(--sediment-caption-size); color: var(--text-faint); word-break: break-all; }

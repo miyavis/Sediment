@@ -21,25 +21,43 @@ export interface TodoItems {
   items: string[];
 }
 
-/** 把待办正文拆成 `父: 1. a 2. b 3. c` 或 `1. a 2. b` 或每行一件。
- *  冒号前的内容若短且后面有多条编号项，就当作父分组名。 */
+/** 行首列表符号（`- 设计` / `* 设计` / `+ 设计` / `• 设计`）：每行只剥一次。 */
+const BULLET_PREFIX = /^[-*+•]\s+/;
+/** 阿拉伯编号 1. / 1) / 1、；小数 3.5 / 1.5 不算编号。 */
+const NUMBER_PREFIX = /^\d{1,2}[.、)](?!\d)\s*/;
+
+/** 把待办正文拆成 `父: 1. a 2. b`、`父:` 独占一行、`a | b | c`、`1. a 2. b` 或每行一件。
+ *  行首项目符号按列表符号剥掉；`|` / `｜` 是显式拆件符，顿号 / 逗号 / 分号仍算正文。
+ *  冒号前的内容若短且后面还有子项，就当作父分组名。 */
 export function parseTodoItems(text: string): TodoItems {
-  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
-  const splitLine = (line: string): string[] => {
-    // (?!\d) 防止把 3.5 小时 / 1.5 倍 这类小数拆成编号项。
-    const numbered = line.split(/(?:^|\s)(?:\d{1,2}[.、)](?!\d)\s*)/).map((s) => s.trim()).filter(Boolean);
-    return numbered.length > 1 ? numbered : [line.replace(/^\d{1,2}[.、)](?!\d)\s*/, "").trim()];
-  };
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim().replace(BULLET_PREFIX, "").trim())
+    .filter(Boolean);
+  const splitLine = (line: string): string[] =>
+    line
+      .split(/[|｜]/)
+      .flatMap((part) => {
+        // (?!\d) 防止把 3.5 小时 / 1.5 倍 这类小数拆成编号项。
+        const numbered = part
+          .split(/(?:^|\s)(?:\d{1,2}[.、)](?!\d)\s*)/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return numbered.length > 1 ? numbered : [part.replace(NUMBER_PREFIX, "").trim()];
+      })
+      .filter(Boolean);
   const flat = lines.flatMap(splitLine).filter(Boolean);
   if (flat.length <= 1) return { items: flat };
 
-  // 整体形如「父: 1. a 2. b」→ 拆出父名。
+  // 整体形如「父: 1. a 2. b」→ 拆出父名；父项也可独占一行（「父:」），子项全在下面。
   const first = lines[0];
   const colon = first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
-  if (colon && colon[2].trim()) {
-    const parent = colon[1].trim();
+  if (colon) {
+    const parent = colon[1].replace(NUMBER_PREFIX, "").replace(BULLET_PREFIX, "").trim();
     const rest = [colon[2], ...lines.slice(1)].flatMap(splitLine).filter(Boolean);
-    if (rest.length > 1) return { parent, items: rest };
+    // 冒号后没内容 = 父项独占一行，下面至少 1 条子项即成立；
+    // 冒号后有内容时沿用原规则：至少 2 条才当父子，单条仍是普通任务。
+    if (parent && rest.length > (colon[2].trim() ? 1 : 0)) return { parent, items: rest };
   }
   return { items: flat };
 }
@@ -55,9 +73,11 @@ export function parseTodoPrefix(text: string): {
   time: string;
   invalidDate?: boolean;
 } | null {
-  const match = text.match(/^\s*#(?:todo|task)\b\s*(.*)$/i);
+  // 日期/时间只在首行解析，其余行原样保留，支持「#todo 明天 15:00 功能A:」换行再列子项。
+  const match = text.match(/^\s*#(?:todo|task)\b[ \t]*([\s\S]*)$/i);
   if (!match) return null;
-  let rest = match[1].trim();
+  const lines = match[1].split(/\r?\n/);
+  let rest = (lines.shift() ?? "").trim();
   const now = new Date();
   let date = dateKey(now);
   let time = "";
@@ -117,8 +137,9 @@ export function parseTodoPrefix(text: string): {
     rest = cnTime[4].trim();
   }
 
-  if (!rest) return null;
-  return { content: rest, date, time, ...(invalidDate ? { invalidDate: true } : {}) };
+  const content = [rest, ...lines].join("\n").trim();
+  if (!content) return null;
+  return { content, date, time, ...(invalidDate ? { invalidDate: true } : {}) };
 }
 
 /** flomo 式速记：回车即记，写入当天日记的速记段落。 */
