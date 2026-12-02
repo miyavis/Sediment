@@ -11,6 +11,7 @@ import { localStamp } from "../../../utils/dates";
 import { frontmatterOf, normalizeFolder } from "../../../utils/vault";
 import { t, tf } from "../../../i18n";
 import { pendingChangeRows, pendingPage, reviewedChangeRows } from "../review-queue";
+import { isAgentTodoMemo } from "../../../features/memo";
 import { applyPatchToText, type PatchInput } from "../../../agent/api-patch";
 import type { DashboardView } from "../../dashboard-view";
 import { WORK_MODE_LABELS } from "../../../agent/work-mode";
@@ -26,9 +27,7 @@ export function renderAgentHub(view: DashboardView, root: HTMLElement): void {
     data.reviewedChanges,
     (path) => view.plugin.app.vault.getAbstractFileByPath(path) instanceof TFile
   ).length;
-  const tasks = (data.memos ?? []).filter(
-    (memo) => memo.tags.includes("to-agent") && !memo.converted && !memo.archived
-  ).length;
+  const tasks = (data.memos ?? []).filter(isAgentTodoMemo).length;
 
   // 紧凑状态条始终显示：作为审计队列总览，避免 0→1 项时的高度跳动。
   const strip = body.createDiv({ cls: "sd-audit-strip sd-audit-strip-workshop" });

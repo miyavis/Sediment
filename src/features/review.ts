@@ -135,5 +135,9 @@ export function buildWeeklyReview(store: Store, anchor: Date): string {
   lines.push("");
 
   lines.push(`> ${t("口径：以上为 Agent 写入与审批活动，人类写作统计不计入本复盘。")}`);
+  // 调用/审批流水各保留 500 条；达到上限后周内计数可能少算，明确告知而不是静默。
+  if (calls.length >= 500 || decisions.length >= 500) {
+    lines.push(`> ${t("调用/审批流水仅保留最近 500 条，更早记录可能未计入。")}`);
+  }
   return lines.join("\n");
 }

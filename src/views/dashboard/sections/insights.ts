@@ -2,6 +2,7 @@
 import { MarkdownRenderer, Notice } from "obsidian";
 import { buildWeeklyReview } from "../../../features/review";
 import { scanKnowledgeState } from "../../../features/knowledge-state";
+import { isAgentTodoMemo } from "../../../features/memo";
 import { addDays, dateKey, lastNDays, parseKey } from "../../../utils/dates";
 import {
   barChart as barChartSvg,
@@ -15,6 +16,7 @@ import {
 import { METRICS } from "../../../types";
 import { t, tf } from "../../../i18n";
 import { aggregateStrata, recentStrataRange, type StrataMonth } from "../../../utils/strata";
+import { narrowedChartDays, summarizeContribution } from "../../../utils/overview-stats";
 import { normalizeFolder } from "../../../utils/vault";
 import { appendSvg } from "../../../utils/dom";
 import { RANGE_OPTIONS, WEEKDAYS, startOfWeekFor } from "../constants";
@@ -93,13 +95,17 @@ export function renderInsightsSummary(view: DashboardView, root: HTMLElement): v
   const contribution = week.reduce((sum, key) => sum + store.getDay(key).contribution, 0);
   const words = week.reduce((sum, key) => sum + store.getDay(key).wordsAdded, 0);
   const pending = store.data.memos.filter((memo) => !memo.converted && !memo.archived).length;
-  const tasks = store.data.memos.filter((memo) => memo.tags.includes("to-agent") && !memo.converted).length;
+  const tasks = store.data.memos.filter(isAgentTodoMemo).length;
   const grid = card.createDiv({ cls: "sd-status-grid" });
   const item = (label: string, value: string) => renderStatusItem(grid, label, value);
   item(t("近 7 天贡献"), String(contribution));
   item(t("近 7 天新增词"), String(words));
   item(t("未处理速记"), String(pending));
   item(t("Agent 待办"), String(tasks));
+  card.createDiv({
+    cls: "sd-card-sub",
+    text: t("新增词与贡献分仅统计人工写作；AI 写入字数列在地层「AI 写」层。"),
+  });
   // 重装/数据重置后 days 为空但笔记仍在：解释口径不一致，避免用户误以为统计坏了。
   if (Object.keys(store.data.days ?? {}).length === 0) {
     card.createDiv({
@@ -131,8 +137,15 @@ export function renderKnowledgeState(view: DashboardView, root: HTMLElement): vo
   item(t("知识笔记"), String(state.total));
   item(t("待审草稿"), String(state.drafts));
   item(t("已采纳"), String(state.accepted));
+  item(t("未标状态"), String(state.unstatused));
   item(t("来源未登记"), String(state.unregistered));
   if (state.lastUpdated) item(t("最近更新"), state.lastUpdated);
+  if (state.unstatused > 0) {
+    card.createDiv({
+      cls: "sd-card-sub",
+      text: tf("{n} 篇未标状态，不计入草稿/已采纳。", { n: state.unstatused }),
+    });
+  }
   if (state.categories.length > 0) {
     card.createDiv({
       cls: "sd-card-sub",
@@ -162,20 +175,18 @@ export function renderOverview(view: DashboardView, root: HTMLElement): void {
     };
   }
 
-  const keys = view.chartKeys();
-  const total = keys.reduce((sum, key) => sum + view.value(key), 0);
-  const active = keys.filter((key) => view.value(key) > 0).length;
-  const best = keys.reduce(
-    (bestDay, day) => (view.value(day) > view.value(bestDay) ? day : bestDay),
-    keys[0] ?? dateKey(new Date())
-  );
+  // 概览始终按贡献分聚合：不随热力图指标（如专注分钟）漂移，标签与数字保持一致。
+  const store = view.plugin.store;
+  const keys = view.rangeKeys();
+  const summary = summarizeContribution(keys, (key) => store.getDay(key).contribution);
+  const best = summary.bestKey ?? dateKey(new Date());
   const grid = card.createDiv({ cls: "sd-overview-grid" });
   const left = grid.createDiv({ cls: "sd-overview-left" });
   left.createDiv({ cls: "sd-metric-label", text: t("累计贡献分") });
-  left.createDiv({ cls: "sd-metric-value", text: String(total) });
+  left.createDiv({ cls: "sd-metric-value", text: String(summary.total) });
   // 与周复盘「未记录日期不视作零」同口径：日均只按有记录的天数计算。
-  left.createDiv({ cls: "sd-metric-hint", text: tf("{active} 天有记录 · 日均 {avg} 分（不含空天）", { active, avg: active ? Math.round(total / active) : 0 }) });
-  const overviewValues = keys.map((key) => view.value(key));
+  left.createDiv({ cls: "sd-metric-hint", text: tf("{active} 天有记录 · 日均 {avg} 分（不含空天）", { active: summary.active, avg: summary.active ? Math.round(summary.total / summary.active) : 0 }) });
+  const overviewValues = keys.map((key) => store.getDay(key).contribution);
   const overviewMean = mean(overviewValues);
   appendSvg(
     left,
@@ -193,11 +204,11 @@ export function renderOverview(view: DashboardView, root: HTMLElement): void {
     item.createDiv({ cls: "sd-mini-hint", text: hint });
     if (ring) appendSvg(item.createDiv({ cls: "sd-mini-ring" }), ring);
   };
-  mini(t("活跃天数"), `${active} / ${keys.length}`, t("有记录的日子"), ringSvg(active, keys.length));
+  mini(t("活跃天数"), `${summary.active} / ${keys.length}`, t("有记录的日子"), ringSvg(summary.active, keys.length));
   mini(t("当前连续"), tf("{n} 天", { n: view.currentStreak() }), tf("最长 {n} 天 · 按全部历史", { n: view.longestStreak() }));
-  const investedMinutes = keys.reduce((sum, key) => sum + (view.plugin.store.getDay(key).activeMinutes + view.plugin.store.getDay(key).focusMinutes), 0);
+  const investedMinutes = keys.reduce((sum, key) => sum + (store.getDay(key).activeMinutes + store.getDay(key).focusMinutes), 0);
   mini(t("投入时间"), tf("{n} 小时", { n: Math.round(investedMinutes / 60 * 10) / 10 }), t("活跃估算（5 分钟桶）+ 专注计时"));
-  mini(t("最高的一天"), view.value(best) > 0 ? String(view.value(best)) : "—", best);
+  mini(t("最高的一天"), summary.bestValue > 0 ? String(summary.bestValue) : "—", best);
 }
 
 /** 折线图图例（DOM 层：色点 + 文字）。series 未带 label 时不渲染，保持旧调用方外观不变。 */
@@ -365,6 +376,7 @@ export function renderStrata(view: DashboardView, root: HTMLElement): void {
   // 读屏信息已由 SVG aria-label 汇总，图例仅供视觉对照（renderChartLegend 内置 aria-hidden）。
   renderChartLegend(card, STRATA_LAYERS.map((layer) => ({ color: layer.color, label: t(layer.label) })));
   card.createDiv({ cls: "sd-card-sub sd-strata-hint", text: t("层厚按当月量归一，越久远的月份色泽越沉。") });
+  card.createDiv({ cls: "sd-card-sub", text: t("AI 写按每次提交的字数累计，覆盖式重写会重复计入；贡献分不含 AI 字。") });
 }
 
 export function renderHeatmap(view: DashboardView, root: HTMLElement): void {
@@ -516,7 +528,10 @@ export function renderAnalytics(
 ): void {
   const keys = view.chartKeys();
   const days = keys.map((key) => view.plugin.store.getDay(key));
-  const label = t(RANGE_OPTIONS.find((range) => range[0] === view.range)?.[1] ?? "");
+  const baseLabel = t(RANGE_OPTIONS.find((range) => range[0] === view.range)?.[1] ?? "");
+  // 活跃日不足时 chartKeys 会缩到最近 14 天；把真实窗口写进副标题，避免「近一年」与图幅不符。
+  const narrowed = narrowedChartDays(keys.length, view.rangeKeys().length);
+  const label = narrowed ? `${baseLabel} · ${tf("聚焦最近 {n} 天", { n: narrowed })}` : baseLabel;
 
   if (section === "all" || section === "trend") {
     renderTrendSection(view, root, days, label);
@@ -615,12 +630,19 @@ function renderFoldersSection(view: DashboardView, root: HTMLElement, days: Anal
     }
     const sortedFolders = [...folderTotals.entries()].sort((a, b) => b[1] - a[1]);
     const folderWordsTotal = sortedFolders.reduce((sum, [, words]) => sum + words, 0);
+    // 目录统计是编辑当时的快照：整体搬迁后旧路径不会重映射，标注出来避免读成当前目录。
+    const folderExists = (folder: string): boolean =>
+      !folder || folder === "/" || Boolean(view.plugin.app.vault.getAbstractFileByPath(folder));
     const folderList = folders.createDiv({ cls: "sd-folder-list" });
     for (const [index, [folder, words]] of
       (view.foldersExpanded ? sortedFolders.slice(0, 20) : sortedFolders.slice(0, 6)).entries()) {
       const row = folderList.createDiv({ cls: "sd-folder-row" });
       row.createSpan({ cls: "sd-folder-rank", text: String(index + 1) });
-      row.createSpan({ cls: "sd-folder-name", text: folder || "/", attr: { title: folder || "/" } });
+      row.createSpan({
+        cls: "sd-folder-name",
+        text: folderExists(folder) ? folder || "/" : tf("{name}（已移走）", { name: folder }),
+        attr: { title: folder || "/" },
+      });
       const track = row.createDiv({ cls: "sd-folder-track" });
       const percent = folderWordsTotal > 0 ? (words / folderWordsTotal) * 100 : 0;
       track.createDiv({ cls: "sd-folder-fill" }).setCssStyles({ width: `${percent}%` });

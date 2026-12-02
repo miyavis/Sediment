@@ -35,6 +35,14 @@ export function countCheckedTasks(text: string): number {
   return (text.match(/^\s*[-*+]\s+\[(x|X)\]/gm) ?? []).length;
 }
 
+/** 大段捕获阈值：单次 ≥200 词才视为粘贴/导入；短内容算逐步写作。 */
+export const CAPTURE_THRESHOLD = 200;
+
+/** 本次写入中可归为「大段捕获」的词数；短内容返回 0，避免新建/小编辑被误标为粘贴。 */
+export function capturedPortion(added: number): number {
+  return added >= CAPTURE_THRESHOLD ? added : 0;
+}
+
 /**
  * 笔记归属日期：优先 frontmatter 的 created / date（YYYY-MM-DD），
  * 回退文件创建时间。导入的旧笔记也能归到正确的日子。
@@ -313,7 +321,8 @@ export class Tracker {
       this.store.updateDay(dayKey, (day) => {
         day.notesCreated += 1;
         day.wordsAdded += words;
-        day.capturedWords += words;
+        // 与编辑路径同口径：只有大段内容才算捕获，短笔记按逐步写作计。
+        day.capturedWords += capturedPortion(words);
         day.hourlyWords[hour] = (day.hourlyWords[hour] ?? 0) + words;
         day.folderWords[folder] = (day.folderWords[folder] ?? 0) + words;
       });
@@ -360,7 +369,7 @@ export class Tracker {
     const hour = new Date(this.clock.now()).getHours();
     const folder = file.parent?.path ?? "/";
     const counted = this.capWords(added);
-    const captured = counted >= 200 ? counted : 0;
+    const captured = capturedPortion(counted);
     this.store.updateDay(this.store.todayKey(), (day) => {
       day.wordsAdded += counted;
       day.wordsRemoved += removed;

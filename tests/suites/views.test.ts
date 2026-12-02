@@ -38,9 +38,9 @@ import {
   localStamp,
   isSameLocalDay,
 } from "../../src/utils/dates";
-import { countWords, countCheckedTasks, noteDateKey, Tracker } from "../../src/tracker";
+import { countWords, countCheckedTasks, noteDateKey, Tracker, capturedPortion } from "../../src/tracker";
 import { PomodoroManager, type PomodoroStorage } from "../../src/features/pomodoro";
-import { MemoManager, parseTodoPrefix, parseTodoItems } from "../../src/features/memo";
+import { MemoManager, parseTodoPrefix, parseTodoItems, isAgentTodoMemo } from "../../src/features/memo";
 import { buildWeeklyReview } from "../../src/features/review";
 import SedimentPlugin from "../../src/main";
 import { normalizeFolder } from "../../src/utils/vault";
@@ -67,6 +67,7 @@ import { idempotencyKey, redactAuditPath, redactSecrets } from "../../src/agent/
 import { computeDiff } from "../../src/ui/diff-modal";
 import { barChart, escapeAttr, goalRing, mean, multiLine, referenceLines, ring, sparkline } from "../../src/utils/charts";
 import { aggregateStrata, listMonths, recentStrataRange } from "../../src/utils/strata";
+import { narrowedChartDays, summarizeContribution } from "../../src/utils/overview-stats";
 import { logError } from "../../src/utils/log-error";
 import { getLocale, localeFromPersisted, setLocale, t, tf } from "../../src/i18n";
 import { findViolations, stripComments } from "../../scripts/lint-i18n.mjs";
@@ -691,8 +692,11 @@ test("reviewedChangeRows：已审查项归入变更历史，与待审行互补�
 });
 
 test("parseTodoPrefix：速记框 #todo 前缀解析日期时间，缺省默认今天", () => {
+  // 省略年份的 MM-DD 已过则顺延到下一年，跨年期间测试仍应成立。
+  const now = new Date();
+  const rolledYear = `${now.getFullYear()}-12-01` < dateKey(now) ? now.getFullYear() + 1 : now.getFullYear();
   assert.deepEqual(parseTodoPrefix("#todo 12-01 15:00 做某某事"), {
-    content: "做某某事", date: `${new Date().getFullYear()}-12-01`, time: "15:00",
+    content: "做某某事", date: `${rolledYear}-12-01`, time: "15:00",
   });
   assert.deepEqual(parseTodoPrefix("#todo 2027-01-05 9:30 开会"), {
     content: "开会", date: "2027-01-05", time: "09:30",
@@ -1013,6 +1017,68 @@ test("aggregateStrata：纯函数——不修改输入数据", () => {
   const snapshot = JSON.stringify(source);
   aggregateStrata(source, { from: "2026-01", to: "2026-02" });
   assert.equal(JSON.stringify(source), snapshot);
+});
+
+test("isAgentTodoMemo：待办/徽章/摘要共用口径，排除已归档与已转任务", () => {
+  const memo = { tags: ["to-agent"], converted: false, archived: false } as MemoRecord;
+  assert.equal(isAgentTodoMemo(memo), true);
+  assert.equal(isAgentTodoMemo({ ...memo, archived: true }), false, "归档后不再算待办");
+  assert.equal(isAgentTodoMemo({ ...memo, converted: true }), false, "已转任务不再算待办");
+  assert.equal(isAgentTodoMemo({ ...memo, tags: ["other"] }), false);
+  assert.equal(isAgentTodoMemo({ ...memo, archived: undefined }), true, "旧数据缺 archived 视为未归档");
+});
+
+test("capturedPortion：≥200 词才算大段捕获，短写入不计捕获", () => {
+  assert.equal(capturedPortion(0), 0);
+  assert.equal(capturedPortion(199), 0);
+  assert.equal(capturedPortion(200), 200);
+  assert.equal(capturedPortion(1234), 1234);
+});
+
+test("summarizeContribution：概览按贡献分聚合，不受其它指标影响", () => {
+  const days: Record<string, ReturnType<typeof day>> = {
+    "2026-11-01": day({ contribution: 0, focusMinutes: 25 }),
+    "2026-11-02": day({ contribution: 40, focusMinutes: 0 }),
+    "2026-11-03": day({ contribution: 120, focusMinutes: 50 }),
+  };
+  const summary = summarizeContribution(["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"], (key) => days[key]?.contribution ?? 0);
+  assert.equal(summary.total, 160);
+  assert.equal(summary.active, 2, "只有贡献分 > 0 才算活跃");
+  assert.equal(summary.bestKey, "2026-11-03");
+  assert.equal(summary.bestValue, 120);
+  assert.equal(summary.mean, 40); // 160 / 4，含空天
+  const empty = summarizeContribution([], () => 0);
+  assert.deepEqual(empty, { total: 0, active: 0, bestKey: null, bestValue: 0, mean: 0 });
+});
+
+test("narrowedChartDays：图表缩窗仅在 0 < 图表天数 < 区间天数时提示真实窗口", () => {
+  assert.equal(narrowedChartDays(14, 365), 14);
+  assert.equal(narrowedChartDays(14, 30), 14);
+  assert.equal(narrowedChartDays(7, 7), null, "7 天区间不会缩窗");
+  assert.equal(narrowedChartDays(365, 365), null);
+  assert.equal(narrowedChartDays(0, 365), null);
+  assert.equal(narrowedChartDays(Number.NaN, 365), null);
+});
+
+test("buildWeeklyReview：流水达到 500 条上限时标注可能少算", () => {
+  const store = {
+    settings: settings(),
+    data: {
+      toolCalls: Array.from({ length: 500 }, (_, i) => ({
+        time: new Date().toISOString(),
+        tool: "GET /stats",
+        agent: "qoder",
+        path: "",
+        seq: i,
+      })),
+      writeDecisions: [],
+      pendingWrites: [],
+    },
+    getDay: () => day({ contribution: 0 }),
+  } as never;
+  const md = buildWeeklyReview(store, new Date());
+  assert.match(md, /500/);
+  assert.match(md, /500 条|500 entries/);
 });
 
 test("A1：addMemo/delegateTask 的日记目标路径过完整门禁（黑名单/白名单/confirm 前置）", async () => {

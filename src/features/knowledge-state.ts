@@ -11,6 +11,8 @@ export interface KnowledgeState {
   total: number;
   drafts: number;
   accepted: number;
+  /** 既非 draft 也非 accepted（多为尚未写入 sediment_status 的旧笔记） */
+  unstatused: number;
   agentSourced: number;
   humanSourced: number;
   unregistered: number;
@@ -31,6 +33,7 @@ export function scanKnowledgeState(files: KnowledgeFile[], knowledgeFolder: stri
     total: 0,
     drafts: 0,
     accepted: 0,
+    unstatused: 0,
     agentSourced: 0,
     humanSourced: 0,
     unregistered: 0,
@@ -44,8 +47,10 @@ export function scanKnowledgeState(files: KnowledgeFile[], knowledgeFolder: stri
     if (prefix && !file.path.startsWith(prefix)) continue;
     state.total += 1;
     const fm = file.frontmatter ?? {};
-    if (fm.sediment_status === "draft") state.drafts += 1;
-    if (fm.sediment_status === "accepted") state.accepted += 1;
+    const status = typeof fm.sediment_status === "string" ? fm.sediment_status.trim() : "";
+    if (status === "draft") state.drafts += 1;
+    else if (status === "accepted") state.accepted += 1;
+    else state.unstatused += 1;
     const source = typeof fm.source === "string" ? fm.source.trim() : "";
     if (source === "agent") state.agentSourced += 1;
     else if (source === "human") state.humanSourced += 1;

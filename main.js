@@ -32,7 +32,7 @@ module.exports = __toCommonJS(main_exports);
 var import_obsidian31 = require("obsidian");
 
 // src/agent/api.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 
 // src/utils/vault.ts
 function normalizeFolder(path) {
@@ -903,8 +903,15 @@ var EN = {
   "\u5B9E\u65F6\u626B\u63CF\uFF0C\u4E0E\u5386\u53F2\u6D3B\u52A8\u7EDF\u8BA1\u53E3\u5F84\u4E0D\u540C\uFF1A\u5220\u9664/\u79FB\u52A8\u4F1A\u7ACB\u5373\u53CD\u6620\u5728\u8FD9\u91CC\u3002": "Live scan; unlike historical activity stats, deletes and moves show up here immediately.",
   "\u77E5\u8BC6\u7B14\u8BB0": "Knowledge notes",
   "\u5F85\u5BA1\u8349\u7A3F": "Drafts pending review",
+  "\u672A\u6807\u72B6\u6001": "No status",
+  "{n} \u7BC7\u672A\u6807\u72B6\u6001\uFF0C\u4E0D\u8BA1\u5165\u8349\u7A3F/\u5DF2\u91C7\u7EB3\u3002": "{n} notes have no status; not counted as drafts or accepted.",
   "\u6765\u6E90\u672A\u767B\u8BB0": "Unregistered source",
   "\u6700\u8FD1\u66F4\u65B0": "Last updated",
+  "\u65B0\u589E\u8BCD\u4E0E\u8D21\u732E\u5206\u4EC5\u7EDF\u8BA1\u4EBA\u5DE5\u5199\u4F5C\uFF1BAI \u5199\u5165\u5B57\u6570\u5217\u5728\u5730\u5C42\u300CAI \u5199\u300D\u5C42\u3002": "Words and contribution count human writing only; AI writing appears in the strata AI layer.",
+  "AI \u5199\u6309\u6BCF\u6B21\u63D0\u4EA4\u7684\u5B57\u6570\u7D2F\u8BA1\uFF0C\u8986\u76D6\u5F0F\u91CD\u5199\u4F1A\u91CD\u590D\u8BA1\u5165\uFF1B\u8D21\u732E\u5206\u4E0D\u542B AI \u5B57\u3002": "AI words accumulate per submitted write; overwrites count again. Contribution excludes AI words.",
+  "\u805A\u7126\u6700\u8FD1 {n} \u5929": "Last {n} days",
+  "{name}\uFF08\u5DF2\u79FB\u8D70\uFF09": "{name} (moved)",
+  "\u8C03\u7528/\u5BA1\u6279\u6D41\u6C34\u4EC5\u4FDD\u7559\u6700\u8FD1 500 \u6761\uFF0C\u66F4\u65E9\u8BB0\u5F55\u53EF\u80FD\u672A\u8BA1\u5165\u3002": "Tool-call/decision logs keep the latest 500 entries; older records may be missing.",
   // 阶段一 Task 7：来源未登记
   "\u6765\u6E90\u672A\u767B\u8BB0 \xB7 {n}": "Unregistered source \xB7 {n}",
   "\u8FD9\u4E9B\u77E5\u8BC6\u7B14\u8BB0\u6CA1\u6709 source \u5C5E\u6027\uFF08\u53EF\u80FD\u6765\u81EA\u7ED5\u8FC7 MCP \u7684\u76F4\u5199\u6216\u624B\u52A8\u65B0\u5EFA\uFF09\u3002\u6807\u8BB0\u4E3A\u4EBA\u5DE5\u540E\u8BA1\u5165\u4EBA\u5DE5\u6765\u6E90\uFF1B\u4E0D\u6539\u52A8\u6B63\u6587\u3002": "These knowledge notes have no source property (possibly written directly, bypassing MCP, or created manually). Marking as human records them as human-sourced; the note body is untouched.",
@@ -1540,6 +1547,10 @@ function countCheckedTasks(text) {
   var _a2;
   return ((_a2 = text.match(/^\s*[-*+]\s+\[(x|X)\]/gm)) != null ? _a2 : []).length;
 }
+var CAPTURE_THRESHOLD = 200;
+function capturedPortion(added) {
+  return added >= CAPTURE_THRESHOLD ? added : 0;
+}
 function noteDateKey(text, fallback) {
   const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (frontmatter) {
@@ -1770,7 +1781,7 @@ var Tracker = class {
         var _a3, _b2;
         day.notesCreated += 1;
         day.wordsAdded += words;
-        day.capturedWords += words;
+        day.capturedWords += capturedPortion(words);
         day.hourlyWords[hour] = ((_a3 = day.hourlyWords[hour]) != null ? _a3 : 0) + words;
         day.folderWords[folder] = ((_b2 = day.folderWords[folder]) != null ? _b2 : 0) + words;
       });
@@ -1808,7 +1819,7 @@ var Tracker = class {
     const hour = new Date(this.clock.now()).getHours();
     const folder = (_b = (_a2 = file.parent) == null ? void 0 : _a2.path) != null ? _b : "/";
     const counted = this.capWords(added);
-    const captured = counted >= 200 ? counted : 0;
+    const captured = capturedPortion(counted);
     this.store.updateDay(this.store.todayKey(), (day) => {
       var _a3, _b2;
       day.wordsAdded += counted;
@@ -2500,6 +2511,9 @@ function buildWeeklyReview(store, anchor) {
   }
   lines.push("");
   lines.push(`> ${t("\u53E3\u5F84\uFF1A\u4EE5\u4E0A\u4E3A Agent \u5199\u5165\u4E0E\u5BA1\u6279\u6D3B\u52A8\uFF0C\u4EBA\u7C7B\u5199\u4F5C\u7EDF\u8BA1\u4E0D\u8BA1\u5165\u672C\u590D\u76D8\u3002")}`);
+  if (calls.length >= 500 || decisions.length >= 500) {
+    lines.push(`> ${t("\u8C03\u7528/\u5BA1\u6279\u6D41\u6C34\u4EC5\u4FDD\u7559\u6700\u8FD1 500 \u6761\uFF0C\u66F4\u65E9\u8BB0\u5F55\u53EF\u80FD\u672A\u8BA1\u5165\u3002")}`);
+  }
   return lines.join("\n");
 }
 
@@ -2849,10 +2863,361 @@ var noteQueryMethods = {
 };
 
 // src/agent/api-tasks.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 
 // src/features/tasks.ts
+var import_obsidian7 = require("obsidian");
+
+// src/features/memo.ts
 var import_obsidian6 = require("obsidian");
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function isAgentTodoMemo(memo) {
+  return memo.tags.includes("to-agent") && !memo.converted && !memo.archived;
+}
+function headingIndex(content, heading) {
+  var _a2;
+  const match = content.match(new RegExp(`^${escapeRegExp(heading)}[ \\t]*$`, "m"));
+  return (_a2 = match == null ? void 0 : match.index) != null ? _a2 : -1;
+}
+var BULLET_PREFIX = /^[-*+•]\s+/;
+var NUMBER_PREFIX = /^\d{1,2}[.、)](?!\d)\s*/;
+function parseTodoItems(text) {
+  const lines = text.split("\n").map((l) => l.trim().replace(BULLET_PREFIX, "").trim()).filter(Boolean);
+  const splitLine = (line) => line.split(/[|｜]/).flatMap((part) => {
+    const numbered = part.split(/(?:^|\s)(?:\d{1,2}[.、)](?!\d)\s*)/).map((s) => s.trim()).filter(Boolean);
+    return numbered.length > 1 ? numbered : [part.replace(NUMBER_PREFIX, "").trim()];
+  }).filter(Boolean);
+  const flat = lines.flatMap(splitLine).filter(Boolean);
+  if (flat.length <= 1) return { items: flat };
+  const first = lines[0];
+  const colon = /:\/\//.test(first) ? null : first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+  if (colon) {
+    const parent = colon[1].replace(NUMBER_PREFIX, "").replace(BULLET_PREFIX, "").trim();
+    const rest = [colon[2], ...lines.slice(1)].flatMap(splitLine).filter(Boolean);
+    if (parent && rest.length > (colon[2].trim() ? 1 : 0)) return { parent, items: rest };
+  }
+  return { items: flat };
+}
+function parseTodoPrefix(text) {
+  var _a2, _b;
+  const match = text.match(/^\s*#(?:todo|task)\b[ \t]*([\s\S]*)$/i);
+  if (!match) return null;
+  const lines = match[1].split(/\r?\n/);
+  let rest = ((_a2 = lines.shift()) != null ? _a2 : "").trim();
+  const now = /* @__PURE__ */ new Date();
+  let date = dateKey(now);
+  let time = "";
+  let invalidDate = false;
+  let invalidTime = false;
+  const useDate = (candidate) => {
+    if (isValidDateKey(candidate)) date = candidate;
+    else {
+      date = dateKey(now);
+      invalidDate = true;
+    }
+  };
+  const full = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$/);
+  const short = rest.match(/^(\d{1,2})-(\d{1,2})\s*(.*)$/);
+  const cnDay = rest.match(/^(\d{1,2})[月/](\d{1,2})[日号]?\s*(.*)$/);
+  const relative = { \u4ECA\u5929: 0, \u660E\u65E5: 1, \u660E\u5929: 1, \u540E\u5929: 2, \u5927\u540E\u5929: 3 };
+  const relMatch = rest.match(/^(今天|明日|明天|后天|大后天)\s*(.*)$/);
+  if (full) {
+    useDate(`${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`);
+    rest = full[4].trim();
+  } else if (short) {
+    let year = now.getFullYear();
+    const candidate = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
+    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
+    useDate(`${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`);
+    rest = short[3].trim();
+  } else if (cnDay) {
+    let year = now.getFullYear();
+    const candidate = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
+    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
+    useDate(`${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`);
+    rest = cnDay[3].trim();
+  } else if (relMatch && relative[relMatch[1]] !== void 0) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + relative[relMatch[1]]);
+    date = dateKey(d);
+    rest = relMatch[2].trim();
+  }
+  const timeMatch = rest.match(/^(\d{1,2}):(\d{2})\s*(.*)$/);
+  const cnTime = rest.match(/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点(半)?\s*(.*)$/);
+  if (timeMatch) {
+    const hour = Number(timeMatch[1]);
+    const minute = Number(timeMatch[2]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+    } else {
+      invalidTime = true;
+    }
+    rest = timeMatch[3].trim();
+  } else if (cnTime) {
+    let hour = Number(cnTime[2]);
+    const period = (_b = cnTime[1]) != null ? _b : "";
+    if (period === "\u4E0B\u5348" || period === "\u665A\u4E0A") {
+      if (hour < 12) hour += 12;
+      else if (hour === 12) hour = 0;
+    }
+    if (period === "\u51CC\u6668" && hour === 12) hour = 0;
+    if (hour >= 0 && hour <= 23) {
+      const minute = cnTime[3] ? "30" : "00";
+      time = `${String(hour).padStart(2, "0")}:${minute}`;
+    } else {
+      invalidTime = true;
+    }
+    rest = cnTime[4].trim();
+  }
+  const content = [rest, ...lines].join("\n").trim();
+  if (!content) return null;
+  return {
+    content,
+    date,
+    time,
+    ...invalidDate ? { invalidDate: true } : {},
+    ...invalidTime ? { invalidTime: true } : {}
+  };
+}
+var MemoManager = class {
+  constructor(plugin) {
+    this.plugin = plugin;
+  }
+  get store() {
+    return this.plugin.store;
+  }
+  async add(text, tags = [], source) {
+    const clean = text.trim();
+    if (!clean) return null;
+    const now = /* @__PURE__ */ new Date();
+    const todo = parseTodoPrefix(clean);
+    if (todo) {
+      if (todo.invalidDate) new import_obsidian6.Notice(t("\u65E5\u671F\u65E0\u6548\uFF0C\u5DF2\u6309\u4ECA\u5929\u5904\u7406"));
+      if (todo.invalidTime) new import_obsidian6.Notice(t("\u65F6\u95F4\u65E0\u6548\uFF0C\u5DF2\u5FFD\u7565"));
+      const group = parseTodoItems(todo.content);
+      const added = await this.addTasks(group, todo.date, todo.time);
+      if (!added) return null;
+      return {
+        id: `task-${now.getTime().toString(36)}`,
+        date: todo.date,
+        time: todo.time || hhmm(/* @__PURE__ */ new Date()),
+        text: todo.content,
+        tags: ["task"],
+        converted: true,
+        isTask: true
+      };
+    }
+    const memo = {
+      id: `${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      date: dateKey(now),
+      time: hhmm(now),
+      text: clean,
+      tags,
+      converted: false,
+      ...source ? { sourcePath: source.path, sourceLine: source.line } : {}
+    };
+    this.store.addMemo(memo);
+    await this.appendToDailyNote(memo);
+    new import_obsidian6.Notice(t("\u901F\u8BB0\u5DF2\u8BB0\u5F55"));
+    return memo;
+  }
+  dailyNotePath(date) {
+    return dailyNotePath(this.store.settings, parseKey(date));
+  }
+  /** 自定义标题若漏写 # 则补成二级标题，保证按行精确匹配。 */
+  memoHeading() {
+    const raw = this.store.settings.memoHeading.trim();
+    if (!raw) return "## \u901F\u8BB0";
+    return /^#{1,6}\s/.test(raw) ? raw : `## ${raw}`;
+  }
+  /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
+   *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
+   *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
+   *  有父项时父项带勾选框，子项缩进一级各自带勾选框；无父项则并列。
+   *  @param date YYYY-MM-DD；@param time HH:mm（可空，空则只写日期）。 */
+  async addTasks(group, date, time) {
+    const items = group.items.map((s) => s.trim()).filter(Boolean);
+    if (items.length === 0) return false;
+    const vault = this.plugin.app.vault;
+    const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
+    const path = this.dailyNotePath(date);
+    await ensureFolder(vault, folder);
+    await ensureParentFolder(vault, path);
+    const existing = vault.getAbstractFileByPath(path);
+    const file = existing instanceof import_obsidian6.TFile ? existing : await vault.create(path, `# ${date}
+
+`);
+    await vault.process(file, (content) => {
+      const stamp = time ? `${time} \xB7 ` : "";
+      const lines = group.parent ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `	- [ ] ${stamp}${s}`)] : items.map((s) => `- [ ] ${stamp}${s}`);
+      const block = lines.join("\n");
+      const heading = "## \u5F85\u529E";
+      const index = headingIndex(content, heading);
+      let next;
+      if (index >= 0) {
+        const lineEnd = content.indexOf("\n", index);
+        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+        next = `${content.slice(0, insertAt)}${block}
+${content.slice(insertAt)}`;
+      } else {
+        next = `${content.trimEnd()}
+
+${heading}
+
+${block}
+`;
+      }
+      return next;
+    });
+    new import_obsidian6.Notice(t("\u5F85\u529E\u5DF2\u52A0\u5165\u65E5\u8BB0"));
+    return true;
+  }
+  /** 单条待办的兼容入口（保留给可能的外部调用）。 */
+  async addTask(text, date, time) {
+    return this.addTasks({ items: [text] }, date, time);
+  }
+  async appendToDailyNote(memo) {
+    const vault = this.plugin.app.vault;
+    const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
+    const path = this.dailyNotePath(memo.date);
+    await ensureFolder(vault, folder);
+    await ensureParentFolder(vault, path);
+    const existing = vault.getAbstractFileByPath(path);
+    const file = existing instanceof import_obsidian6.TFile ? existing : await vault.create(path, `# ${memo.date}
+
+`);
+    await vault.process(file, (content) => {
+      const heading = this.memoHeading();
+      const callout = `${this.calloutHeader(memo)}
+${memo.text.split("\n").map((line) => `> ${line}`).join("\n")}
+`;
+      const index = headingIndex(content, heading);
+      let next;
+      if (index >= 0) {
+        const lineEnd = content.indexOf("\n", index);
+        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+        next = `${content.slice(0, insertAt)}
+${callout}${content.slice(insertAt)}`;
+      } else {
+        next = `${content.trimEnd()}
+
+${heading}
+
+${callout}`;
+      }
+      return next;
+    });
+  }
+  calloutHeader(memo) {
+    const tagStr = memo.tags.length ? ` ${memo.tags.map((tag) => `#${tag.replace(/^#/, "")}`).join(" ")}` : "";
+    return `> [!memo] ${memo.time}${tagStr} %%memo:${memo.id}%%`;
+  }
+  /**
+   * 在日记文本中定位某条速记的 Callout 行区间 [start, end)。
+   * 优先按行内 id 锚点匹配；旧数据没有锚点时回退「时间 + 正文首行」双重匹配，
+   * 避免误改同一分钟的另一条速记。
+   */
+  findCalloutRange(lines, memo, textOverride) {
+    const anchor = `%%memo:${memo.id}%%`;
+    const rangeAt = (i) => {
+      let end = i + 1;
+      while (end < lines.length && lines[end].startsWith(">")) end += 1;
+      return { start: i, end };
+    };
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i].startsWith("> [!memo]") && lines[i].includes(anchor)) return rangeAt(i);
+    }
+    const headerPrefix = `> [!memo] ${memo.time}`;
+    const memoLines = (textOverride != null ? textOverride : memo.text).split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!lines[i].startsWith(headerPrefix)) continue;
+      let match = true;
+      for (let j = 0; j < memoLines.length; j += 1) {
+        if (lines[i + 1 + j] !== `> ${memoLines[j]}`) {
+          match = false;
+          break;
+        }
+      }
+      if (!match) continue;
+      return rangeAt(i);
+    }
+    return null;
+  }
+  /** 把 data.json 里的最新标签同步回日记 Callout（claim/complete/编辑后调用）。 */
+  async syncTags(memo) {
+    const file = this.plugin.app.vault.getAbstractFileByPath(this.dailyNotePath(memo.date));
+    if (!(file instanceof import_obsidian6.TFile)) return;
+    await this.plugin.app.vault.process(file, (data) => {
+      const lines = data.split("\n");
+      const range = this.findCalloutRange(lines, memo);
+      if (!range) return data;
+      lines[range.start] = this.calloutHeader(memo);
+      return lines.join("\n");
+    });
+  }
+  /** 重写或删除日记里的 Callout。nextText 为 null 表示删除整块。返回是否匹配成功。 */
+  async updateCallout(memo, nextText, oldText) {
+    const file = this.plugin.app.vault.getAbstractFileByPath(this.dailyNotePath(memo.date));
+    if (!(file instanceof import_obsidian6.TFile)) return false;
+    let found = false;
+    await this.plugin.app.vault.process(file, (data) => {
+      const lines = data.split("\n");
+      const range = this.findCalloutRange(lines, memo, oldText);
+      if (!range) return data;
+      found = true;
+      if (nextText === null) {
+        let start = range.start;
+        let end = range.end;
+        if (lines[start - 1] === "") start -= 1;
+        else if (lines[end] === "") end += 1;
+        lines.splice(start, end - start);
+      } else {
+        const body = nextText.split("\n").map((line) => `> ${line}`);
+        lines.splice(range.start, range.end - range.start, this.calloutHeader(memo), ...body);
+      }
+      return lines.join("\n");
+    });
+    return found;
+  }
+  /** 编辑速记正文（可选同时改标签），双写同步日记 Callout；失配时明确提示。 */
+  async edit(id, text, tags) {
+    const memo = this.store.data.memos.find((item) => item.id === id);
+    if (!memo) return null;
+    const clean = text.trim();
+    if (!clean) return null;
+    const oldText = memo.text;
+    const nextTags = tags ? tags.map((tag) => tag.replace(/^#/, "")).filter(Boolean) : memo.tags;
+    const synced = await this.updateCallout({ ...memo, tags: nextTags }, clean, oldText);
+    memo.text = clean;
+    memo.tags = nextTags;
+    this.store.scheduleSave();
+    new import_obsidian6.Notice(synced ? t("\u901F\u8BB0\u5DF2\u66F4\u65B0") : t("\u672A\u627E\u5230\u65E5\u8BB0\u4E2D\u5BF9\u5E94\u6761\u76EE\uFF0C\u901F\u8BB0\u5DF2\u66F4\u65B0\u4F46\u65E5\u8BB0\u672A\u540C\u6B65"));
+    return memo;
+  }
+  /** 删除速记：data.json 与日记 Callout 一起移除；失配时尽力按旧文本清理并提示。 */
+  async remove(id) {
+    const index = this.store.data.memos.findIndex((item) => item.id === id);
+    if (index < 0) return false;
+    const memo = this.store.data.memos[index];
+    const synced = await this.updateCallout(memo, null);
+    this.store.data.memos.splice(index, 1);
+    this.store.scheduleSave();
+    new import_obsidian6.Notice(synced ? t("\u901F\u8BB0\u5DF2\u5220\u9664") : t("\u672A\u627E\u5230\u65E5\u8BB0\u4E2D\u5BF9\u5E94\u6761\u76EE\uFF0C\u4EC5\u5220\u9664\u4E86\u901F\u8BB0\u8BB0\u5F55"));
+    return true;
+  }
+  /** 归档/取消归档：只影响列表与积压统计，日记里的历史记录保留。 */
+  setArchived(id, archived) {
+    const memo = this.store.data.memos.find((item) => item.id === id);
+    if (!memo) return null;
+    memo.archived = archived;
+    this.store.scheduleSave();
+    return memo;
+  }
+};
+
+// src/features/tasks.ts
 var CHECKBOX = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
 var TASK_TAG = /(^|\s)#(task|todo)\b/i;
 var TEMPLATE_FOLDER = /(^|\/)[Tt]emplates\//;
@@ -2908,7 +3273,7 @@ var TaskManager = class {
     var _a2, _b, _c;
     if (inFolder(path, dailyFolder)) return true;
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian6.TFile)) return false;
+    if (!(file instanceof import_obsidian7.TFile)) return false;
     const metadata = this.plugin.app.metadataCache;
     const cache = (_a2 = metadata == null ? void 0 : metadata.getFileCache) == null ? void 0 : _a2.call(metadata, file);
     if (!(metadata == null ? void 0 : metadata.getFileCache) || !cache) return true;
@@ -2933,7 +3298,7 @@ var TaskManager = class {
   }
   /** 速记委派的 Agent 任务（不读库）。 */
   agentTasks() {
-    return this.plugin.store.data.memos.filter((memo) => memo.tags.includes("to-agent") && !memo.converted && !memo.archived).map((memo) => ({
+    return this.plugin.store.data.memos.filter(isAgentTodoMemo).map((memo) => ({
       path: "",
       line: 0,
       text: memo.text,
@@ -3023,7 +3388,7 @@ var TaskManager = class {
   async complete(path, line, expectedText) {
     if (!Number.isInteger(line) || line < 1) throw new Error(t("\u884C\u53F7\u5FC5\u987B\u4E3A\u6B63\u6574\u6570"));
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian6.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${path}`);
+    if (!(file instanceof import_obsidian7.TFile)) throw new Error(`\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${path}`);
     const parentLines = [];
     await this.plugin.app.vault.process(file, (data) => {
       const lines = data.split("\n");
@@ -3088,7 +3453,7 @@ var TaskManager = class {
     await ensureFolder(this.plugin.app.vault, folder);
     await ensureParentFolder(this.plugin.app.vault, path);
     const existing = this.plugin.app.vault.getAbstractFileByPath(path);
-    const file = existing instanceof import_obsidian6.TFile ? existing : await this.plugin.app.vault.create(path, `# ${today}
+    const file = existing instanceof import_obsidian7.TFile ? existing : await this.plugin.app.vault.create(path, `# ${today}
 
 `);
     const grouped = /* @__PURE__ */ new Map();
@@ -3127,7 +3492,7 @@ var taskMethods = {
     this.assertPathAllowed(safe, "patch");
     if (!bypassConfirm && this.isConfirmMode()) {
       const file = this.vault.getAbstractFileByPath(safe);
-      const before = file instanceof import_obsidian7.TFile ? await this.vault.read(file) : "";
+      const before = file instanceof import_obsidian8.TFile ? await this.vault.read(file) : "";
       const after = before.split("\n").map((item, index) => index === line - 1 ? toggleCheckboxLine(item) : item).join("\n");
       return this.holdForConfirm("complete_task", safe, "task_complete", { path: safe, line }, before, after, meta);
     }
@@ -3140,7 +3505,7 @@ var taskMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const daily = dailyNotePath(this.plugin.store.settings, /* @__PURE__ */ new Date());
-    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof import_obsidian7.TFile;
+    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof import_obsidian8.TFile;
     this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
     if (!bypassConfirm && this.isConfirmMode()) {
       const tasks = await this.plugin.tasks.list("all");
@@ -3164,7 +3529,7 @@ ${task.text}
     const settings = this.plugin.store.settings;
     const now = /* @__PURE__ */ new Date();
     const path = dailyNotePath(settings, now);
-    const dailyExists = this.vault.getAbstractFileByPath(path) instanceof import_obsidian7.TFile;
+    const dailyExists = this.vault.getAbstractFileByPath(path) instanceof import_obsidian8.TFile;
     this.assertPathAllowed(path, dailyExists ? "patch" : "create");
     const accessible = (target) => isPathAllowedByMode(target, settings);
     if (!bypassConfirm && this.isConfirmMode()) {
@@ -3228,7 +3593,7 @@ ${task.text}
 };
 
 // src/agent/api-knowledge.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 function fmScalar(value) {
   return value.replace(/[\r\n]+/g, " ").trim();
 }
@@ -3250,7 +3615,7 @@ var knowledgeMethods = {
     };
     const folder = normalizeFolder(this.plugin.store.settings.workLogFolder);
     const path = folder ? `${folder}/${log.date}.md` : `${log.date}.md`;
-    const logExists = this.vault.getAbstractFileByPath(path) instanceof import_obsidian8.TFile;
+    const logExists = this.vault.getAbstractFileByPath(path) instanceof import_obsidian9.TFile;
     this.assertPathAllowed(path, logExists ? "patch" : "create");
     const block = [
       `## ${log.time} \xB7 ${log.agent}`,
@@ -3270,7 +3635,7 @@ var knowledgeMethods = {
     ].join("\n");
     if (!bypassConfirm && this.isConfirmMode()) {
       const abstract2 = this.vault.getAbstractFileByPath(path);
-      const exists = abstract2 instanceof import_obsidian8.TFile;
+      const exists = abstract2 instanceof import_obsidian9.TFile;
       const previous2 = exists ? await this.vault.read(abstract2) : "";
       const preview = exists ? previous2 : `# ${t("\u5DE5\u4F5C\u65E5\u5FD7")} ${log.date}
 
@@ -3281,7 +3646,7 @@ ${block}`, meta);
     }
     await ensureFolder(this.vault, folder);
     const abstract = this.vault.getAbstractFileByPath(path);
-    const file = abstract instanceof import_obsidian8.TFile ? abstract : await this.vault.create(path, `# ${t("\u5DE5\u4F5C\u65E5\u5FD7")} ${log.date}
+    const file = abstract instanceof import_obsidian9.TFile ? abstract : await this.vault.create(path, `# ${t("\u5DE5\u4F5C\u65E5\u5FD7")} ${log.date}
 
 `);
     const previous = await this.vault.read(file);
@@ -3386,7 +3751,7 @@ ${block}`);
 };
 
 // src/agent/api-note-writes.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 var noteWriteMethods = {
   async writeNote(path, content, mode = "create", bypassConfirm = false, meta) {
     const safe = safeAgentPath(path, this.vault.configDir);
@@ -3397,8 +3762,8 @@ var noteWriteMethods = {
     const knowledgeBase = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
     const finalContent = mode === "create" && knowledgeBase.length > 0 && safe.startsWith(`${knowledgeBase}/`) ? stampAgentProvenance(content, (meta == null ? void 0 : meta.agent) || "agent", dateKey(/* @__PURE__ */ new Date())) : content;
     if (!bypassConfirm && ((meta == null ? void 0 : meta.hold) || this.isConfirmMode())) {
-      const previous = existing instanceof import_obsidian9.TFile ? await this.vault.read(existing) : "";
-      const after = mode === "append" && existing instanceof import_obsidian9.TFile ? `${previous.trimEnd()}
+      const previous = existing instanceof import_obsidian10.TFile ? await this.vault.read(existing) : "";
+      const after = mode === "append" && existing instanceof import_obsidian10.TFile ? `${previous.trimEnd()}
 
 ${finalContent}` : finalContent;
       return {
@@ -3408,13 +3773,13 @@ ${finalContent}` : finalContent;
     }
     await ensureFolder(this.vault, folder);
     this.plugin.tracker.markAgentWrite(safe);
-    if (mode === "append" && existing instanceof import_obsidian9.TFile) {
+    if (mode === "append" && existing instanceof import_obsidian10.TFile) {
       const previous = await this.vault.read(existing);
       this.backupNote(safe, previous, meta);
       await this.vault.modify(existing, `${previous.trimEnd()}
 
 ${finalContent}`);
-    } else if (existing instanceof import_obsidian9.TFile) {
+    } else if (existing instanceof import_obsidian10.TFile) {
       const previous = await this.vault.read(existing);
       this.backupNote(safe, previous, meta);
       await this.vault.modify(existing, finalContent);
@@ -3428,7 +3793,7 @@ ${finalContent}`);
   },
   async addMemo(text, tags = [], sourcePath, sourceLine, bypassConfirm = false, meta) {
     const daily = dailyNotePath(this.plugin.store.settings, /* @__PURE__ */ new Date());
-    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof import_obsidian9.TFile;
+    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof import_obsidian10.TFile;
     this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
     if (!bypassConfirm && this.isConfirmMode()) {
       const tagStr = tags.length ? `
@@ -3457,7 +3822,7 @@ function generateToken() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16))).map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 function safeAgentPath(input, configDir) {
-  const path = (0, import_obsidian10.normalizePath)(String(input != null ? input : "")).replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+/g, "/");
+  const path = (0, import_obsidian11.normalizePath)(String(input != null ? input : "")).replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+/g, "/");
   if (!path) throw new ApiError("EMPTY_PATH", "\u8DEF\u5F84\u4E0D\u80FD\u4E3A\u7A7A");
   if (path.split("/").some((part) => part === ".." || part === ".")) {
     throw new ApiError("FORBIDDEN", "\u975E\u6CD5\u8DEF\u5F84\uFF1A\u4E0D\u5141\u8BB8 . \u6216 ..");
@@ -3589,7 +3954,7 @@ var AgentApi = class {
     }
     if (operation !== "read" && this.deniedTags().length > 0) {
       const file = this.vault.getAbstractFileByPath(path);
-      if (file instanceof import_obsidian10.TFile && this.hasDeniedTag(file)) {
+      if (file instanceof import_obsidian11.TFile && this.hasDeniedTag(file)) {
         const message = tf("\u5199\u5165\u88AB\u62D2\u7EDD\uFF1A{path} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E", { path });
         this.plugin.store.logDiagnostic("security", message);
         throw new ApiError("FORBIDDEN", message, 403);
@@ -3795,7 +4160,7 @@ var AgentApi = class {
 };
 
 // src/agent/server.ts
-var import_obsidian11 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 
 // src/agent/security.ts
 function redactAuditPath(path) {
@@ -3858,10 +4223,10 @@ var AgentServer = class {
       });
       this.server = server;
       this.running = desired;
-      new import_obsidian11.Notice(tf("Agent API \u5DF2\u542F\u52A8\uFF1Ahttp://127.0.0.1:{port}", { port: desired.port }));
+      new import_obsidian12.Notice(tf("Agent API \u5DF2\u542F\u52A8\uFF1Ahttp://127.0.0.1:{port}", { port: desired.port }));
     } catch (error) {
       logError(this.plugin.store, "Agent API \u542F\u52A8\u5931\u8D25", error);
-      new import_obsidian11.Notice(tf("Agent API \u542F\u52A8\u5931\u8D25\uFF08\u7AEF\u53E3 {port}\uFF09\uFF1A{error}", { port: desired.port, error: String(error) }));
+      new import_obsidian12.Notice(tf("Agent API \u542F\u52A8\u5931\u8D25\uFF08\u7AEF\u53E3 {port}\uFF09\uFF1A{error}", { port: desired.port, error: String(error) }));
       this.running = null;
       this.server = null;
     }
@@ -4217,7 +4582,7 @@ function sanitizeServerError(error) {
 }
 
 // src/agent/semantic.ts
-var import_obsidian12 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 
 // src/agent/embedding.ts
 function normalizeEndpoint(endpoint) {
@@ -4283,7 +4648,7 @@ var OllamaEmbeddingClient = class {
 
 // src/agent/semantic.ts
 var obsidianRequest = async (options) => {
-  const response = await (0, import_obsidian12.requestUrl)({
+  const response = await (0, import_obsidian13.requestUrl)({
     url: options.url,
     method: options.method,
     headers: options.headers,
@@ -4428,7 +4793,7 @@ var SemanticIndex = class {
     this.vectors.delete(path);
     this.embeddingVectors.delete(path);
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian12.TFile) || !this.fileAllowed(file)) {
+    if (!(file instanceof import_obsidian13.TFile) || !this.fileAllowed(file)) {
       if (had) this.documents = Math.max(0, this.documents - 1);
       return;
     }
@@ -4687,7 +5052,7 @@ var SemanticIndex = class {
 };
 
 // src/data/store.ts
-var import_obsidian13 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 
 // src/types.ts
 var METRICS = [
@@ -5220,7 +5585,7 @@ var Store = class {
     const now = Date.now();
     if (now - this.lastSaveNoticeAt >= 6e4) {
       this.lastSaveNoticeAt = now;
-      new import_obsidian13.Notice(t("\u6570\u636E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u78C1\u76D8\u7A7A\u95F4\u6216\u6587\u4EF6\u6743\u9650"));
+      new import_obsidian14.Notice(t("\u6570\u636E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u78C1\u76D8\u7A7A\u95F4\u6216\u6587\u4EF6\u6743\u9650"));
     }
   }
   /** 把 data.json 快照写入库内普通文件夹，按设置保留最近若干份。失败向调用方抛错。 */
@@ -5483,14 +5848,14 @@ var Store = class {
       if (record.stale || this.staleExempt.has(record.id) || !targets.has(record.path)) continue;
       const file = this.plugin.app.vault.getAbstractFileByPath(record.path);
       if (record.expectAbsent) {
-        if (file instanceof import_obsidian13.TFile) {
+        if (file instanceof import_obsidian14.TFile) {
           record.stale = true;
           marked += 1;
         }
         continue;
       }
       if (record.before === "") continue;
-      if (!(file instanceof import_obsidian13.TFile)) {
+      if (!(file instanceof import_obsidian14.TFile)) {
         record.stale = true;
         marked += 1;
         continue;
@@ -5514,7 +5879,7 @@ var Store = class {
   async rebasePendingAfterApprove(path, oldBeforeHash, recomputeAfter) {
     var _a2;
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian13.TFile)) return 0;
+    if (!(file instanceof import_obsidian14.TFile)) return 0;
     const current = await this.plugin.app.vault.read(file);
     const newHash = contentHash(current);
     let rebased = 0;
@@ -5538,9 +5903,9 @@ var Store = class {
     if (!(record == null ? void 0 : record.stale)) return false;
     const file = this.plugin.app.vault.getAbstractFileByPath(record.path);
     if (record.expectAbsent) {
-      if (file instanceof import_obsidian13.TFile) return false;
+      if (file instanceof import_obsidian14.TFile) return false;
     } else {
-      if (!(file instanceof import_obsidian13.TFile)) return false;
+      if (!(file instanceof import_obsidian14.TFile)) return false;
       if (record.beforeHash && contentHash(await this.plugin.app.vault.read(file)) !== record.beforeHash) {
         return false;
       }
@@ -5558,352 +5923,6 @@ var Store = class {
     this.data.focusSessions.unshift(record);
     if (this.data.focusSessions.length > 500) this.data.focusSessions.length = 500;
     this.scheduleSave();
-  }
-};
-
-// src/features/memo.ts
-var import_obsidian14 = require("obsidian");
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function headingIndex(content, heading) {
-  var _a2;
-  const match = content.match(new RegExp(`^${escapeRegExp(heading)}[ \\t]*$`, "m"));
-  return (_a2 = match == null ? void 0 : match.index) != null ? _a2 : -1;
-}
-var BULLET_PREFIX = /^[-*+•]\s+/;
-var NUMBER_PREFIX = /^\d{1,2}[.、)](?!\d)\s*/;
-function parseTodoItems(text) {
-  const lines = text.split("\n").map((l) => l.trim().replace(BULLET_PREFIX, "").trim()).filter(Boolean);
-  const splitLine = (line) => line.split(/[|｜]/).flatMap((part) => {
-    const numbered = part.split(/(?:^|\s)(?:\d{1,2}[.、)](?!\d)\s*)/).map((s) => s.trim()).filter(Boolean);
-    return numbered.length > 1 ? numbered : [part.replace(NUMBER_PREFIX, "").trim()];
-  }).filter(Boolean);
-  const flat = lines.flatMap(splitLine).filter(Boolean);
-  if (flat.length <= 1) return { items: flat };
-  const first = lines[0];
-  const colon = /:\/\//.test(first) ? null : first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
-  if (colon) {
-    const parent = colon[1].replace(NUMBER_PREFIX, "").replace(BULLET_PREFIX, "").trim();
-    const rest = [colon[2], ...lines.slice(1)].flatMap(splitLine).filter(Boolean);
-    if (parent && rest.length > (colon[2].trim() ? 1 : 0)) return { parent, items: rest };
-  }
-  return { items: flat };
-}
-function parseTodoPrefix(text) {
-  var _a2, _b;
-  const match = text.match(/^\s*#(?:todo|task)\b[ \t]*([\s\S]*)$/i);
-  if (!match) return null;
-  const lines = match[1].split(/\r?\n/);
-  let rest = ((_a2 = lines.shift()) != null ? _a2 : "").trim();
-  const now = /* @__PURE__ */ new Date();
-  let date = dateKey(now);
-  let time = "";
-  let invalidDate = false;
-  let invalidTime = false;
-  const useDate = (candidate) => {
-    if (isValidDateKey(candidate)) date = candidate;
-    else {
-      date = dateKey(now);
-      invalidDate = true;
-    }
-  };
-  const full = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$/);
-  const short = rest.match(/^(\d{1,2})-(\d{1,2})\s*(.*)$/);
-  const cnDay = rest.match(/^(\d{1,2})[月/](\d{1,2})[日号]?\s*(.*)$/);
-  const relative = { \u4ECA\u5929: 0, \u660E\u65E5: 1, \u660E\u5929: 1, \u540E\u5929: 2, \u5927\u540E\u5929: 3 };
-  const relMatch = rest.match(/^(今天|明日|明天|后天|大后天)\s*(.*)$/);
-  if (full) {
-    useDate(`${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`);
-    rest = full[4].trim();
-  } else if (short) {
-    let year = now.getFullYear();
-    const candidate = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
-    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
-    useDate(`${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`);
-    rest = short[3].trim();
-  } else if (cnDay) {
-    let year = now.getFullYear();
-    const candidate = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
-    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
-    useDate(`${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`);
-    rest = cnDay[3].trim();
-  } else if (relMatch && relative[relMatch[1]] !== void 0) {
-    const d = new Date(now);
-    d.setDate(d.getDate() + relative[relMatch[1]]);
-    date = dateKey(d);
-    rest = relMatch[2].trim();
-  }
-  const timeMatch = rest.match(/^(\d{1,2}):(\d{2})\s*(.*)$/);
-  const cnTime = rest.match(/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点(半)?\s*(.*)$/);
-  if (timeMatch) {
-    const hour = Number(timeMatch[1]);
-    const minute = Number(timeMatch[2]);
-    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
-      time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
-    } else {
-      invalidTime = true;
-    }
-    rest = timeMatch[3].trim();
-  } else if (cnTime) {
-    let hour = Number(cnTime[2]);
-    const period = (_b = cnTime[1]) != null ? _b : "";
-    if (period === "\u4E0B\u5348" || period === "\u665A\u4E0A") {
-      if (hour < 12) hour += 12;
-      else if (hour === 12) hour = 0;
-    }
-    if (period === "\u51CC\u6668" && hour === 12) hour = 0;
-    if (hour >= 0 && hour <= 23) {
-      const minute = cnTime[3] ? "30" : "00";
-      time = `${String(hour).padStart(2, "0")}:${minute}`;
-    } else {
-      invalidTime = true;
-    }
-    rest = cnTime[4].trim();
-  }
-  const content = [rest, ...lines].join("\n").trim();
-  if (!content) return null;
-  return {
-    content,
-    date,
-    time,
-    ...invalidDate ? { invalidDate: true } : {},
-    ...invalidTime ? { invalidTime: true } : {}
-  };
-}
-var MemoManager = class {
-  constructor(plugin) {
-    this.plugin = plugin;
-  }
-  get store() {
-    return this.plugin.store;
-  }
-  async add(text, tags = [], source) {
-    const clean = text.trim();
-    if (!clean) return null;
-    const now = /* @__PURE__ */ new Date();
-    const todo = parseTodoPrefix(clean);
-    if (todo) {
-      if (todo.invalidDate) new import_obsidian14.Notice(t("\u65E5\u671F\u65E0\u6548\uFF0C\u5DF2\u6309\u4ECA\u5929\u5904\u7406"));
-      if (todo.invalidTime) new import_obsidian14.Notice(t("\u65F6\u95F4\u65E0\u6548\uFF0C\u5DF2\u5FFD\u7565"));
-      const group = parseTodoItems(todo.content);
-      const added = await this.addTasks(group, todo.date, todo.time);
-      if (!added) return null;
-      return {
-        id: `task-${now.getTime().toString(36)}`,
-        date: todo.date,
-        time: todo.time || hhmm(/* @__PURE__ */ new Date()),
-        text: todo.content,
-        tags: ["task"],
-        converted: true,
-        isTask: true
-      };
-    }
-    const memo = {
-      id: `${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      date: dateKey(now),
-      time: hhmm(now),
-      text: clean,
-      tags,
-      converted: false,
-      ...source ? { sourcePath: source.path, sourceLine: source.line } : {}
-    };
-    this.store.addMemo(memo);
-    await this.appendToDailyNote(memo);
-    new import_obsidian14.Notice(t("\u901F\u8BB0\u5DF2\u8BB0\u5F55"));
-    return memo;
-  }
-  dailyNotePath(date) {
-    return dailyNotePath(this.store.settings, parseKey(date));
-  }
-  /** 自定义标题若漏写 # 则补成二级标题，保证按行精确匹配。 */
-  memoHeading() {
-    const raw = this.store.settings.memoHeading.trim();
-    if (!raw) return "## \u901F\u8BB0";
-    return /^#{1,6}\s/.test(raw) ? raw : `## ${raw}`;
-  }
-  /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
-   *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
-   *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
-   *  有父项时父项带勾选框，子项缩进一级各自带勾选框；无父项则并列。
-   *  @param date YYYY-MM-DD；@param time HH:mm（可空，空则只写日期）。 */
-  async addTasks(group, date, time) {
-    const items = group.items.map((s) => s.trim()).filter(Boolean);
-    if (items.length === 0) return false;
-    const vault = this.plugin.app.vault;
-    const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
-    const path = this.dailyNotePath(date);
-    await ensureFolder(vault, folder);
-    await ensureParentFolder(vault, path);
-    const existing = vault.getAbstractFileByPath(path);
-    const file = existing instanceof import_obsidian14.TFile ? existing : await vault.create(path, `# ${date}
-
-`);
-    await vault.process(file, (content) => {
-      const stamp = time ? `${time} \xB7 ` : "";
-      const lines = group.parent ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `	- [ ] ${stamp}${s}`)] : items.map((s) => `- [ ] ${stamp}${s}`);
-      const block = lines.join("\n");
-      const heading = "## \u5F85\u529E";
-      const index = headingIndex(content, heading);
-      let next;
-      if (index >= 0) {
-        const lineEnd = content.indexOf("\n", index);
-        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-        next = `${content.slice(0, insertAt)}${block}
-${content.slice(insertAt)}`;
-      } else {
-        next = `${content.trimEnd()}
-
-${heading}
-
-${block}
-`;
-      }
-      return next;
-    });
-    new import_obsidian14.Notice(t("\u5F85\u529E\u5DF2\u52A0\u5165\u65E5\u8BB0"));
-    return true;
-  }
-  /** 单条待办的兼容入口（保留给可能的外部调用）。 */
-  async addTask(text, date, time) {
-    return this.addTasks({ items: [text] }, date, time);
-  }
-  async appendToDailyNote(memo) {
-    const vault = this.plugin.app.vault;
-    const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
-    const path = this.dailyNotePath(memo.date);
-    await ensureFolder(vault, folder);
-    await ensureParentFolder(vault, path);
-    const existing = vault.getAbstractFileByPath(path);
-    const file = existing instanceof import_obsidian14.TFile ? existing : await vault.create(path, `# ${memo.date}
-
-`);
-    await vault.process(file, (content) => {
-      const heading = this.memoHeading();
-      const callout = `${this.calloutHeader(memo)}
-${memo.text.split("\n").map((line) => `> ${line}`).join("\n")}
-`;
-      const index = headingIndex(content, heading);
-      let next;
-      if (index >= 0) {
-        const lineEnd = content.indexOf("\n", index);
-        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-        next = `${content.slice(0, insertAt)}
-${callout}${content.slice(insertAt)}`;
-      } else {
-        next = `${content.trimEnd()}
-
-${heading}
-
-${callout}`;
-      }
-      return next;
-    });
-  }
-  calloutHeader(memo) {
-    const tagStr = memo.tags.length ? ` ${memo.tags.map((tag) => `#${tag.replace(/^#/, "")}`).join(" ")}` : "";
-    return `> [!memo] ${memo.time}${tagStr} %%memo:${memo.id}%%`;
-  }
-  /**
-   * 在日记文本中定位某条速记的 Callout 行区间 [start, end)。
-   * 优先按行内 id 锚点匹配；旧数据没有锚点时回退「时间 + 正文首行」双重匹配，
-   * 避免误改同一分钟的另一条速记。
-   */
-  findCalloutRange(lines, memo, textOverride) {
-    const anchor = `%%memo:${memo.id}%%`;
-    const rangeAt = (i) => {
-      let end = i + 1;
-      while (end < lines.length && lines[end].startsWith(">")) end += 1;
-      return { start: i, end };
-    };
-    for (let i = 0; i < lines.length; i += 1) {
-      if (lines[i].startsWith("> [!memo]") && lines[i].includes(anchor)) return rangeAt(i);
-    }
-    const headerPrefix = `> [!memo] ${memo.time}`;
-    const memoLines = (textOverride != null ? textOverride : memo.text).split("\n");
-    for (let i = 0; i < lines.length; i += 1) {
-      if (!lines[i].startsWith(headerPrefix)) continue;
-      let match = true;
-      for (let j = 0; j < memoLines.length; j += 1) {
-        if (lines[i + 1 + j] !== `> ${memoLines[j]}`) {
-          match = false;
-          break;
-        }
-      }
-      if (!match) continue;
-      return rangeAt(i);
-    }
-    return null;
-  }
-  /** 把 data.json 里的最新标签同步回日记 Callout（claim/complete/编辑后调用）。 */
-  async syncTags(memo) {
-    const file = this.plugin.app.vault.getAbstractFileByPath(this.dailyNotePath(memo.date));
-    if (!(file instanceof import_obsidian14.TFile)) return;
-    await this.plugin.app.vault.process(file, (data) => {
-      const lines = data.split("\n");
-      const range = this.findCalloutRange(lines, memo);
-      if (!range) return data;
-      lines[range.start] = this.calloutHeader(memo);
-      return lines.join("\n");
-    });
-  }
-  /** 重写或删除日记里的 Callout。nextText 为 null 表示删除整块。返回是否匹配成功。 */
-  async updateCallout(memo, nextText, oldText) {
-    const file = this.plugin.app.vault.getAbstractFileByPath(this.dailyNotePath(memo.date));
-    if (!(file instanceof import_obsidian14.TFile)) return false;
-    let found = false;
-    await this.plugin.app.vault.process(file, (data) => {
-      const lines = data.split("\n");
-      const range = this.findCalloutRange(lines, memo, oldText);
-      if (!range) return data;
-      found = true;
-      if (nextText === null) {
-        let start = range.start;
-        let end = range.end;
-        if (lines[start - 1] === "") start -= 1;
-        else if (lines[end] === "") end += 1;
-        lines.splice(start, end - start);
-      } else {
-        const body = nextText.split("\n").map((line) => `> ${line}`);
-        lines.splice(range.start, range.end - range.start, this.calloutHeader(memo), ...body);
-      }
-      return lines.join("\n");
-    });
-    return found;
-  }
-  /** 编辑速记正文（可选同时改标签），双写同步日记 Callout；失配时明确提示。 */
-  async edit(id, text, tags) {
-    const memo = this.store.data.memos.find((item) => item.id === id);
-    if (!memo) return null;
-    const clean = text.trim();
-    if (!clean) return null;
-    const oldText = memo.text;
-    const nextTags = tags ? tags.map((tag) => tag.replace(/^#/, "")).filter(Boolean) : memo.tags;
-    const synced = await this.updateCallout({ ...memo, tags: nextTags }, clean, oldText);
-    memo.text = clean;
-    memo.tags = nextTags;
-    this.store.scheduleSave();
-    new import_obsidian14.Notice(synced ? t("\u901F\u8BB0\u5DF2\u66F4\u65B0") : t("\u672A\u627E\u5230\u65E5\u8BB0\u4E2D\u5BF9\u5E94\u6761\u76EE\uFF0C\u901F\u8BB0\u5DF2\u66F4\u65B0\u4F46\u65E5\u8BB0\u672A\u540C\u6B65"));
-    return memo;
-  }
-  /** 删除速记：data.json 与日记 Callout 一起移除；失配时尽力按旧文本清理并提示。 */
-  async remove(id) {
-    const index = this.store.data.memos.findIndex((item) => item.id === id);
-    if (index < 0) return false;
-    const memo = this.store.data.memos[index];
-    const synced = await this.updateCallout(memo, null);
-    this.store.data.memos.splice(index, 1);
-    this.store.scheduleSave();
-    new import_obsidian14.Notice(synced ? t("\u901F\u8BB0\u5DF2\u5220\u9664") : t("\u672A\u627E\u5230\u65E5\u8BB0\u4E2D\u5BF9\u5E94\u6761\u76EE\uFF0C\u4EC5\u5220\u9664\u4E86\u901F\u8BB0\u8BB0\u5F55"));
-    return true;
-  }
-  /** 归档/取消归档：只影响列表与积压统计，日记里的历史记录保留。 */
-  setArchived(id, archived) {
-    const memo = this.store.data.memos.find((item) => item.id === id);
-    if (!memo) return null;
-    memo.archived = archived;
-    this.store.scheduleSave();
-    return memo;
   }
 };
 
@@ -9244,9 +9263,7 @@ function renderAgentHub(view, root) {
     data.reviewedChanges,
     (path) => view.plugin.app.vault.getAbstractFileByPath(path) instanceof import_obsidian27.TFile
   ).length;
-  const tasks = ((_c = data.memos) != null ? _c : []).filter(
-    (memo) => memo.tags.includes("to-agent") && !memo.converted && !memo.archived
-  ).length;
+  const tasks = ((_c = data.memos) != null ? _c : []).filter(isAgentTodoMemo).length;
   const strip = body.createDiv({ cls: "sd-audit-strip sd-audit-strip-workshop" });
   strip.createSpan({ cls: "sd-audit-strip-title", text: t("\u5BA1\u6838\u961F\u5217") });
   strip.createSpan({
@@ -9930,6 +9947,7 @@ function scanKnowledgeState(files, knowledgeFolder) {
     total: 0,
     drafts: 0,
     accepted: 0,
+    unstatused: 0,
     agentSourced: 0,
     humanSourced: 0,
     unregistered: 0,
@@ -9943,8 +9961,10 @@ function scanKnowledgeState(files, knowledgeFolder) {
     if (prefix && !file.path.startsWith(prefix)) continue;
     state.total += 1;
     const fm = (_a2 = file.frontmatter) != null ? _a2 : {};
-    if (fm.sediment_status === "draft") state.drafts += 1;
-    if (fm.sediment_status === "accepted") state.accepted += 1;
+    const status = typeof fm.sediment_status === "string" ? fm.sediment_status.trim() : "";
+    if (status === "draft") state.drafts += 1;
+    else if (status === "accepted") state.accepted += 1;
+    else state.unstatused += 1;
     const source = typeof fm.source === "string" ? fm.source.trim() : "";
     if (source === "agent") state.agentSourced += 1;
     else if (source === "human") state.humanSourced += 1;
@@ -10123,6 +10143,29 @@ function aggregateStrata(source, range) {
   return months.map((month) => buckets.get(month)).filter((bucket) => bucket !== void 0);
 }
 
+// src/utils/overview-stats.ts
+function summarizeContribution(keys, contributionOf) {
+  let total = 0;
+  let active = 0;
+  let bestKey = null;
+  let bestValue = 0;
+  for (const key of keys) {
+    const raw = Number(contributionOf(key));
+    const value = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    total += value;
+    if (value > 0) active += 1;
+    if (value > bestValue) {
+      bestValue = value;
+      bestKey = key;
+    }
+  }
+  return { total, active, bestKey, bestValue, mean: keys.length > 0 ? total / keys.length : 0 };
+}
+function narrowedChartDays(chartCount, rangeCount) {
+  if (!Number.isFinite(chartCount) || !Number.isFinite(rangeCount)) return null;
+  return chartCount > 0 && chartCount < rangeCount ? chartCount : null;
+}
+
 // src/views/dashboard/sections/insights.ts
 function renderStatusItem(grid, label, value) {
   const box = grid.createDiv({ cls: "sd-status-item" });
@@ -10192,13 +10235,17 @@ function renderInsightsSummary(view, root) {
   const contribution = week.reduce((sum, key) => sum + store.getDay(key).contribution, 0);
   const words = week.reduce((sum, key) => sum + store.getDay(key).wordsAdded, 0);
   const pending = store.data.memos.filter((memo) => !memo.converted && !memo.archived).length;
-  const tasks = store.data.memos.filter((memo) => memo.tags.includes("to-agent") && !memo.converted).length;
+  const tasks = store.data.memos.filter(isAgentTodoMemo).length;
   const grid = card.createDiv({ cls: "sd-status-grid" });
   const item = (label, value) => renderStatusItem(grid, label, value);
   item(t("\u8FD1 7 \u5929\u8D21\u732E"), String(contribution));
   item(t("\u8FD1 7 \u5929\u65B0\u589E\u8BCD"), String(words));
   item(t("\u672A\u5904\u7406\u901F\u8BB0"), String(pending));
   item(t("Agent \u5F85\u529E"), String(tasks));
+  card.createDiv({
+    cls: "sd-card-sub",
+    text: t("\u65B0\u589E\u8BCD\u4E0E\u8D21\u732E\u5206\u4EC5\u7EDF\u8BA1\u4EBA\u5DE5\u5199\u4F5C\uFF1BAI \u5199\u5165\u5B57\u6570\u5217\u5728\u5730\u5C42\u300CAI \u5199\u300D\u5C42\u3002")
+  });
   if (Object.keys((_a2 = store.data.days) != null ? _a2 : {}).length === 0) {
     card.createDiv({
       cls: "sd-stats-missing-hint",
@@ -10226,8 +10273,15 @@ function renderKnowledgeState(view, root) {
   item(t("\u77E5\u8BC6\u7B14\u8BB0"), String(state.total));
   item(t("\u5F85\u5BA1\u8349\u7A3F"), String(state.drafts));
   item(t("\u5DF2\u91C7\u7EB3"), String(state.accepted));
+  item(t("\u672A\u6807\u72B6\u6001"), String(state.unstatused));
   item(t("\u6765\u6E90\u672A\u767B\u8BB0"), String(state.unregistered));
   if (state.lastUpdated) item(t("\u6700\u8FD1\u66F4\u65B0"), state.lastUpdated);
+  if (state.unstatused > 0) {
+    card.createDiv({
+      cls: "sd-card-sub",
+      text: tf("{n} \u7BC7\u672A\u6807\u72B6\u6001\uFF0C\u4E0D\u8BA1\u5165\u8349\u7A3F/\u5DF2\u91C7\u7EB3\u3002", { n: state.unstatused })
+    });
+  }
   if (state.categories.length > 0) {
     card.createDiv({
       cls: "sd-card-sub",
@@ -10252,19 +10306,16 @@ function renderOverview(view, root) {
       view.render();
     };
   }
-  const keys = view.chartKeys();
-  const total = keys.reduce((sum, key) => sum + view.value(key), 0);
-  const active = keys.filter((key) => view.value(key) > 0).length;
-  const best = keys.reduce(
-    (bestDay, day) => view.value(day) > view.value(bestDay) ? day : bestDay,
-    (_c = keys[0]) != null ? _c : dateKey(/* @__PURE__ */ new Date())
-  );
+  const store = view.plugin.store;
+  const keys = view.rangeKeys();
+  const summary = summarizeContribution(keys, (key) => store.getDay(key).contribution);
+  const best = (_c = summary.bestKey) != null ? _c : dateKey(/* @__PURE__ */ new Date());
   const grid = card.createDiv({ cls: "sd-overview-grid" });
   const left = grid.createDiv({ cls: "sd-overview-left" });
   left.createDiv({ cls: "sd-metric-label", text: t("\u7D2F\u8BA1\u8D21\u732E\u5206") });
-  left.createDiv({ cls: "sd-metric-value", text: String(total) });
-  left.createDiv({ cls: "sd-metric-hint", text: tf("{active} \u5929\u6709\u8BB0\u5F55 \xB7 \u65E5\u5747 {avg} \u5206\uFF08\u4E0D\u542B\u7A7A\u5929\uFF09", { active, avg: active ? Math.round(total / active) : 0 }) });
-  const overviewValues = keys.map((key) => view.value(key));
+  left.createDiv({ cls: "sd-metric-value", text: String(summary.total) });
+  left.createDiv({ cls: "sd-metric-hint", text: tf("{active} \u5929\u6709\u8BB0\u5F55 \xB7 \u65E5\u5747 {avg} \u5206\uFF08\u4E0D\u542B\u7A7A\u5929\uFF09", { active: summary.active, avg: summary.active ? Math.round(summary.total / summary.active) : 0 }) });
+  const overviewValues = keys.map((key) => store.getDay(key).contribution);
   const overviewMean = mean(overviewValues);
   appendSvg(
     left,
@@ -10281,11 +10332,11 @@ function renderOverview(view, root) {
     item.createDiv({ cls: "sd-mini-hint", text: hint });
     if (ring2) appendSvg(item.createDiv({ cls: "sd-mini-ring" }), ring2);
   };
-  mini(t("\u6D3B\u8DC3\u5929\u6570"), `${active} / ${keys.length}`, t("\u6709\u8BB0\u5F55\u7684\u65E5\u5B50"), ring(active, keys.length));
+  mini(t("\u6D3B\u8DC3\u5929\u6570"), `${summary.active} / ${keys.length}`, t("\u6709\u8BB0\u5F55\u7684\u65E5\u5B50"), ring(summary.active, keys.length));
   mini(t("\u5F53\u524D\u8FDE\u7EED"), tf("{n} \u5929", { n: view.currentStreak() }), tf("\u6700\u957F {n} \u5929 \xB7 \u6309\u5168\u90E8\u5386\u53F2", { n: view.longestStreak() }));
-  const investedMinutes = keys.reduce((sum, key) => sum + (view.plugin.store.getDay(key).activeMinutes + view.plugin.store.getDay(key).focusMinutes), 0);
+  const investedMinutes = keys.reduce((sum, key) => sum + (store.getDay(key).activeMinutes + store.getDay(key).focusMinutes), 0);
   mini(t("\u6295\u5165\u65F6\u95F4"), tf("{n} \u5C0F\u65F6", { n: Math.round(investedMinutes / 60 * 10) / 10 }), t("\u6D3B\u8DC3\u4F30\u7B97\uFF085 \u5206\u949F\u6876\uFF09+ \u4E13\u6CE8\u8BA1\u65F6"));
-  mini(t("\u6700\u9AD8\u7684\u4E00\u5929"), view.value(best) > 0 ? String(view.value(best)) : "\u2014", best);
+  mini(t("\u6700\u9AD8\u7684\u4E00\u5929"), summary.bestValue > 0 ? String(summary.bestValue) : "\u2014", best);
 }
 function renderChartLegend(root, series) {
   var _a2;
@@ -10421,6 +10472,7 @@ function renderStrata(view, root) {
   });
   renderChartLegend(card, STRATA_LAYERS.map((layer) => ({ color: layer.color, label: t(layer.label) })));
   card.createDiv({ cls: "sd-card-sub sd-strata-hint", text: t("\u5C42\u539A\u6309\u5F53\u6708\u91CF\u5F52\u4E00\uFF0C\u8D8A\u4E45\u8FDC\u7684\u6708\u4EFD\u8272\u6CFD\u8D8A\u6C89\u3002") });
+  card.createDiv({ cls: "sd-card-sub", text: t("AI \u5199\u6309\u6BCF\u6B21\u63D0\u4EA4\u7684\u5B57\u6570\u7D2F\u8BA1\uFF0C\u8986\u76D6\u5F0F\u91CD\u5199\u4F1A\u91CD\u590D\u8BA1\u5165\uFF1B\u8D21\u732E\u5206\u4E0D\u542B AI \u5B57\u3002") });
 }
 function renderHeatmap(view, root) {
   var _a2;
@@ -10556,7 +10608,9 @@ function renderAnalytics(view, root, section = "all") {
   var _a2, _b;
   const keys = view.chartKeys();
   const days = keys.map((key) => view.plugin.store.getDay(key));
-  const label = t((_b = (_a2 = RANGE_OPTIONS.find((range) => range[0] === view.range)) == null ? void 0 : _a2[1]) != null ? _b : "");
+  const baseLabel = t((_b = (_a2 = RANGE_OPTIONS.find((range) => range[0] === view.range)) == null ? void 0 : _a2[1]) != null ? _b : "");
+  const narrowed = narrowedChartDays(keys.length, view.rangeKeys().length);
+  const label = narrowed ? `${baseLabel} \xB7 ${tf("\u805A\u7126\u6700\u8FD1 {n} \u5929", { n: narrowed })}` : baseLabel;
   if (section === "all" || section === "trend") {
     renderTrendSection(view, root, days, label);
   }
@@ -10654,11 +10708,16 @@ function renderFoldersSection(view, root, days) {
   }
   const sortedFolders = [...folderTotals.entries()].sort((a, b) => b[1] - a[1]);
   const folderWordsTotal = sortedFolders.reduce((sum, [, words]) => sum + words, 0);
+  const folderExists = (folder) => !folder || folder === "/" || Boolean(view.plugin.app.vault.getAbstractFileByPath(folder));
   const folderList = folders.createDiv({ cls: "sd-folder-list" });
   for (const [index, [folder, words]] of (view.foldersExpanded ? sortedFolders.slice(0, 20) : sortedFolders.slice(0, 6)).entries()) {
     const row = folderList.createDiv({ cls: "sd-folder-row" });
     row.createSpan({ cls: "sd-folder-rank", text: String(index + 1) });
-    row.createSpan({ cls: "sd-folder-name", text: folder || "/", attr: { title: folder || "/" } });
+    row.createSpan({
+      cls: "sd-folder-name",
+      text: folderExists(folder) ? folder || "/" : tf("{name}\uFF08\u5DF2\u79FB\u8D70\uFF09", { name: folder }),
+      attr: { title: folder || "/" }
+    });
     const track = row.createDiv({ cls: "sd-folder-track" });
     const percent = folderWordsTotal > 0 ? words / folderWordsTotal * 100 : 0;
     track.createDiv({ cls: "sd-folder-fill" }).setCssStyles({ width: `${percent}%` });
@@ -11204,9 +11263,6 @@ var DashboardView = class extends import_obsidian29.ItemView {
   scrollToElement(target, align = "start") {
     this.scrollRestoreToken += 1;
     target.scrollIntoView({ behavior: "smooth", block: align });
-  }
-  value(key) {
-    return Number(this.plugin.store.getDay(key)[this.metric]) || 0;
   }
   activeDaysCount() {
     return Object.values(this.plugin.store.data.days).filter((day) => day.contribution > 0).length;

@@ -9,6 +9,12 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Agent 委派待办：带 to-agent 标签、未转任务、未归档。
+ *  待办列表、工坊徽章与本周摘要共用这一口径，避免归档项在各处计数漂移。 */
+export function isAgentTodoMemo(memo: Pick<MemoRecord, "tags" | "converted" | "archived">): boolean {
+  return memo.tags.includes("to-agent") && !memo.converted && !memo.archived;
+}
+
 /** 只匹配独占一行的标题，避免「### 待办」或正文里的「速记」二字被误命中。 */
 function headingIndex(content: string, heading: string): number {
   const match = content.match(new RegExp(`^${escapeRegExp(heading)}[ \\t]*$`, "m"));

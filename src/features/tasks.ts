@@ -3,6 +3,7 @@ import { t } from "../i18n";
 import type { SedimentPlugin } from "../main";
 import { dailyNotePath, dateKey } from "../utils/dates";
 import { ensureFolder, ensureParentFolder, normalizeFolder } from "../utils/vault";
+import { isAgentTodoMemo } from "./memo";
 
 export interface TaskItem {
   path: string;
@@ -133,7 +134,7 @@ export class TaskManager {
   /** 速记委派的 Agent 任务（不读库）。 */
   private agentTasks(): TaskItem[] {
     return this.plugin.store.data.memos
-      .filter((memo) => memo.tags.includes("to-agent") && !memo.converted && !memo.archived)
+      .filter(isAgentTodoMemo)
       .map((memo) => ({
         path: "",
         line: 0,

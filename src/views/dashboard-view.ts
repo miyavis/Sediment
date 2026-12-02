@@ -168,10 +168,6 @@ export class DashboardView extends ItemView {
     target.scrollIntoView({ behavior: "smooth", block: align });
   }
 
-  value(key: string): number {
-    return Number(this.plugin.store.getDay(key)[this.metric]) || 0;
-  }
-
   activeDaysCount(): number {
     return Object.values(this.plugin.store.data.days).filter((day) => day.contribution > 0).length;
   }

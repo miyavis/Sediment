@@ -795,8 +795,15 @@ const EN: Record<string, string> = {
   "实时扫描，与历史活动统计口径不同：删除/移动会立即反映在这里。": "Live scan; unlike historical activity stats, deletes and moves show up here immediately.",
   "知识笔记": "Knowledge notes",
   "待审草稿": "Drafts pending review",
+  "未标状态": "No status",
+  "{n} 篇未标状态，不计入草稿/已采纳。": "{n} notes have no status; not counted as drafts or accepted.",
   "来源未登记": "Unregistered source",
   "最近更新": "Last updated",
+  "新增词与贡献分仅统计人工写作；AI 写入字数列在地层「AI 写」层。": "Words and contribution count human writing only; AI writing appears in the strata AI layer.",
+  "AI 写按每次提交的字数累计，覆盖式重写会重复计入；贡献分不含 AI 字。": "AI words accumulate per submitted write; overwrites count again. Contribution excludes AI words.",
+  "聚焦最近 {n} 天": "Last {n} days",
+  "{name}（已移走）": "{name} (moved)",
+  "调用/审批流水仅保留最近 500 条，更早记录可能未计入。": "Tool-call/decision logs keep the latest 500 entries; older records may be missing.",
 
   // 阶段一 Task 7：来源未登记
   "来源未登记 · {n}": "Unregistered source · {n}",

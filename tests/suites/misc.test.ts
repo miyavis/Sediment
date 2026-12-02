@@ -460,6 +460,7 @@ test("scanKnowledgeState：只统计知识目录，来源缺失记未登记（�
   assert.equal(state.total, 4);
   assert.equal(state.drafts, 1);
   assert.equal(state.accepted, 1);
+  assert.equal(state.unstatused, 2, "既非 draft 也非 accepted 的笔记计入未标状态");
   assert.equal(state.agentSourced, 1);
   assert.equal(state.humanSourced, 1);
   assert.equal(state.unregistered, 2);
@@ -488,6 +489,7 @@ test("scanKnowledgeState：自定义 source 值视为已登记，不诱导覆盖
 test("scanKnowledgeState：空库返回零值；未登记列表封顶 20", () => {
   const empty = scanKnowledgeState([], "knowledge");
   assert.equal(empty.total, 0);
+  assert.equal(empty.unstatused, 0);
   assert.equal(empty.lastUpdated, null);
   const many: KnowledgeFile[] = Array.from({ length: 25 }, (_, i) => ({
     path: `knowledge/x/f${i}.md`,
