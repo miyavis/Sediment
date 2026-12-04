@@ -4,7 +4,7 @@
  * 是否存在未被 t()/tf() 包裹的字面量中文（含模板字符串）。
  *
  * 白名单：
- * - src/i18n.ts 自身（ZH 键表）不扫描；tests/ 不在扫描范围。
+ * - src/i18n.ts 自身不扫描；tests/ 不在扫描范围。EN 词典是 src/i18n/dict-en.ts（含中文键，但不是 UI 渲染代码）。
  * - 注释中的中文不视为违规（扫描前先剥离注释）。
  * - 行内或上一行注释含 `i18n-lint-allow` 时放行该处违规。
  *
@@ -269,7 +269,7 @@ export function scanSrc(root) {
   const srcDir = path.join(root, "src");
   const violations = [];
   for (const file of listTsFiles(srcDir)) {
-    // i18n.ts 是 ZH 键表本身，天然充满中文字面量。
+    // i18n.ts 是文案入口本身，跳过；英文词典在 i18n/dict-en.ts。
     if (path.basename(file) === "i18n.ts") continue;
     violations.push(...findViolations(fs.readFileSync(file, "utf8"), path.relative(root, file)));
   }
@@ -285,7 +285,7 @@ function main() {
     for (const v of violations) {
       console.error(`  ${v.file}:${v.line} [${v.key}] ${v.snippet}`);
     }
-    console.error("修法：用 t(\"中文\") / tf(\"中文 {n}\", { n }) 包裹，并在 src/i18n.ts 的 EN 表同步英文；确属例外可在该行或上一行注释标注 i18n-lint-allow。");
+    console.error("修法：用 t(\"中文\") / tf(\"中文 {n}\", { n }) 包裹，并在 src/i18n/dict-en.ts 的 EN 表同步英文；确属例外可在该行或上一行注释标注 i18n-lint-allow。");
     process.exit(1);
   }
   console.log("i18n lint OK — createEl/createDiv/createSpan 的 text/cls 与 setText/setName/setDesc/Notice 首参均无未翻译中文字面量。");

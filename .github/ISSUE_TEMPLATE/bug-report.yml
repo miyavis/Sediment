@@ -1,35 +1,45 @@
-name: 缺陷反馈
-description: 报告 Sediment 缺陷
+name: Bug report / 缺陷反馈
+description: Report a Sediment bug / 报告 Sediment 缺陷
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        请勿贴出私密笔记全文、令牌或完整 data.json。
+        Thanks for reporting. Please do not paste private note contents, tokens, or a full `data.json`.
+        感谢反馈。请勿贴出私密笔记全文、令牌或完整 `data.json`。
   - type: input
     id: version
     attributes:
-      label: Sediment / Obsidian 版本
-      placeholder: "Sediment 0.8.7 / Obsidian 1.x"
+      label: Sediment / Obsidian version / 版本
+      placeholder: "Sediment 1.5.3 / Obsidian 1.8.7+"
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
-      label: 环境
-      placeholder: "桌面端或移动端、操作系统、相关设置"
+      label: Environment / 环境
+      placeholder: "Desktop or mobile? OS? Relevant settings? / 桌面端或移动端、操作系统、相关设置"
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
-      label: 复现步骤
+      label: Steps to reproduce / 复现步骤
+      placeholder: "1. ...\n2. ...\n3. ..."
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: 预期与实际结果
+      label: Expected vs actual / 预期与实际结果
     validations:
       required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / 日志（optional）
+      description: Remove tokens and note contents before pasting. / 粘贴前请删除令牌与笔记内容。
+      render: shell
+    validations:
+      required: false

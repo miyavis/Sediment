@@ -2,6 +2,54 @@
 
 本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
 
+## [Unreleased] - 2026-12-04
+
+### 重构
+- 按「纯函数优先」拆分五个超长文件，原有导入路径与公共导出保持兼容：
+  - `i18n.ts` 的英文词典移入 `i18n/dict-en.ts`，`t()` / `tf()` 实现不变
+  - `store.ts` 的数据校验与清洗移入 `data/store-sanitize.ts`
+  - `insights.ts` 拆出图表、摘要、年度画像三个子模块
+  - `agent.ts` 拆出公共文案、待审写入、草稿与时间线四个子模块
+  - `settings-tab.ts` 拆出纯函数、分区上下文与六个分区模块，设置项与渲染顺序不变
+- 设置页统一走纯函数：工作模式切换重置权限、日期格式、备份份数与端口校验不再各写一份分叉逻辑
+- 待审写入的失效项与同源子行合并为同一套渲染，独立项与子行的样式差异保持原样
+
+### 测试
+- 新增设置页纯函数单测：三档工作模式 × 五个权限开关（删除始终关闭）、日期占位符、备份份数与端口解析的边界输入
+- 新增上手引导可见性单测：只有空库且未关闭时显示，关闭后空库也不再显示
+
+### 修复
+- 拆分后补齐 `insights` / `agent` 的原有公共导出，既有引用不受影响；端口设置复用统一校验函数
+- 上手引导可关闭：空库看板的「开始使用 Sediment」与设置页的「首次使用检查」共用关闭状态并持久化，设置页保留「重新显示上手引导」入口
+
+### 文档
+- `lint-i18n` 的提示与注释改为指向 `src/i18n/dict-en.ts`，并更新拆分后过时的文件路径说明
+- 新增社区协作文件：双语 issue 模板（缺陷 / 功能建议 / 联系入口）、PR 模板、`SECURITY.md` 与 `CONTRIBUTING.md`；README 增加 Star / Discussions 反馈入口
+
+### English
+
+#### Refactor
+- Split five oversized files with a pure-function-first approach; existing import paths and public exports remain compatible:
+  - Moved the English dictionary from `i18n.ts` to `i18n/dict-en.ts`; `t()` / `tf()` behavior is unchanged.
+  - Moved data validation and sanitization from `store.ts` to `data/store-sanitize.ts`.
+  - Split `insights.ts` into chart, summary, and yearly-profile modules.
+  - Split `agent.ts` into shared copy, pending writes, drafts, and timeline modules.
+  - Split `settings-tab.ts` into pure helpers, section context, and six section modules; settings and render order are unchanged.
+- Unified settings rendering through pure functions: work-mode permission resets, date formats, backup counts, and port validation no longer have separate branching logic.
+- Pending writes now render stale entries and same-source child rows through one path; standalone and child-row styling is unchanged.
+
+#### Tests
+- Added unit tests for settings pure functions: three work modes × five permission toggles (delete always off), date placeholders, and boundary inputs for backup counts and port parsing.
+- Added a visibility test for the onboarding guide: shown only for an empty vault when not dismissed; stays hidden for an empty vault after dismissal.
+
+#### Fixes
+- Restored the original public exports from `insights` / `agent` after the split so existing imports are unaffected; port settings now reuse the shared validator.
+- The onboarding guide can be dismissed: the empty-vault dashboard "Start with Sediment" card and the Settings "First-use check" banner share a persisted dismissed state, and Settings keeps a "Show getting-started guide" entry.
+
+#### Docs
+- Updated `lint-i18n` messages and comments to point at `src/i18n/dict-en.ts`, and refreshed outdated file paths after the split.
+- Added community collaboration files: bilingual issue templates (bug / feature / contact links), a PR template, `SECURITY.md`, and `CONTRIBUTING.md`; README now includes a Star / Discussions feedback entry.
+
 ## [1.5.3] - 2026-12-02
 
 ### 修复
@@ -14,6 +62,19 @@
 - 大段捕获口径统一：新建与编辑路径均按 ≥200 词才计为「捕获」
 - 周复盘在调用/审批流水达到 500 条上限时提示「更早记录可能未计入」
 - 修正跨年期间 `#todo 12-01` 测试的时间炸弹（按顺延语义计算期望）
+
+### English
+
+#### Fixes
+- Overview cards now always aggregate by contribution score and use interval keys, so labels and numbers match (previously they summed heatmap metrics by mistake).
+- When there are too few active days, charts shrink to the latest 14 days and the subtitle adds "Focused on the last N days", no longer contradicting "Last year".
+- Unified the Agent-todo definition: badges, summaries, and task lists share `isAgentTodoMemo` and exclude archived items.
+- Added an "unmarked status" count and explanation to the knowledge-base status card; notes that are neither drafts nor accepted are no longer silently dropped.
+- In folder statistics, legacy paths from before migration are marked "(moved)" instead of being remapped onto historical data.
+- Clarified the scope of summaries and strata: new words / contribution scores include human writing only; AI writing is listed separately in strata. AI writing is counted per commit, so overwrite-style rewrites are counted repeatedly.
+- Unified the long-capture definition: both new-note and edit paths count as a "capture" only at ≥200 words.
+- Weekly reviews now warn that "earlier records may not be included" when the call/approval log reaches the 500-entry cap.
+- Fixed the date-dependent `#todo 12-01` test around the new year (expectations now follow rollover semantics).
 
 ## [1.5.2] - 2026-12-01
 

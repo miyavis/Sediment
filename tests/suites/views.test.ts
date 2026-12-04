@@ -91,6 +91,7 @@ import {
 } from "../../src/views/dashboard/review-queue";
 import { combinedWriteResult, rejectConfirmMessage } from "../../src/views/dashboard/sections/agent";
 import { dedupeTasks } from "../../src/views/dashboard-view";
+import { isDashboardEmpty, shouldShowOnboarding } from "../../src/views/dashboard/onboarding";
 import { SETTINGS_SECTIONS, settingsSection } from "../../src/ui/settings-sections";
 import {
   OllamaEmbeddingClient,
@@ -348,6 +349,26 @@ test("i18n：英文表覆盖源码中所有 t()/tf() 中文键", () => {
   for (const key of keys) if (t(key) === key) missing.push(key);
   setLocale(previous);
   assert.deepEqual(missing, [], `EN 表缺少翻译：${missing.join(" | ")}`);
+});
+
+test("上手引导：只有空库且未关闭时显示，关闭后空库也不再显示", () => {
+  const empty = { days: {}, memos: [], toolCalls: [] };
+  assert.equal(isDashboardEmpty(empty), true);
+  assert.equal(shouldShowOnboarding(empty, false), true);
+  assert.equal(shouldShowOnboarding(empty, true), false, "关闭后引导必须消失");
+  const withDay = { ...empty, days: { "2026-12-04": createEmptyDay() } };
+  assert.equal(isDashboardEmpty(withDay), false);
+  assert.equal(shouldShowOnboarding(withDay, false), false);
+  const withMemo = {
+    ...empty,
+    memos: [{ id: "m1", date: "2026-12-04", time: "10:00", text: "x", tags: [], converted: false }],
+  };
+  assert.equal(shouldShowOnboarding(withMemo, false), false);
+  const withCall = {
+    ...empty,
+    toolCalls: [{ time: "2026-12-04T10:00:00", tool: "write_note", agent: "a", path: "p.md" }],
+  };
+  assert.equal(shouldShowOnboarding(withCall, false), false);
 });
 
 test("看板去重：同一笔记行 / 同一 Agent 速记只保留一条", () => {

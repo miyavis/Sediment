@@ -221,6 +221,8 @@ export interface SedimentSettings {
   reducedMotion: boolean;
   /** 是否已关闭首次使用上下文提示 */
   hintsDismissed: boolean;
+  /** 是否已关闭上手引导（空库看板引导卡与设置页首次使用检查） */
+  onboardingDismissed: boolean;
   /** 是否记录诊断日志 */
   diagnosticsEnabled: boolean;
   /** Agent 权限工作模式 */
@@ -380,6 +382,7 @@ export const DEFAULT_SETTINGS: SedimentSettings = {
   layoutDensity: "standard",
   reducedMotion: false,
   hintsDismissed: false,
+  onboardingDismissed: false,
   diagnosticsEnabled: true,
   agentWorkMode: "confirm",
   dailyWordGoal: 1000,

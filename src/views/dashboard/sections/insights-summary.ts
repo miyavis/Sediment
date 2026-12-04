@@ -1,0 +1,148 @@
+/** 知识地层页签的摘要、知识库现状与看板概览。 */
+import { isAgentTodoMemo } from "../../../features/memo";
+import { scanKnowledgeState } from "../../../features/knowledge-state";
+import { dateKey, lastNDays } from "../../../utils/dates";
+import { mean, ring as ringSvg, sparkline as sparklineSvg } from "../../../utils/charts";
+import { summarizeContribution } from "../../../utils/overview-stats";
+import { normalizeFolder } from "../../../utils/vault";
+import { appendSvg } from "../../../utils/dom";
+import { RANGE_OPTIONS } from "../constants";
+import { t, tf } from "../../../i18n";
+import type { DashboardView } from "../../dashboard-view";
+
+function renderStatusItem(grid: HTMLElement, label: string, value: string): void {
+  const box = grid.createDiv({ cls: "sd-status-item" });
+  box.createDiv({ cls: "sd-mini-label", text: label });
+  box.createDiv({ cls: "sd-mini-value", text: value });
+}
+
+export function renderInsightsSummary(view: DashboardView, root: HTMLElement): void {
+  const card = root.createDiv({ cls: "sd-card sd-insight-summary" });
+  const head = card.createDiv({ cls: "sd-card-head" });
+  head.createDiv({ cls: "sd-card-title", text: t("本周摘要") });
+  head.createEl("button", {
+    text: view.insightsExpanded ? t("收起详细图表") : t("展开详细图表"),
+  }).onclick = () => {
+    view.insightsExpanded = !view.insightsExpanded;
+    view.render();
+  };
+  const store = view.plugin.store;
+  const week = lastNDays(7);
+  const contribution = week.reduce((sum, key) => sum + store.getDay(key).contribution, 0);
+  const words = week.reduce((sum, key) => sum + store.getDay(key).wordsAdded, 0);
+  const pending = store.data.memos.filter((memo) => !memo.converted && !memo.archived).length;
+  const tasks = store.data.memos.filter(isAgentTodoMemo).length;
+  const grid = card.createDiv({ cls: "sd-status-grid" });
+  const item = (label: string, value: string) => renderStatusItem(grid, label, value);
+  item(t("近 7 天贡献"), String(contribution));
+  item(t("近 7 天新增词"), String(words));
+  item(t("未处理速记"), String(pending));
+  item(t("Agent 待办"), String(tasks));
+  card.createDiv({
+    cls: "sd-card-sub",
+    text: t("新增词与贡献分仅统计人工写作；AI 写入字数列在地层「AI 写」层。"),
+  });
+  // 重装/数据重置后 days 为空但笔记仍在：解释口径不一致，避免用户误以为统计坏了。
+  if (Object.keys(store.data.days ?? {}).length === 0) {
+    card.createDiv({
+      cls: "sd-stats-missing-hint",
+      text: t("暂无统计数据（笔记仍在）。若刚重装过插件，可在设置 → 数据备份中用快照恢复统计。"),
+    });
+  }
+  if (!view.insightsExpanded) {
+    card.createDiv({ cls: "sd-card-sub", text: t("详细图表与年度画像已收起，点击右上角展开。") });
+  }
+}
+
+/** 知识库现状：实时扫描，删除/移动立即反映；与历史活动统计口径互补。 */
+export function renderKnowledgeState(view: DashboardView, root: HTMLElement): void {
+  const plugin = view.plugin;
+  // 空目录会被扫描器当成「整个库」，清空设置时各项数字会虚高，故直接不渲染。
+  const knowledgeFolder = normalizeFolder(plugin.store.settings.knowledgeFolder);
+  if (!knowledgeFolder) return;
+  const state = scanKnowledgeState(view.agentScan().files, knowledgeFolder);
+  const card = root.createDiv({ cls: "sd-card sd-knowledge-state" });
+  const head = card.createDiv({ cls: "sd-card-head" });
+  head.createDiv({ cls: "sd-card-title", text: t("知识库现状") });
+  head.createDiv({
+    cls: "sd-card-sub",
+    text: t("实时扫描，与历史活动统计口径不同：删除/移动会立即反映在这里。"),
+  });
+  const grid = card.createDiv({ cls: "sd-status-grid" });
+  const item = (label: string, value: string) => renderStatusItem(grid, label, value);
+  item(t("知识笔记"), String(state.total));
+  item(t("待审草稿"), String(state.drafts));
+  item(t("已采纳"), String(state.accepted));
+  item(t("未标状态"), String(state.unstatused));
+  item(t("来源未登记"), String(state.unregistered));
+  if (state.lastUpdated) item(t("最近更新"), state.lastUpdated);
+  if (state.unstatused > 0) {
+    card.createDiv({
+      cls: "sd-card-sub",
+      text: tf("{n} 篇未标状态，不计入草稿/已采纳。", { n: state.unstatused }),
+    });
+  }
+  if (state.categories.length > 0) {
+    card.createDiv({
+      cls: "sd-card-sub",
+      text: state.categories
+        .slice(0, 6)
+        .map((category) => `${category.name} ${category.count}`)
+        .join(" · "),
+    });
+  }
+}
+
+export function renderOverview(view: DashboardView, root: HTMLElement): void {
+  const card = root.createDiv({ cls: "sd-card sd-overview", attr: { id: "sd-overview" } });
+  const head = card.createDiv({ cls: "sd-card-head" });
+  head.createDiv({ cls: "sd-card-title", text: t("看板概览") });
+  head.createDiv({ cls: "sd-card-sub", text: `${t("近")} ${t(RANGE_OPTIONS.find((r) => r[0] === view.range)?.[1] ?? "")} · ${t("可靠记录")}` });
+
+  const ranges = card.createDiv({ cls: "sd-ranges" });
+  for (const [key, label] of RANGE_OPTIONS) {
+    const button = ranges.createEl("button", {
+      cls: `sd-range ${key === view.range ? "is-active" : ""}`,
+      text: t(label),
+    });
+    button.onclick = () => {
+      view.range = key;
+      view.render();
+    };
+  }
+
+  // 概览始终按贡献分聚合：不随热力图指标（如专注分钟）漂移，标签与数字保持一致。
+  const store = view.plugin.store;
+  const keys = view.rangeKeys();
+  const summary = summarizeContribution(keys, (key) => store.getDay(key).contribution);
+  const best = summary.bestKey ?? dateKey(new Date());
+  const grid = card.createDiv({ cls: "sd-overview-grid" });
+  const left = grid.createDiv({ cls: "sd-overview-left" });
+  left.createDiv({ cls: "sd-metric-label", text: t("累计贡献分") });
+  left.createDiv({ cls: "sd-metric-value", text: String(summary.total) });
+  // 与周复盘「未记录日期不视作零」同口径：日均只按有记录的天数计算。
+  left.createDiv({ cls: "sd-metric-hint", text: tf("{active} 天有记录 · 日均 {avg} 分（不含空天）", { active: summary.active, avg: summary.active ? Math.round(summary.total / summary.active) : 0 }) });
+  const overviewValues = keys.map((key) => store.getDay(key).contribution);
+  const overviewMean = mean(overviewValues);
+  appendSvg(
+    left,
+    sparklineSvg(
+      overviewValues,
+      overviewMean > 0 ? [{ value: overviewMean, label: tf("均值 {n}", { n: Math.round(overviewMean) }) }] : []
+    )
+  );
+
+  const right = grid.createDiv({ cls: "sd-overview-right" });
+  const mini = (label: string, value: string, hint: string, ring?: string): void => {
+    const item = right.createDiv({ cls: "sd-mini" });
+    item.createDiv({ cls: "sd-mini-label", text: label });
+    item.createDiv({ cls: "sd-mini-value", text: value });
+    item.createDiv({ cls: "sd-mini-hint", text: hint });
+    if (ring) appendSvg(item.createDiv({ cls: "sd-mini-ring" }), ring);
+  };
+  mini(t("活跃天数"), `${summary.active} / ${keys.length}`, t("有记录的日子"), ringSvg(summary.active, keys.length));
+  mini(t("当前连续"), tf("{n} 天", { n: view.currentStreak() }), tf("最长 {n} 天 · 按全部历史", { n: view.longestStreak() }));
+  const investedMinutes = keys.reduce((sum, key) => sum + (store.getDay(key).activeMinutes + store.getDay(key).focusMinutes), 0);
+  mini(t("投入时间"), tf("{n} 小时", { n: Math.round(investedMinutes / 60 * 10) / 10 }), t("活跃估算（5 分钟桶）+ 专注计时"));
+  mini(t("最高的一天"), summary.bestValue > 0 ? String(summary.bestValue) : "—", best);
+}

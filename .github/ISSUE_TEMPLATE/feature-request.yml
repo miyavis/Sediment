@@ -1,0 +1,36 @@
+name: Feature request / 功能建议
+description: Suggest an improvement for Sediment / 为 Sediment 提一个改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the workflow problem first, then the solution you have in mind.
+        请先描述工作流里的问题，再说你设想的方案。
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / 问题
+      description: What are you trying to do, and where does Sediment get in the way? / 你想完成什么，Sediment 在哪里阻碍了你？
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution / 建议方案
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered / 考虑过的替代方案
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context / 补充信息
+      description: Screenshots, client names, versions. Do not include tokens or private notes. / 截图、客户端、版本；请勿包含令牌或私密笔记。
+    validations:
+      required: false

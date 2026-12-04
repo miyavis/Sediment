@@ -61,6 +61,8 @@ Sediment 不打算做聊天客户端或搜索引擎。它是你现有 Agent 之�
 
 配套视图是为了解释和喂养审计链路而存在：写作统计、热力图、贡献趋势、知识地层、速记、周复盘、待办与健康度。专注时长采集放在「知识地层」页，作为「人写 vs AI 写」分层的人类时间数据源，默认开启、可在设置关闭。海报导出与多画风是实验性功能，默认关闭。
 
+> 如果 Sediment 对你有用，欢迎给仓库点个 Star，并在 [Discussions](https://github.com/miyavis/Sediment/discussions) 告诉我们下一步该改什么。遇到问题请用 [issue 模板](https://github.com/miyavis/Sediment/issues/new/choose)。
+
 ## 快速开始
 
 1. **安装** —— BRAT：把 `miyavis/Sediment` 加为 beta 插件。手动：从 [Releases](https://github.com/miyavis/Sediment/releases) 下载 `main.js`、`manifest.json`、`styles.css` 放入 `<vault>/.obsidian/plugins/sediment/`。
@@ -77,6 +79,7 @@ Sediment 不打算做聊天客户端或搜索引擎。它是你现有 Agent 之�
 - 插件不执行 shell；Node `fs` 只用于 MCP 客户端配置、自带桥接脚本和笔记快照
 - 无遥测、云端上传、自更新、广告
 - 有库外文件系统权限的 Agent 仍可直接改笔记——这是工作流辅助，不是沙箱。完整威胁模型与建议设置见 [`examples/SECURE-AGENT-SETUP.md`](./examples/SECURE-AGENT-SETUP.md)
+- 安全漏洞请按 [SECURITY.md](./SECURITY.md) 私密报告，不要开公开 issue
 
 ## Agent 接入
 
@@ -128,6 +131,8 @@ npm run lint:eslint
 npm run lint:stylelint
 npm run test:release
 ```
+
+开发环境、测试与 PR 约定见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
 - `npm run build`：同步版本 / CHANGELOG / 桥接、类型检查、打包 `main.js` 与 `dist/sediment/`
 - `npm test`：i18n lint + 单测分套 + MCP 冒烟

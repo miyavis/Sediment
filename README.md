@@ -62,6 +62,8 @@ Sediment does not try to be a chat client or a search engine. It is the **write-
 
 Supporting views exist to explain and feed the audit story: writing statistics, heatmaps, contribution trends, knowledge strata, quick memos, weekly reviews, task scanning and health checks. Focus-time tracking lives in Knowledge Strata as the data source for the human-vs-AI stratification; it is on by default and can be disabled in settings. Poster export and art-style switching are experimental and off by default.
 
+> If Sediment is useful, star the repo and tell us what to improve in [Discussions](https://github.com/miyavis/Sediment/discussions). Found a bug? Use the [issue templates](https://github.com/miyavis/Sediment/issues/new/choose).
+
 ## Quick start
 
 1. **Install** — BRAT: add `miyavis/Sediment` as a beta plugin. Manual: copy `main.js`, `manifest.json` and `styles.css` from [Releases](https://github.com/miyavis/Sediment/releases) into `<vault>/.obsidian/plugins/sediment/`.
@@ -78,6 +80,7 @@ Supporting views exist to explain and feed the audit story: writing statistics, 
 - The plugin never executes shell commands. Node `fs` is used only for MCP client config, the bundled bridge script, and note snapshots.
 - No telemetry, cloud upload, self-update, or advertising.
 - An agent with direct filesystem access outside Sediment can still edit notes — this is a workflow aid, not a sandbox. See [`examples/SECURE-AGENT-SETUP.md`](./examples/SECURE-AGENT-SETUP.md) for the full threat model and recommended settings.
+- Report vulnerabilities privately via [SECURITY.md](./SECURITY.md); do not open a public issue.
 
 ## Agent integration
 
@@ -129,6 +132,8 @@ npm run lint:eslint
 npm run lint:stylelint
 npm run test:release
 ```
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for setup, tests, and pull request expectations.
 
 - `npm run build` — sync versions/changelog/bridge, type-check, bundle `main.js`, package `dist/sediment/`
 - `npm test` — i18n lint, unit suites, MCP smoke test

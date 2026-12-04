@@ -7,13 +7,14 @@ import { t, tf } from "../../../i18n";
 import { appendSvg } from "../../../utils/dom";
 import { renderWorkLogs } from "./agent";
 import { pendingReviewChanges } from "../review-queue";
+import { shouldShowOnboarding } from "../onboarding";
 import type { DashboardView } from "../../dashboard-view";
 
 export function renderToday(view: DashboardView, root: HTMLElement): void {
   const body = root.createDiv({ cls: "sd-body" });
   renderAuditSummary(view, body);
-  // 空库（刚安装/数据重置）时不渲染一片 0 的 bento，改为引导卡。
-  if (isEmptyVault(view)) {
+  // 空库（刚安装/数据重置）时不渲染一片 0 的 bento，改为引导卡；用户关闭后回到常规视图。
+  if (shouldShowOnboarding(view.plugin.store.data, view.plugin.store.settings.onboardingDismissed)) {
     renderOnboarding(view, body);
     return;
   }
@@ -52,17 +53,20 @@ export function renderToday(view: DashboardView, root: HTMLElement): void {
   renderHints(view, body);
 }
 
-function isEmptyVault(view: DashboardView): boolean {
-  const data = view.plugin.store.data;
-  return Object.keys(data.days ?? {}).length === 0 &&
-    (data.memos ?? []).length === 0 &&
-    (data.toolCalls ?? []).length === 0;
-}
-
-/** 空库引导：告诉用户下一步做什么，而不是展示一片 0。 */
+/** 空库引导：告诉用户下一步做什么，而不是展示一片 0；可关闭且状态持久化。 */
 function renderOnboarding(view: DashboardView, root: HTMLElement): void {
   const card = root.createDiv({ cls: "sd-card sd-onboarding-card" });
-  card.createDiv({ cls: "sd-card-title", text: t("开始使用 Sediment") });
+  const head = card.createDiv({ cls: "sd-onboarding-head" });
+  head.createDiv({ cls: "sd-card-title", text: t("开始使用 Sediment") });
+  head.createEl("button", {
+    cls: "sd-onboarding-close",
+    text: t("关闭引导"),
+    attr: { "aria-label": t("关闭引导") },
+  }).onclick = () => {
+    view.plugin.store.settings.onboardingDismissed = true;
+    void view.plugin.saveSettings();
+    view.render();
+  };
   card.createDiv({
     cls: "sd-card-sub",
     text: t("这是一个本地优先的知识库插件。先确认工作模式与目录，再让 Agent 接入——所有写入都可审批、可回滚、可追溯。"),

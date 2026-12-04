@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & usage help / 使用问题
+    url: https://github.com/miyavis/Sediment/discussions/categories/q-a
+    about: Ask in Discussions instead of opening an issue. / 请在 Discussions 提问，不要开 issue。
+  - name: Security report / 安全报告
+    url: https://github.com/miyavis/Sediment/security/policy
+    about: Report vulnerabilities privately. / 请私下报告安全问题。

@@ -3,11 +3,9 @@ import {
   computeContribution,
   createEmptyDay,
   DEFAULT_DATA,
-  DEFAULT_SETTINGS,
   type DayRecord,
   type DiagnosticRecord,
   type FocusSessionRecord,
-  type FolderMigrationRecord,
   type MemoRecord,
   type PendingWriteRecord,
   type SedimentData,
@@ -19,7 +17,16 @@ import {
 } from "../types";
 import { t, tf } from "../i18n";
 import { reconcilePendingWrites, markStaleByPaths } from "../agent/reconcile";
-import { rebuildAgentUsage, recordAgentUsage, sanitizeAgentUsage } from "./agent-usage";
+import { recordAgentUsage } from "./agent-usage";
+import {
+  corruptFields,
+  isRecord,
+  normalizeAgentUsage,
+  normalizeDayRecords,
+  sanitizeLoadedData,
+  tokenOf,
+  withoutSecrets,
+} from "./store-sanitize";
 import { redactSecrets } from "../agent/security";
 import { dateKey } from "../utils/dates";
 import { contentHash } from "../utils/hash";
@@ -43,113 +50,6 @@ function delay(ms: number): Promise<void> {
   });
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-/**
- * 写到库内普通目录前剥离凭据：备份/恢复副本会被 Obsidian Sync / iCloud / Git 同步，
- * 不能把 agentServerToken 一起带出去。深拷贝避免影响内存态与正在保存的对象。
- */
-function withoutSecrets<T>(value: T): T {
-  if (!isRecord(value)) return value;
-  const clone = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
-  const settings = clone.settings;
-  if (isRecord(settings)) delete settings.agentServerToken;
-  return clone as T;
-}
-
-function isStr(value: unknown): value is string {
-  return typeof value === "string";
-}
-
-/** 从任意快照里取出令牌，供整段文本兜底脱敏（load 阶段内存态可能还没加载）。 */
-function tokenOf(value: unknown, fallback: string): string {
-  if (isRecord(value) && isRecord(value.settings) && isStr(value.settings.agentServerToken)) {
-    return value.settings.agentServerToken;
-  }
-  return fallback;
-}
-
-function validMemo(value: unknown): value is import("../types").MemoRecord {
-  if (!isRecord(value)) return false;
-  return (
-    isStr(value.id) && isStr(value.date) && isStr(value.text) &&
-    Array.isArray(value.tags) && value.tags.every(isStr) && typeof value.converted === "boolean"
-  );
-}
-
-function validWorkLog(value: unknown): value is WorkLogRecord {
-  if (!isRecord(value)) return false;
-  return isStr(value.id) && isStr(value.date) && isStr(value.time) && isStr(value.agent) && isStr(value.task);
-}
-
-function validSnapshot(value: unknown): value is SnapshotRecord {
-  if (!isRecord(value)) return false;
-  return isStr(value.id) && isStr(value.path) && isStr(value.time);
-}
-
-function validToolCall(value: unknown): value is ToolCallRecord {
-  if (!isRecord(value)) return false;
-  return isStr(value.time) && isStr(value.tool) && isStr(value.agent) && isStr(value.path);
-}
-
-function validDiagnostic(value: unknown): value is DiagnosticRecord {
-  if (!isRecord(value)) return false;
-  return isStr(value.time) && isStr(value.message) && isStr(value.category);
-}
-
-function validWriteDecision(value: unknown): value is WriteDecisionRecord {
-  if (!isRecord(value)) return false;
-  return (
-    isStr(value.id) && isStr(value.time) && isStr(value.pendingId) &&
-    (value.decision === "approved" || value.decision === "rejected" || value.decision === "stale") &&
-    isStr(value.tool) && isStr(value.agent) && isStr(value.path)
-  );
-}
-
-/** 过滤数组中的畸形元素，避免损坏 data.json 让下游 .includes/.split 抛 TypeError。 */
-function onlyValid<T>(value: unknown, guard: (item: unknown) => item is T): T[] {
-  return Array.isArray(value) ? value.filter(guard) : [];
-}
-
-/** 旧版迁移记录形状校验：异常数据回退为 null，不阻断其它数据加载。 */
-function normalizeFolderMigration(value: unknown): FolderMigrationRecord | null {
-  if (!isRecord(value)) return null;
-  const at = value.at;
-  const items = value.items;
-  if (typeof at !== "string" || !Array.isArray(items)) return null;
-  const validItems = items.filter(
-    (item): item is FolderMigrationRecord["items"][number] =>
-      isRecord(item) &&
-      typeof item.key === "string" &&
-      typeof item.from === "string" &&
-      typeof item.to === "string"
-  );
-  if (validItems.length !== items.length) return null;
-  const before = value.dailyNotesFolderBefore;
-  return {
-    at,
-    items: validItems,
-    ...(typeof before === "string" ? { dailyNotesFolderBefore: before } : {}),
-  };
-}
-
-/** 字段存在但类型/形状异常视为结构损坏；缺失或 null 走默认值补齐，不算损坏。 */
-function corruptFields(loaded: Partial<SedimentData>): string[] {
-  const recordKeys = ["days", "reviewedChanges", "editSessions", "settings", "pomodoro"] as const;
-  const arrayKeys = ["memos", "workLogs", "toolCalls", "snapshots", "diagnostics", "focusSessions", "pendingWrites"] as const;
-  const corrupt: string[] = [];
-  for (const key of recordKeys) {
-    const value = loaded[key];
-    if (value != null && !isRecord(value)) corrupt.push(key);
-  }
-  for (const key of arrayKeys) {
-    const value = loaded[key];
-    if (value != null && !Array.isArray(value)) corrupt.push(key);
-  }
-  return corrupt;
-}
 
 /** data.json 备份条目（供恢复 UI 使用）。 */
 export interface DataBackupInfo {
@@ -268,52 +168,9 @@ export class Store {
       recoveryPath = await this.preserveRecoveryCopy(raw);
     }
     this.recoveryCopyPath = recoveryPath || null;
-    this.data = {
-      version: loaded.version ?? 1,
-      days: loaded.days && typeof loaded.days === "object" && !Array.isArray(loaded.days) ? loaded.days : {},
-      memos: onlyValid(loaded.memos, validMemo),
-      workLogs: onlyValid(loaded.workLogs, validWorkLog),
-      toolCalls: onlyValid(loaded.toolCalls, validToolCall),
-      agentUsage: {},
-      snapshots: onlyValid(loaded.snapshots, validSnapshot),
-      reviewedChanges:
-        loaded.reviewedChanges && typeof loaded.reviewedChanges === "object" && !Array.isArray(loaded.reviewedChanges)
-          ? loaded.reviewedChanges
-          : {},
-      // 旧版 data.json 没有该字段时默认空数组，保证升级兼容。
-      // 缺 request.kind 或 request.args 形状异常的畸形条目会让 approvePendingWrite
-      // 抛裸 TypeError（HTTP 500），迁移时一并过滤。
-      pendingWrites: Array.isArray(loaded.pendingWrites)
-        ? loaded.pendingWrites.filter(
-            (item) =>
-              item &&
-              typeof item === "object" &&
-              typeof item.id === "string" &&
-              typeof item.path === "string" &&
-              item.request &&
-              typeof item.request === "object" &&
-              typeof item.request.kind === "string" &&
-              isRecord(item.request.args)
-          )
-        : [],
-      writeDecisions: onlyValid(loaded.writeDecisions, validWriteDecision),
-      diagnostics: onlyValid(loaded.diagnostics, validDiagnostic),
-      editSessions: loaded.editSessions && typeof loaded.editSessions === "object" && !Array.isArray(loaded.editSessions)
-        ? loaded.editSessions
-        : {},
-      folderMigration: normalizeFolderMigration(loaded.folderMigration),
-      focusSessions: Array.isArray(loaded.focusSessions) ? loaded.focusSessions : [],
-      pomodoro: loaded.pomodoro ?? null,
-      settings: { ...DEFAULT_SETTINGS, ...(loaded.settings && typeof loaded.settings === "object" ? loaded.settings : {}) },
-    };
-
+    this.data = sanitizeLoadedData(loaded);
     // 聚合字段是后加的：缺失/形状异常，或字段为空但流水已有记录时，按现有流水重建。
-    // 流水本身最多 500 条，更早的历史无法补回，这是升级时的一次性近似。
-    const usage = sanitizeAgentUsage(loaded.agentUsage);
-    this.data.agentUsage =
-      usage && (Object.keys(usage).length > 0 || this.data.toolCalls.length === 0)
-        ? usage
-        : rebuildAgentUsage(this.data.toolCalls);
+    this.data.agentUsage = normalizeAgentUsage(loaded.agentUsage, this.data.toolCalls);
 
     if (migratedVersion) {
       this.logDiagnostic("migration", "已自动补齐数据版本号 v1", undefined, false);
@@ -332,22 +189,7 @@ export class Store {
     for (const key of Object.keys(this.data.editSessions)) {
       if (key < keepSince) delete this.data.editSessions[key];
     }
-    for (const key of Object.keys(this.data.days)) {
-      const day = { ...createEmptyDay(), ...this.data.days[key] };
-      day.hourlyWords = Array.from({ length: 24 }, (_, hour) => Number(day.hourlyWords?.[hour]) || 0);
-      day.folderWords = day.folderWords ?? {};
-      day.wordsAdded = Math.max(0, Math.round(day.wordsAdded));
-      day.wordsRemoved = Math.max(0, Math.round(day.wordsRemoved));
-      day.edits = Math.max(0, Math.round(day.edits));
-      day.notesCreated = Math.max(0, Math.round(day.notesCreated));
-      day.tasksCompleted = Math.max(0, Math.round(day.tasksCompleted));
-      day.focusMinutes = Math.max(0, Math.round(day.focusMinutes));
-      day.activeMinutes = Math.max(0, Math.round(day.activeMinutes));
-      day.capturedWords = Math.max(0, Math.round(day.capturedWords));
-      day.aiWordsAdded = Math.max(0, Math.round(day.aiWordsAdded));
-      day.contribution = computeContribution(day, this.data.settings);
-      this.data.days[key] = day;
-    }
+    this.data.days = normalizeDayRecords(this.data.days, this.data.settings);
   }
 
   /** 权重或封顶变更后，按当前设置全量重算历史贡献分。 */

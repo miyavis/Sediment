@@ -647,6 +647,28 @@ settings:
   background: var(--background-secondary);
 }
 
+/* 引导已关闭：退化为一行恢复入口，不再占用首屏视觉重量。 */
+.sd-onboarding.is-dismissed {
+  border-color: var(--background-modifier-border);
+}
+
+.sd-onboarding-head,
+.sd-onboarding-restore {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sd-onboarding-restore {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sd-onboarding-close {
+  flex-shrink: 0;
+}
+
 .sd-card-head {
   display: flex;
   align-items: baseline;
