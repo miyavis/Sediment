@@ -2,7 +2,7 @@
 
 本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
 
-## [Unreleased] - 2026-12-04
+## [1.5.4] - 2026-12-04
 
 ### 重构
 - 按「纯函数优先」拆分五个超长文件，原有导入路径与公共导出保持兼容：
