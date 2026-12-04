@@ -1,5 +1,6 @@
 import { TFile, type Vault } from "obsidian";
-import { fileExists, fileMtimeMs, listDirectory, readTextFile } from "../utils/node";
+import { contentHash } from "../utils/hash";
+import { fileExists, fileMtimeMs, readTextFile } from "../utils/node";
 import { vaultGetFullPath } from "../utils/vault";
 import type { SedimentPlugin } from "../main";
 
@@ -12,22 +13,21 @@ export interface BackupInfo {
   mtimeMs: number;
 }
 
-/** 一次目录列举拿到多个笔记的快照，供审核列表批量使用（避免逐行同步 IO）。 */
+/** 一次目录列举拿到多个笔记的快照，供审核列表批量使用（避免逐行同步 IO）。
+ *  关联口径以 store.data.snapshots 的精确 path 为准，不再从文件名反推路径：
+ *  `a/b.md` 与 `a_b.md` 的扁平化后缀完全相同，后缀匹配会把快照串到别的笔记。 */
 export function listBackupsMap(plugin: SedimentPlugin, paths: string[]): Map<string, BackupInfo[]> {
   const map = new Map<string, BackupInfo[]>(paths.map((path) => [path, []]));
   const directory = backupDirectory(plugin.app.vault);
   if (!directory || !fileExists(directory)) return map;
-  const entries = listDirectory(directory).map((name) => ({
-    name,
-    mtimeMs: fileMtimeMs(`${directory}/${name}`).mtimeMs,
-  }));
-  for (const path of paths) {
-    const suffix = path.replace(/[\\/]/g, "_");
-    map.set(
-      path,
-      entries.filter((entry) => entry.name.endsWith(suffix)).sort((a, b) => b.mtimeMs - a.mtimeMs)
-    );
+  const wanted = new Set(paths);
+  for (const snapshot of plugin.store.data.snapshots ?? []) {
+    if (!wanted.has(snapshot.path)) continue;
+    const file = `${directory}/${snapshot.id}`;
+    if (!fileExists(file)) continue;
+    map.get(snapshot.path)?.push({ name: snapshot.id, mtimeMs: fileMtimeMs(file).mtimeMs });
   }
+  for (const backups of map.values()) backups.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return map;
 }
 
@@ -50,17 +50,43 @@ function isValidBackupName(name: string): boolean {
   return true;
 }
 
-export function readBackup(plugin: SedimentPlugin, name: string): string {
-  if (!isValidBackupName(name)) return "";
+export type BackupRead =
+  | { ok: true; content: string }
+  | { ok: false; reason: "invalid-name" | "missing" | "read-failed" };
+
+/** 类型化读取：调用方可以区分「名字非法/文件被清理/读失败」，不再把空串当成空笔记。 */
+export function readBackupResult(plugin: SedimentPlugin, name: string): BackupRead {
+  if (!isValidBackupName(name)) return { ok: false, reason: "invalid-name" };
   const directory = backupDirectory(plugin.app.vault);
-  if (!directory) return "";
-  return readTextFile(`${directory}/${name}`, "utf8");
+  if (!directory) return { ok: false, reason: "missing" };
+  const file = `${directory}/${name}`;
+  if (!fileExists(file)) return { ok: false, reason: "missing" };
+  try {
+    return { ok: true, content: readTextFile(file, "utf8") };
+  } catch {
+    return { ok: false, reason: "read-failed" };
+  }
 }
 
+export function readBackup(plugin: SedimentPlugin, name: string): string {
+  const result = readBackupResult(plugin, name);
+  return result.ok ? result.content : "";
+}
+
+export interface RestoreBackupMeta {
+  tool?: string;
+  agent?: string;
+}
+
+/**
+ * 恢复快照：先给当前内容做一份可回滚快照，再覆盖，并写一条审批决定。
+ * 恢复来源快照 id 会保留在决策里，时间线可以回答「谁在何时恢复了哪一份」。
+ */
 export async function restoreBackup(
   plugin: SedimentPlugin,
   file: TFile,
-  name: string
+  name: string,
+  meta: RestoreBackupMeta = {}
 ): Promise<void> {
   if (!isValidBackupName(name)) {
     throw new Error(`非法快照文件名：${name}`);
@@ -71,5 +97,27 @@ export async function restoreBackup(
     throw new Error(`快照文件不存在或已被清理：${name}`);
   }
   const content = readBackup(plugin, name);
+  const before = await plugin.app.vault.read(file);
+  // 恢复本身也必须可再撤销：先保存当前内容，且清理时不得删掉正在恢复的源快照。
+  const api = (plugin as SedimentPlugin & {
+    agentApi?: { backupNote?: (path: string, content: string, meta?: RestoreBackupMeta, preserveId?: string) => string };
+  }).agentApi;
+  api?.backupNote?.(file.path, before, {
+    tool: meta.tool ?? "restore_snapshot",
+    agent: meta.agent ?? "user",
+  }, name);
   await plugin.app.vault.process(file, () => content);
+  plugin.store?.recordWriteDecision?.(
+    {
+      id: `restore:${name}:${Date.now()}`,
+      tool: meta.tool ?? "restore_snapshot",
+      agent: meta.agent ?? "user",
+      path: file.path,
+      beforeHash: contentHash(before),
+      afterHash: contentHash(content),
+      snapshotId: name,
+    },
+    "approved",
+    "restore_snapshot"
+  );
 }

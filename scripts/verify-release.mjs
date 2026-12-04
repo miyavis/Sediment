@@ -12,6 +12,19 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"))
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
 const bridge = fs.readFileSync(path.join(root, "mcp-server", "index.mjs"), "utf8");
 
+// 桥接脚本必须与源码里的 BRIDGE_SOURCE 逐字节一致：手工改过 dist 或 mcp-server 的副本不能混进发布。
+// sync-bridge 生成时统一了 LF，Windows 检出可能是 CRLF，比对前同样归一化。
+const bridgeSourceTs = fs.readFileSync(path.join(root, "src", "agent", "bridge-source.ts"), "utf8");
+const bridgeLiteral = bridgeSourceTs.match(/export const BRIDGE_SOURCE = ("(?:[^"\\]|\\.)*");/s)?.[1];
+if (!bridgeLiteral) {
+  console.error("无法从 src/agent/bridge-source.ts 解析 BRIDGE_SOURCE");
+  process.exit(1);
+}
+if (JSON.parse(bridgeLiteral) !== bridge.replace(/\r\n/g, "\n")) {
+  console.error("mcp-server/index.mjs 与源码 BRIDGE_SOURCE 不一致（请运行 npm run sync-bridge 重新生成）");
+  process.exit(1);
+}
+
 const versions = [pkg.version, manifest.version];
 if (new Set(versions).size !== 1) {
   console.error(`版本不一致：package.json=${pkg.version}，manifest.json=${manifest.version}`);
@@ -34,8 +47,23 @@ for (const file of ["main.js", "manifest.json", "styles.css", "mcp-server/index.
 }
 
 const changelog = fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8");
-if (!changelog.includes(`## [${manifest.version}]`)) {
+const marker = `## [${manifest.version}]`;
+const start = changelog.indexOf(marker);
+if (start < 0) {
   console.error(`CHANGELOG 缺少版本 ${manifest.version}`);
+  process.exit(1);
+}
+// 只认当前版本段落，避免同版本号出现在历史引用中；段落内至少有实质条目，
+// 只有标题/日期会生成空 Release Notes。
+const rest = changelog.slice(start + marker.length);
+const nextSection = rest.indexOf("\n## [");
+const section = nextSection >= 0 ? rest.slice(0, nextSection) : rest;
+const entries = section
+  .split("\n")
+  .map((line) => line.trim())
+  .filter((line) => line && !/^#{1,6}\s/.test(line) && !/^-?\s*\d{4}-\d{2}-\d{2}\s*$/.test(line));
+if (entries.length === 0) {
+  console.error(`CHANGELOG 版本 ${manifest.version} 段落为空，Release Notes 会为空`);
   process.exit(1);
 }
 
@@ -66,8 +94,8 @@ if (lock.version !== manifest.version || lock.packages?.[""]?.version !== manife
   process.exit(1);
 }
 
-// dist 产物须存在且与源一致（安装整包不能是过期副本）。
-for (const file of ["main.js", "manifest.json", "styles.css"]) {
+// dist 产物须存在且与源一致（安装整包不能是过期副本）；MCP 桥接脚本同样逐字节比对。
+for (const file of ["main.js", "manifest.json", "styles.css", "mcp-server/index.mjs"]) {
   const source = fs.readFileSync(path.join(root, file));
   const packaged = path.join(root, "dist", "sediment", file);
   if (!fs.existsSync(packaged) || !source.equals(fs.readFileSync(packaged))) {

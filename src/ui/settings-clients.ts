@@ -3,6 +3,7 @@ import { Notice, Setting } from "obsidian";
 import { allAgentCandidates, configureAgent, configSnippet, detectAgents, isAgentConfigured } from "../agent/setup";
 import { uninstallMcp } from "../features/uninstall";
 import { t, tf } from "../i18n";
+import { confirmAction } from "./confirm-modal";
 import { McpUninstallModal } from "./mcp-uninstall-modal";
 import type { SettingsSectionContext } from "./settings-context";
 
@@ -13,6 +14,7 @@ function agentConfiguredMessage(name: string): string {
 
 export function renderClientsSection(ctx: SettingsSectionContext): void {
   const { containerEl } = ctx;
+  let selectedSnippetId = "opencode";
   const hint = containerEl.createDiv({ cls: "sd-setup-hint" });
   hint.setText(
     t("自动探测本机已安装的智能体，勾选后一键写入 MCP 配置。写入前会备份原文件，重启客户端即可生效。")
@@ -44,7 +46,13 @@ export function renderClientsSection(ctx: SettingsSectionContext): void {
       .addButton((button) => {
         button.setButtonText(t("卸载"));
         button.setDisabled(!configured);
-        button.onClick(() => {
+        button.onClick(async () => {
+          const ok = await confirmAction(
+            ctx.app,
+            tf("从 {name} 移除 Sediment MCP 配置？不影响笔记与统计数据。", { name: agent.name }),
+            t("移除配置")
+          );
+          if (!ok) return;
           const result = uninstallMcp(ctx.plugin, [agent.id], false);
           new Notice(
             result.failures.length > 0
@@ -81,10 +89,20 @@ export function renderClientsSection(ctx: SettingsSectionContext): void {
 
   new Setting(containerEl)
     .setName(t("复制配置 JSON"))
-    .setDesc(t("手动粘贴到客户端的 MCP 配置文件中。"))
+    .setDesc(t("按客户端输出对应格式（OpenCode 为 mcp 布局，Codex/Hermes 为 TOML/YAML）。"))
+    .addDropdown((dropdown) => {
+      for (const agent of all) dropdown.addOption(agent.id, agent.name);
+      dropdown.setValue("opencode");
+      dropdown.onChange((value) => {
+        selectedSnippetId = value;
+      });
+    })
     .addButton((button) =>
       button.setButtonText(t("复制")).onClick(() => {
-        void navigator.clipboard.writeText(configSnippet(ctx.plugin)).then(() => new Notice(t("配置已复制")));
+        void navigator.clipboard
+          .writeText(configSnippet(ctx.plugin, selectedSnippetId))
+          .then(() => new Notice(t("配置已复制")))
+          .catch(() => new Notice(t("复制失败，请手动选择文本")));
       })
     );
 }

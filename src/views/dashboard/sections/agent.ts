@@ -3,11 +3,12 @@
 import { Notice, TFile } from "obsidian";
 import { DiffModal } from "../../../ui/diff-modal";
 import { confirmAction } from "../../../ui/confirm-modal";
-import { listBackupsMap, readBackup, restoreBackup } from "../../../features/audit";
+import { listBackupsMap, readBackupResult, restoreBackup } from "../../../features/audit";
 import { summarizeAgentUsage } from "../../../data/agent-usage";
+import { reviewKeyOf } from "../../../features/review-keys";
 import { localStamp } from "../../../utils/dates";
 import { t, tf } from "../../../i18n";
-import { pendingChangeRows, reviewedChangeRows } from "../review-queue";
+import { pendingChangeRows, reviewedChangeRows, toolDisplayName } from "../review-queue";
 import { isAgentTodoMemo } from "../../../features/memo";
 import type { DashboardView } from "../../dashboard-view";
 import { agentLabel, auditEmptyCard } from "./agent-common";
@@ -36,7 +37,7 @@ export function renderAgentHub(view: DashboardView, root: HTMLElement): void {
   const strip = body.createDiv({ cls: "sd-audit-strip sd-audit-strip-workshop" });
   strip.createSpan({ cls: "sd-audit-strip-title", text: t("审核队列") });
   strip.createSpan({
-    text: `${t("草稿")} ${drafts} · ${t("待审写入")} ${pending} · ${t("变更审查")} ${changes} · ${t("Agent 待办")} ${tasks}`,
+    text: `${t("沉淀草稿")} ${drafts} · ${t("待审批写入")} ${pending} · ${t("变更记录")} ${changes} · ${t("Agent 待办")} ${tasks}`,
   });
   strip.createSpan({
     cls: "sd-audit-strip-open",
@@ -45,12 +46,19 @@ export function renderAgentHub(view: DashboardView, root: HTMLElement): void {
       : t("在下方卡片中逐条审查"),
   });
 
-  // 所有审核卡始终渲染（含空状态），让用户一眼看到四个队列的当前状态。
-  renderDrafts(view, body);
-  renderPendingWrites(view, body);
-  renderAgentChanges(view, body);
-  // 待办卡较短，放在长列表之前，避免被时间线顶到屏幕外。
-  view.renderTasksCard(body, true);
+  // 有待办的队列排在前面，空卡统一沉底；同组内保持固定顺序，避免状态条与卡片数量漂移。
+  const cards: Array<{ count: number; render: () => void }> = [
+    { count: drafts, render: () => renderDrafts(view, body) },
+    { count: pending, render: () => renderPendingWrites(view, body) },
+    { count: changes, render: () => renderAgentChanges(view, body) },
+    // 待办卡较短，放在长列表之前，避免被时间线顶到屏幕外。
+    { count: tasks, render: () => view.renderTasksCard(body, true) },
+  ];
+  const ordered = [
+    ...cards.filter((card) => card.count > 0),
+    ...cards.filter((card) => card.count === 0),
+  ];
+  for (const card of ordered) card.render();
   renderUnregisteredSources(view, body);
   renderAgentStatus(view, body);
   renderChangeTimeline(view, body);
@@ -67,10 +75,10 @@ export function renderAgentChanges(view: DashboardView, root: HTMLElement): void
   const historyRows = reviewedChangeRows(calls, reviewedMap, exists);
 
   if (pendingRows.length === 0) {
-    auditEmptyCard(root, t("Agent 变更审查"), t("暂无待审查的变更；Agent 的写入记录会出现在这里。"));
+    auditEmptyCard(root, t("变更记录"), t("暂无待确认的变更；Agent 的写入记录会出现在这里。"));
   } else {
     const card = root.createDiv({ cls: "sd-card" });
-    card.createDiv({ cls: "sd-card-title", text: t("Agent 变更审查") });
+    card.createDiv({ cls: "sd-card-title", text: t("变更记录") });
     card.createDiv({ cls: "sd-card-sub", text: t("Agent 的写入记录在此等待审查；已审查的写入移到下方「变更历史」。") });
     renderChangeRows(view, card.createDiv({ cls: "sd-feed-list" }), pendingRows);
   }
@@ -105,7 +113,7 @@ function renderChangeRows(
   );
   for (const { call, missing, reviewed } of rows) {
     const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit" });
-    row.createSpan({ text: `${localStamp(call.time).slice(5)} · ${call.tool.replace(/^(GET|POST) /, "")}`, attr: { title: call.path } });
+    row.createSpan({ text: `${localStamp(call.time).slice(5)} · ${toolDisplayName(call.tool)}`, attr: { title: call.path } });
     const actions = row.createDiv({ cls: "sd-audit-actions" });
     if (reviewed) {
       actions.createSpan({
@@ -120,7 +128,7 @@ function renderChangeRows(
       actions.createSpan({ text: call.path.split("/").pop() ?? call.path, attr: { title: call.path } });
       if (!reviewed) {
         actions.createEl("button", { text: t("标记已审查") }).onclick = () => {
-          view.plugin.store.reviewChange(`${call.time}|${call.path}`, "kept");
+          view.plugin.store.reviewChange(reviewKeyOf(call), "kept");
           new Notice(t("已标记为已审查"));
           view.render();
         };
@@ -130,58 +138,75 @@ function renderChangeRows(
     const file = view.plugin.app.vault.getAbstractFileByPath(call.path);
     if (!(file instanceof TFile)) continue;
     const backups = backupsByPath.get(call.path) ?? [];
-    const type = call.tool.includes("patch")
-      ? t("局部修改")
-      : call.tool.includes("frontmatter")
-        ? t("属性")
-        : call.tool.includes("knowledge")
-          ? t("沉淀")
-          : call.tool.includes("memo")
-            ? t("速记")
-            : t("新建/覆盖");
+    const type = toolDisplayName(call.tool);
     actions.createSpan({ cls: "sd-audit-badge", text: type });
     const open = actions.createEl("button", { text: file.basename, cls: "sd-audit-open" });
     open.onclick = () => void view.plugin.app.workspace.openLinkText(call.path, "", false);
     if (backups.length > 0) {
       actions.createEl("button", { text: tf("差异({n})", { n: backups.length }) }).onclick = () => {
+        const snapshot = readBackupResult(view.plugin, backups[0].name);
+        if (!snapshot.ok) {
+          new Notice(
+            snapshot.reason === "missing"
+              ? t("快照已被保留策略清理，无法对比；可直接查看当前版本")
+              : t("快照读取失败，无法对比")
+          );
+          return;
+        }
         void view.plugin.app.vault.read(file).then((current) => {
           new DiffModal(
             view.plugin.app,
             `${file.basename} · ${t("变更对比")}`,
-            readBackup(view.plugin, backups[0].name),
+            snapshot.content,
             current,
-            () => {
-              void restoreBackup(view.plugin, file, backups[0].name).then(() => {
-                view.plugin.store.reviewChange(`${call.time}|${call.path}`, "reverted");
-                new Notice(t("已采用备份，本次 Agent 修改已撤销"));
-                view.render();
+            async () => {
+              await restoreBackup(view.plugin, file, backups[0].name, {
+                tool: "restore_backup",
+                agent: "user",
               });
+              view.plugin.store.reviewChange(reviewKeyOf(call), "reverted");
+              new Notice(t("已采用备份，本次 Agent 修改已撤销"));
+              view.render();
             },
             () => {
-              view.plugin.store.reviewChange(`${call.time}|${call.path}`, "kept");
+              view.plugin.store.reviewChange(reviewKeyOf(call), "kept");
               new Notice(t("已标记为保留当前版本，本次变更不再待审"));
               view.render();
+            },
+            undefined,
+            {
+              agent: call.agent,
+              tool: call.tool,
+              time: localStamp(call.time),
+              snapshotId: backups[0].name,
             }
           ).open();
-        });
+        }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
       };
       actions.createEl("button", { text: t("恢复") }).onclick = () => {
-        void confirmAction(
-          view.plugin.app,
-          t("确认恢复这个 Agent 修改快照？当前笔记内容会被替换。")
-        ).then((ok) => {
+        void (async () => {
+          const ok = await confirmAction(
+            view.plugin.app,
+            t("确认恢复这个 Agent 修改快照？当前笔记内容会被替换。")
+          );
           if (!ok) return;
-          void restoreBackup(view.plugin, file, backups[0].name).then(() => {
-            view.plugin.store.reviewChange(`${call.time}|${call.path}`, "reverted");
+          try {
+            await restoreBackup(view.plugin, file, backups[0].name, {
+              tool: "restore_backup",
+              agent: "user",
+            });
+            view.plugin.store.reviewChange(reviewKeyOf(call), "reverted");
             new Notice(t("已恢复到最近备份"));
             view.render();
-          });
-        });
+          } catch (error) {
+            new Notice(`${t("恢复失败")}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        })();
       };
     } else if (!reviewed) {
       // 新建类写入没有旧快照可对比，但仍需结案入口，否则徽章只增不减。
       actions.createEl("button", { text: t("标记已审查") }).onclick = () => {
-        view.plugin.store.reviewChange(`${call.time}|${call.path}`, "kept");
+        view.plugin.store.reviewChange(reviewKeyOf(call), "kept");
         new Notice(t("已标记为已审查"));
         view.render();
       };

@@ -4,7 +4,7 @@ import { ChangelogModal } from "../ui/changelog-modal";
 import { PosterModal } from "../ui/poster-modal";
 import { confirmAction } from "../ui/confirm-modal";
 import { addDays, dateKey, lastNDays, parseKey } from "../utils/dates";
-import { METRICS, type MetricKey } from "../types";
+import { METRICS, isActiveDay, type MetricKey } from "../types";
 import type { TaskItem } from "../features/tasks";
 import { SEDIMENT_ICON_ID, SEDIMENT_LOGO_SVG } from "../ui/logo";
 import { t, tf } from "../i18n";
@@ -30,6 +30,8 @@ export function dedupeTasks(items: TaskItem[]): TaskItem[] {
 
 /** 三段式主看板：今日 / 知识地层 / 智能体工坊。
  *  页签渲染逻辑位于 dashboard/sections/，本类保留生命周期与跨页签共享的辅助方法。 */
+let dashboardPanelSeq = 0;
+
 export class DashboardView extends ItemView {
   tab: TabKey = "today";
   metric: MetricKey = "contribution";
@@ -45,6 +47,8 @@ export class DashboardView extends ItemView {
   selected: string | null = null;
   posterMonth = new Date().getMonth();
   bannerEl: HTMLElement | null = null;
+  /** 每个视图实例唯一的 tabpanel id，供页签 aria-controls 指向。 */
+  private readonly panelId = `sd-dashboard-panel-${++dashboardPanelSeq}`;
   heatTooltip: HTMLElement | null = null;
   unsubscribePomodoro: (() => void) | null = null;
   lastRenderedTab: TabKey | null = null;
@@ -90,7 +94,14 @@ export class DashboardView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    // 有待审写入时首屏直达审计页：打开看板的第一目标是处理审批，而不是先看写作统计。
+    if ((this.plugin.store.data.pendingWrites ?? []).length > 0) this.tab = "agent";
     this.render();
+    // 元数据/文件变化时失效扫描缓存：徽章与工坊卡片仍在下次渲染拿到最新草稿。
+    const invalidateScan = (): void => { this.agentScanCache = null; };
+    this.registerEvent(this.app.metadataCache.on("changed", invalidateScan));
+    this.registerEvent(this.app.vault.on("delete", invalidateScan));
+    this.registerEvent(this.app.vault.on("rename", invalidateScan));
     this.registerDomEvent(this.containerEl.ownerDocument, "keydown", (event: KeyboardEvent) => {
       if (event.key === "Escape") this.hideHeatTooltip();
     });
@@ -105,8 +116,11 @@ export class DashboardView extends ItemView {
   }
 
   render(): void {
+    // 重渲染会移除悬停格，不会触发 mouseleave；先收起 tooltip，避免残留在 body 上。
+    this.hideHeatTooltip();
     const root = this.contentEl;
-    this.agentScanCache = null;
+    // 切页签时丢弃扫描缓存；同页签重渲染复用，避免非 Agent 页每次全库扫描。
+    if (this.lastRenderedTab !== null && this.lastRenderedTab !== this.tab) this.agentScanCache = null;
     const rerender = this.hasRendered;
     const scroller = this.scrollParent(root) ?? this.fallbackScroller();
     const sameTab = this.lastRenderedTab === this.tab;
@@ -117,6 +131,10 @@ export class DashboardView extends ItemView {
     root.setAttribute("data-density", this.plugin.store.settings.layoutDensity);
     root.toggleClass("is-reduced-motion", this.plugin.store.settings.reducedMotion);
     root.setAttribute("data-tab", this.tab);
+    // 与页签的 aria-controls 对应；同一视图内只有一个面板，切页签时更新 aria-labelledby。
+    root.setAttribute("role", "tabpanel");
+    root.setAttribute("id", this.panelId);
+    root.setAttribute("aria-labelledby", `sd-tab-${this.tab}`);
     this.renderHeader(root);
 
     if (this.tab === "today") renderToday(this, root);
@@ -130,6 +148,8 @@ export class DashboardView extends ItemView {
     this.hasRendered = true;
     if (scroller) {
       const token = ++this.scrollRestoreToken;
+      // 用户（或输入设备）在恢复窗口内主动滚动时立即放弃恢复，不被两帧后的回写拉回。
+      scroller.addEventListener("scroll", () => { this.scrollRestoreToken += 1; }, { once: true, passive: true });
       window.requestAnimationFrame(() => {
         if (token !== this.scrollRestoreToken) return;
         scroller.scrollTop = scrollTop;
@@ -169,7 +189,7 @@ export class DashboardView extends ItemView {
   }
 
   activeDaysCount(): number {
-    return Object.values(this.plugin.store.data.days).filter((day) => day.contribution > 0).length;
+    return Object.values(this.plugin.store.data.days).filter((day) => isActiveDay(day)).length;
   }
 
   /** 数据不足 14 天时，折线/柱状图默认聚焦最近 14 天，避免最右侧一根细线。 */
@@ -196,8 +216,8 @@ export class DashboardView extends ItemView {
   currentStreak(): number {
     let streak = 0;
     let cursor = new Date();
-    if (this.plugin.store.getDay(dateKey(cursor)).contribution === 0) cursor = addDays(cursor, -1);
-    while (this.plugin.store.getDay(dateKey(cursor)).contribution > 0 && streak < 400) {
+    if (!isActiveDay(this.plugin.store.getDay(dateKey(cursor)))) cursor = addDays(cursor, -1);
+    while (isActiveDay(this.plugin.store.getDay(dateKey(cursor))) && streak < 400) {
       streak += 1;
       cursor = addDays(cursor, -1);
     }
@@ -206,7 +226,7 @@ export class DashboardView extends ItemView {
 
   longestStreak(): number {
     const keys = Object.keys(this.plugin.store.data.days)
-      .filter((key) => this.plugin.store.getDay(key).contribution > 0)
+      .filter((key) => isActiveDay(this.plugin.store.getDay(key)))
       .sort();
     let longest = 0;
     let run = 0;
@@ -285,7 +305,6 @@ export class DashboardView extends ItemView {
     if (notes.length > 0) tip.createDiv({ cls: "sd-tip-notes", text: tf("笔记：{list}", { list: notes.join(t("、")) }) });
     const memos = this.plugin.store.data.memos.filter((memo) => memo.date === key).slice(0, 2);
     if (memos.length > 0) tip.createDiv({ cls: "sd-tip-notes", text: tf("速记：{list}", { list: memos.map((memo) => memo.text).join(" / ") }) });
-    doc.body.appendChild(tip);
     this.heatTooltip = tip;
     this.moveHeatTooltip(event);
   }
@@ -305,6 +324,8 @@ export class DashboardView extends ItemView {
 
   renderHeader(root: HTMLElement): void {
     const banner = root.createDiv({ cls: "sd-banner" });
+    // 有待审写入时折叠装饰横幅，把首屏留给审批队列。
+    if ((this.plugin.store.data.pendingWrites ?? []).length > 0) banner.addClass("is-compact");
     appendSvg(banner, this.bannerSvg());
     this.bannerEl = banner;
 
@@ -313,14 +334,24 @@ export class DashboardView extends ItemView {
     appendSvg(brand, SEDIMENT_LOGO_SVG);
     brand.createSpan({ text: "SEDIMENT" });
     const tabs = bar.createDiv({ cls: "sd-tabs", attr: { role: "tablist", "aria-label": t("主页签") } });
+    const buttons: HTMLButtonElement[] = [];
     for (const [key, label] of TABS) {
       // 移动端隐藏智能体工坊入口（README 移动端承诺：Agent 管理留在桌面端）。
       if (Platform.isMobile && key === "agent") continue;
+      const active = key === this.tab;
       const button = tabs.createEl("button", {
-        cls: `sd-tab ${key === this.tab ? "is-active" : ""}`,
+        cls: `sd-tab ${active ? "is-active" : ""}`,
         text: t(label),
-        attr: { role: "tab", "aria-selected": key === this.tab ? "true" : "false" },
+        attr: {
+          role: "tab",
+          id: `sd-tab-${key}`,
+          "aria-selected": active ? "true" : "false",
+          "aria-controls": this.panelId,
+          // roving tabindex：只有当前页签可 Tab 聚焦，其余用方向键移动。
+          tabindex: active ? "0" : "-1",
+        },
       });
+      buttons.push(button);
       if (key === "agent") {
         const badge = reviewBadgeCount({
           drafts: this.agentScan().drafts.length,
@@ -338,6 +369,17 @@ export class DashboardView extends ItemView {
       button.onclick = () => {
         this.tab = key;
         this.render();
+      };
+      button.onkeydown = (event: KeyboardEvent) => {
+        const index = buttons.indexOf(button);
+        let next = -1;
+        if (event.key === "ArrowRight") next = (index + 1) % buttons.length;
+        else if (event.key === "ArrowLeft") next = (index - 1 + buttons.length) % buttons.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = buttons.length - 1;
+        if (next < 0) return;
+        event.preventDefault();
+        buttons[next]?.focus();
       };
     }
     const refresh = bar.createEl("button", { cls: "sd-refresh", text: t("刷新视图"), attr: { title: t("重新渲染当前看板（数据已由后台自动更新）") } });

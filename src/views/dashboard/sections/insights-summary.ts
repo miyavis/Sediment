@@ -4,6 +4,7 @@ import { scanKnowledgeState } from "../../../features/knowledge-state";
 import { dateKey, lastNDays } from "../../../utils/dates";
 import { mean, ring as ringSvg, sparkline as sparklineSvg } from "../../../utils/charts";
 import { summarizeContribution } from "../../../utils/overview-stats";
+import { isActiveDay } from "../../../types";
 import { normalizeFolder } from "../../../utils/vault";
 import { appendSvg } from "../../../utils/dom";
 import { RANGE_OPTIONS } from "../constants";
@@ -115,13 +116,15 @@ export function renderOverview(view: DashboardView, root: HTMLElement): void {
   const store = view.plugin.store;
   const keys = view.rangeKeys();
   const summary = summarizeContribution(keys, (key) => store.getDay(key).contribution);
+  // “有记录/活跃”按任一指标判定，与连续天数同口径；贡献分取整为 0 的日子也算活跃。
+  const activeDays = keys.filter((key) => isActiveDay(store.getDay(key))).length;
   const best = summary.bestKey ?? dateKey(new Date());
   const grid = card.createDiv({ cls: "sd-overview-grid" });
   const left = grid.createDiv({ cls: "sd-overview-left" });
   left.createDiv({ cls: "sd-metric-label", text: t("累计贡献分") });
   left.createDiv({ cls: "sd-metric-value", text: String(summary.total) });
   // 与周复盘「未记录日期不视作零」同口径：日均只按有记录的天数计算。
-  left.createDiv({ cls: "sd-metric-hint", text: tf("{active} 天有记录 · 日均 {avg} 分（不含空天）", { active: summary.active, avg: summary.active ? Math.round(summary.total / summary.active) : 0 }) });
+  left.createDiv({ cls: "sd-metric-hint", text: tf("{active} 天有记录 · 日均 {avg} 分（不含空天）", { active: activeDays, avg: activeDays ? Math.round(summary.total / activeDays) : 0 }) });
   const overviewValues = keys.map((key) => store.getDay(key).contribution);
   const overviewMean = mean(overviewValues);
   appendSvg(
@@ -140,7 +143,7 @@ export function renderOverview(view: DashboardView, root: HTMLElement): void {
     item.createDiv({ cls: "sd-mini-hint", text: hint });
     if (ring) appendSvg(item.createDiv({ cls: "sd-mini-ring" }), ring);
   };
-  mini(t("活跃天数"), `${summary.active} / ${keys.length}`, t("有记录的日子"), ringSvg(summary.active, keys.length));
+  mini(t("活跃天数"), `${activeDays} / ${keys.length}`, t("有记录的日子"), ringSvg(activeDays, keys.length));
   mini(t("当前连续"), tf("{n} 天", { n: view.currentStreak() }), tf("最长 {n} 天 · 按全部历史", { n: view.longestStreak() }));
   const investedMinutes = keys.reduce((sum, key) => sum + (store.getDay(key).activeMinutes + store.getDay(key).focusMinutes), 0);
   mini(t("投入时间"), tf("{n} 小时", { n: Math.round(investedMinutes / 60 * 10) / 10 }), t("活跃估算（5 分钟桶）+ 专注计时"));

@@ -14,6 +14,7 @@ export class PosterModal extends Modal {
   }
 
   onOpen(): void {
+    this.containerEl.addClass("sd-poster-modal-container");
     this.contentEl.addClass("sd-poster-modal");
     this.renderPoster();
   }
@@ -27,13 +28,13 @@ export class PosterModal extends Modal {
     contentEl.empty();
     contentEl.createEl("h2", { text: t("月报海报") });
     const head = contentEl.createDiv({ cls: "sd-poster-head" });
-    const prev = head.createEl("button", { text: "‹" });
+    const prev = head.createEl("button", { text: "‹", attr: { "aria-label": t("上个月"), title: t("上个月") } });
     const title = head.createDiv({
       cls: "sd-poster-title",
       // 月份补零：EN 模板 "{year}-{month}" 需要 ISO 式 01…12，中文 likewise 显示 01 月。
       text: tf("{year} 年 {month} 月", { year: this.year, month: String(this.month + 1).padStart(2, "0") }),
     });
-    const next = head.createEl("button", { text: "›" });
+    const next = head.createEl("button", { text: "›", attr: { "aria-label": t("下个月"), title: t("下个月") } });
     // 跨年循环：1 月往前回到上一年 12 月，12 月往后进入下一年 1 月。
     prev.onclick = () => {
       this.month -= 1;

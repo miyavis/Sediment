@@ -26,6 +26,8 @@ import { renderClientsSection } from "./settings-clients";
 export class SedimentSettingTab extends PluginSettingTab {
   /** 统计权重/封顶输入的防抖定时器：设置页隐藏时统一清理，避免离开后仍触发重算与落盘。 */
   private weightTimers = new Set<number>();
+  /** 设置搜索关键词：跨重渲染保留，便于连续调整同一组设置。 */
+  private settingsQuery = "";
 
   constructor(app: App, private plugin: SedimentPlugin) {
     super(app, plugin);
@@ -56,6 +58,8 @@ export class SedimentSettingTab extends PluginSettingTab {
    */
   private renderSettings(): void {
     const { containerEl } = this;
+    // 局部刷新（语言、令牌、安装规则）后保持在原位置，避免每次都被弹回顶部。
+    const scrollTop = containerEl.scrollTop;
     containerEl.empty();
     new Setting(containerEl).setName(t("Sediment 设置")).setHeading();
     const settings = this.plugin.store.settings;
@@ -92,8 +96,25 @@ export class SedimentSettingTab extends PluginSettingTab {
       });
     }
 
+    // 搜索过滤：全部模式约 40+ 项，输入关键词即时隐藏不匹配项，不重建页面。
+    const search = new Setting(containerEl)
+      .setName(t("搜索设置"))
+      .setDesc(t("按名称或说明过滤，输入即生效。"))
+      .addText((text) =>
+        text
+          .setPlaceholder(t("例如：端口、备份、权重"))
+          .setValue(this.settingsQuery)
+          .onChange((value) => {
+            this.settingsQuery = value;
+            this.applySettingsFilter(containerEl);
+          })
+      );
+    search.settingEl.addClass("sd-settings-search");
+
     // 详略切换：simple 只显示审计核心；all 显示全部。字段保留，设置不丢。
     const simple = settings.settingsDetail !== "all";
+    containerEl.addClass("sd-settings-container");
+    containerEl.toggleClass("is-simple", simple);
     new Setting(containerEl)
       .setName(t("设置详略"))
       .setDesc(t("简洁模式只显示审计核心设置；其余统计权重、检索增强与实验性选项在「全部」中。"))
@@ -105,34 +126,53 @@ export class SedimentSettingTab extends PluginSettingTab {
           .onChange((value) => {
             settings.settingsDetail = value as "simple" | "all";
             save();
-            this.renderSettings();
+            // 只切换容器类，靠 CSS 收起/展开分区；不重建页面，滚动位置与焦点都保留。
+            containerEl.toggleClass("is-simple", value !== "all");
           })
       );
 
     // 分区 IA 的单一事实源在 settings-sections.ts；这里按声明顺序渲染标题与内容。
+    // 简洁模式下非核心分区只隐藏不卸载，切换「全部」时无需重建整页。
     const SIMPLE_SECTIONS = new Set(["agent", "connection", "clients"]);
     for (const section of SETTINGS_SECTIONS) {
-      if (simple && !SIMPLE_SECTIONS.has(section.id)) continue;
-      new Setting(containerEl).setName(t(section.title)).setHeading();
+      const sectionEl = containerEl.createDiv({
+        cls: `sd-settings-section${SIMPLE_SECTIONS.has(section.id) ? " is-simple" : ""}`,
+      });
+      sectionEl.setAttribute("data-section", section.id);
+      new Setting(sectionEl).setName(t(section.title)).setHeading();
       if (section.id === "basics") {
-        this.renderBasics(containerEl, settings, save);
-        this.renderDisplaySettings(containerEl, settings, save);
+        this.renderBasics(sectionEl, settings, save);
+        this.renderDisplaySettings(sectionEl, settings, save);
       }
-      else if (section.id === "agent") renderAgentSections(this.settingsContext(containerEl, settings, save));
-      else if (section.id === "backup") renderBackupSection(this.settingsContext(containerEl, settings, save));
-      else if (section.id === "stats") renderStatsSection(this.settingsContext(containerEl, settings, save));
-      else if (section.id === "search") renderSearchSection(this.settingsContext(containerEl, settings, save));
-      else if (section.id === "connection") renderConnectionSection(this.settingsContext(containerEl, settings, save));
-      else renderClientsSection(this.settingsContext(containerEl, settings, save));
+      else if (section.id === "agent") renderAgentSections(this.settingsContext(sectionEl, settings, save));
+      else if (section.id === "backup") renderBackupSection(this.settingsContext(sectionEl, settings, save));
+      else if (section.id === "stats") renderStatsSection(this.settingsContext(sectionEl, settings, save));
+      else if (section.id === "search") renderSearchSection(this.settingsContext(sectionEl, settings, save));
+      else if (section.id === "connection") renderConnectionSection(this.settingsContext(sectionEl, settings, save));
+      else renderClientsSection(this.settingsContext(sectionEl, settings, save));
     }
 
-    // 简洁模式再隐藏少数高级项：字段与数据保留，只是不占首屏。
-    if (simple) {
-      const advanced = new Set([t("知识库分类"), t("Agent 禁止访问的标签"), t("Agent 工作日志目录")]);
-      for (const el of Array.from(containerEl.querySelectorAll<HTMLElement>(".setting-item"))) {
-        const name = el.querySelector(".setting-item-name")?.textContent?.trim() ?? "";
-        if (advanced.has(name)) el.addClass("sd-hidden-setting");
+    // 少数高级项在简洁模式下也收起：字段与数据保留，只是不占首屏。
+    const advanced = new Set([t("知识库分类"), t("Agent 禁止访问的标签"), t("Agent 工作日志目录")]);
+    for (const el of Array.from(containerEl.querySelectorAll<HTMLElement>(".setting-item"))) {
+      const name = el.querySelector(".setting-item-name")?.textContent?.trim() ?? "";
+      if (advanced.has(name)) el.addClass("sd-advanced-setting");
+    }
+    this.applySettingsFilter(containerEl);
+    if (scrollTop > 0) containerEl.scrollTop = scrollTop;
+  }
+
+  /** 按关键词过滤设置项：匹配名称与说明，标题行与搜索框自身不参与过滤。 */
+  private applySettingsFilter(containerEl: HTMLElement): void {
+    const query = this.settingsQuery.trim().toLowerCase();
+    for (const el of Array.from(containerEl.querySelectorAll<HTMLElement>(".setting-item"))) {
+      if (el.classList.contains("sd-settings-search") || el.classList.contains("setting-item-heading")) continue;
+      if (!query) {
+        el.removeClass("sd-hidden-setting");
+        continue;
       }
+      const text = el.textContent?.toLowerCase() ?? "";
+      el.toggleClass("sd-hidden-setting", !text.includes(query));
     }
   }
 

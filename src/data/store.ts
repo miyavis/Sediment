@@ -20,29 +20,33 @@ import { reconcilePendingWrites, markStaleByPaths } from "../agent/reconcile";
 import { recordAgentUsage } from "./agent-usage";
 import {
   corruptFields,
+  DIAGNOSTICS_CAP,
   isRecord,
   normalizeAgentUsage,
   normalizeDayRecords,
   sanitizeLoadedData,
   tokenOf,
+  trimDiagnostics,
   withoutSecrets,
 } from "./store-sanitize";
 import { redactSecrets } from "../agent/security";
+import { allocateReviewKey, migrateReviewKeys } from "../features/review-keys";
 import { dateKey } from "../utils/dates";
 import { contentHash } from "../utils/hash";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
 import { realPath } from "../utils/node";
 import { logError } from "../utils/log-error";
 
-/** 诊断日志保留上限：超出后丢弃最旧记录。诊断弹窗按此上限提示「还有更多」。 */
-export const DIAGNOSTICS_CAP = 300;
+/** 诊断日志保留上限：超出后按分类保留底线淘汰最旧记录。诊断弹窗按此上限提示「还有更多」。 */
+export { DIAGNOSTICS_CAP };
 
 /** 插件生成的备份名（毫秒 + 随机后缀）；清理时只认这种格式，不碰用户自有 data-*.json。 */
 const BACKUP_NAME = /^data-\d{4}-\d{2}-\d{2}-\d{6}-\d{3}-[a-z0-9]{4}$/;
 
-/** 弹窗窗口兼容：Obsidian 环境用 activeWindow.setTimeout；纯 Node 测试环境回退到顶层 setTimeout。 */
-const nodeSetTimeout: (fn: () => void, ms: number) => unknown =
-  typeof activeWindow === "undefined" ? setTimeout : activeWindow.setTimeout.bind(activeWindow);
+/** 弹窗窗口兼容：Obsidian 环境用 window 计时器；纯 Node 测试环境回退到全局计时器。 */
+const timerHost = (typeof window === "undefined" ? globalThis : window) as unknown as Window;
+const nodeSetTimeout = (fn: () => void, ms: number): number => timerHost.setTimeout(fn, ms);
+const nodeClearTimeout = (id: number): void => timerHost.clearTimeout(id);
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -83,6 +87,8 @@ export class Store {
   private lastBackupAt = 0;
   /** 保存失败 Notice 节流：持续失败时 60s 内同类只弹一次，避免刷屏。 */
   private lastSaveNoticeAt = 0;
+  /** 恢复 data 备份期间暂停保存：避免 await 窗口内旧内存态被别的 tracker 写回。 */
+  private restoring = false;
 
   constructor(private plugin: Plugin) {}
 
@@ -107,7 +113,9 @@ export class Store {
       message: this.redact(message),
       detail: detail === undefined ? undefined : this.redact(detail),
     });
-    if (this.data.diagnostics.length > DIAGNOSTICS_CAP) this.data.diagnostics.length = DIAGNOSTICS_CAP;
+    if (this.data.diagnostics.length > DIAGNOSTICS_CAP) {
+      this.data.diagnostics = trimDiagnostics(this.data.diagnostics, DIAGNOSTICS_CAP);
+    }
     if (schedule) this.scheduleSave(2000);
   }
 
@@ -169,8 +177,36 @@ export class Store {
     }
     this.recoveryCopyPath = recoveryPath || null;
     this.data = sanitizeLoadedData(loaded);
+    // 单条坏记录会被过滤；按集合汇总一条诊断，避免证据静默蒸发。
+    const dropped: string[] = [];
+    for (const key of ["memos", "workLogs", "toolCalls", "snapshots", "pendingWrites", "writeDecisions", "focusSessions"] as const) {
+      const rawItems = (loaded as Record<string, unknown>)[key];
+      const kept = (this.data as unknown as Record<string, unknown[]>)[key];
+      if (Array.isArray(rawItems) && Array.isArray(kept) && rawItems.length !== kept.length) {
+        dropped.push(`${key}: ${rawItems.length - kept.length}`);
+      }
+    }
+    if (dropped.length > 0) {
+      this.logDiagnostic(
+        "storage",
+        t("加载时丢弃了格式异常的审计记录"),
+        dropped.join(" · "),
+        false
+      );
+    }
     // 聚合字段是后加的：缺失/形状异常，或字段为空但流水已有记录时，按现有流水重建。
     this.data.agentUsage = normalizeAgentUsage(loaded.agentUsage, this.data.toolCalls);
+
+    // 旧版调用没有审查键：按存储顺序补写，撞键的旧调用拿 #n；重复执行无副作用。
+    const rekeyed = migrateReviewKeys(this.data);
+    if (rekeyed > 0) {
+      this.logDiagnostic(
+        "migration",
+        tf("已为 {n} 条旧调用补写变更审查键，避免同毫秒调用共用结案状态", { n: rekeyed }),
+        undefined,
+        false
+      );
+    }
 
     if (migratedVersion) {
       this.logDiagnostic("migration", "已自动补齐数据版本号 v1", undefined, false);
@@ -202,7 +238,7 @@ export class Store {
 
   private cancelSaveTimer(): void {
     if (this.saveTimer !== null) {
-      window.clearTimeout(this.saveTimer);
+      nodeClearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
   }
@@ -229,7 +265,7 @@ export class Store {
   }
 
   async save(): Promise<void> {
-    if (this.persistenceBlocked) return;
+    if (this.persistenceBlocked || this.restoring) return;
     this.cancelSaveTimer();
     const next = this.saveChain.then(() => this.persistWithRetry());
     // 保存失败不向调用方抛错（沿用旧语义），但失败链不能阻塞后续保存。
@@ -239,13 +275,18 @@ export class Store {
 
   /** 实际写盘：失败退避重试 3 次；成功后再触发一次自动备份。 */
   private async persistWithRetry(): Promise<void> {
-    if (this.persistenceBlocked) return;
+    if (this.persistenceBlocked || this.restoring) return;
     let lastError: unknown;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         await this.plugin.saveData(this.data);
         // 绑定保存点快照：必须立即深拷贝，否则 backupChain 排队期间原地写入会污染备份。
-        const snapshotAtSave = JSON.parse(JSON.stringify(this.data)) as SedimentData;
+        // 只有本次真的会触发备份时才克隆，避免每次 debounce 保存都深拷贝全量数据。
+        const now = Date.now();
+        const willBackup = this.data.settings.backupEnabled && now - this.lastBackupAt >= 3_600_000;
+        const snapshotAtSave = willBackup
+          ? JSON.parse(JSON.stringify(this.data)) as SedimentData
+          : undefined;
         // 备份与保存串行：await 完成后再返回，避免下次保存在备份尚未落地时开始。
         await this.backupData(false, snapshotAtSave).catch((error) => {
           logError(this, "自动备份失败", error);
@@ -333,6 +374,9 @@ export class Store {
   async restoreDataBackup(name: string): Promise<RestoreBackupResult> {
     // 恢复前先让在途保存/备份落地，否则旧数据可能覆盖刚恢复的备份。
     await this.waitForIdleIO();
+    if (this.restoring) throw new Error(t("已有数据恢复正在进行"));
+    this.restoring = true;
+    try {
     if (!/^data-[A-Za-z0-9._-]+\.json$/.test(name) || name.includes("..")) {
       throw new Error(t("备份文件名不合法"));
     }
@@ -384,6 +428,9 @@ export class Store {
     this.recoveryCopyPath = null;
     await this.load();
     return { recoveryPath, recovery };
+    } finally {
+      this.restoring = false;
+    }
   }
 
   /** 写入是否因数据保护被暂停（恢复 UI 可据此提示）。 */
@@ -392,8 +439,9 @@ export class Store {
   }
 
   scheduleSave(delay = 800): void {
-    if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => {
+    if (this.restoring) return;
+    if (this.saveTimer !== null) nodeClearTimeout(this.saveTimer);
+    this.saveTimer = nodeSetTimeout(() => {
       this.saveTimer = null;
       void this.save();
     }, delay);
@@ -453,6 +501,8 @@ export class Store {
     // agent / tool 同样来自请求侧，令牌可能被塞进这些字段，统一脱敏。
     if (record.agent) record.agent = this.redact(record.agent);
     if (record.tool) record.tool = this.redact(record.tool);
+    // 审查键在录入时一次定死：同毫秒同路径的后续调用拿 #n，避免两条调用共用结案状态。
+    if (!record.reviewKey) record.reviewKey = allocateReviewKey(record, this.data.toolCalls);
     this.data.toolCalls.unshift(record);
     if (this.data.toolCalls.length > 500) this.data.toolCalls.length = 500;
     if (countUsage) recordAgentUsage(this.data.agentUsage, record.agent, record.time, record.tool);
@@ -496,13 +546,26 @@ export class Store {
 
   reviewChange(key: string, decision: "kept" | "reverted"): void {
     this.data.reviewedChanges[key] = { decision, time: new Date().toISOString() };
+    // 审查记录也要有上限，避免长年使用后无限增长。
+    const keys = Object.keys(this.data.reviewedChanges);
+    if (keys.length > 1000) {
+      for (const old of keys.slice(0, keys.length - 1000)) delete this.data.reviewedChanges[old];
+    }
     this.logDiagnostic("storage", `Agent 变更已审查：${decision}`, key);
     this.scheduleSave();
   }
 
   /** 永久记录一次待审写入的人工决定，供变更时间线审计（含驳回）。 */
   recordWriteDecision(
-    record: { id: string; tool: string; agent: string; path: string },
+    record: {
+      id: string;
+      tool: string;
+      agent: string;
+      path: string;
+      beforeHash?: string;
+      afterHash?: string;
+      snapshotId?: string;
+    },
     decision: WriteDecisionRecord["decision"],
     reason?: string
   ): void {
@@ -516,6 +579,9 @@ export class Store {
       agent: this.redact(record.agent),
       path: this.redact(record.path),
       ...(reason ? { reason: this.redact(reason) } : {}),
+      ...(record.beforeHash ? { beforeHash: record.beforeHash } : {}),
+      ...(record.afterHash ? { afterHash: record.afterHash } : {}),
+      ...(record.snapshotId ? { snapshotId: record.snapshotId } : {}),
     });
     if (this.data.writeDecisions.length > 500) this.data.writeDecisions.length = 500;
     this.scheduleSave();
@@ -528,12 +594,14 @@ export class Store {
     plugin.refreshViews?.(true);
   }
 
-  /** 挂起一条 confirm 模式的待审写入；超出上限时丢弃最旧的条目。 */
-  addPendingWrite(record: PendingWriteRecord): void {
+  /** 挂起一条 confirm 模式的待审写入；队列满时拒绝新挂起并返回 false。
+   *  不能静默挤掉旧记录：对应 held 调用会永久悬空，审批链出现无法解释的缺口。 */
+  addPendingWrite(record: PendingWriteRecord): boolean {
+    if (this.data.pendingWrites.length >= 100) return false;
     this.data.pendingWrites.unshift(record);
-    if (this.data.pendingWrites.length > 100) this.data.pendingWrites.length = 100;
     this.scheduleSave(2000);
     this.requestPendingRefresh();
+    return true;
   }
 
   /** 按 id 移除挂起项并返回被移除的记录（找不到返回 undefined）。 */

@@ -68,7 +68,7 @@ function readFolder(plugin: InternalDailyNotes): string | null {
   return null;
 }
 
-/** 写入目录并尽力持久化：尝试多种非公开保存入口，任一成功即视为写入成功。 */
+/** 写入目录并尽力持久化：写入后回读确认形状正确，再尝试多种非公开保存入口。 */
 function writeFolder(plugin: InternalDailyNotes, path: string): boolean {
   let written = false;
   if (plugin.config && typeof plugin.config === "object") {
@@ -88,6 +88,8 @@ function writeFolder(plugin: InternalDailyNotes, path: string): boolean {
     written = true;
   }
   if (!written) return false;
+  // 回读校验：读入口和写入口不是同一字段时，内存里看似写成功、重启后会回退。
+  if (!folderEquals(readFolder(plugin), path)) return false;
   // 核心插件常见保存入口：wrapper.save() / instance.save() / instance.saveData(config)。
   try {
     plugin.save?.();

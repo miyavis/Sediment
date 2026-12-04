@@ -7,6 +7,14 @@ import { t, tf } from "../i18n";
 /** 诊断弹窗一次最多渲染的行数；超出部分以「还有更多」提示，避免长列表卡顿。 */
 const DISPLAY_LIMIT = 100;
 
+/** 把诊断分类 id 转成可读文本，避免把内部枚举直接暴露给用户。 */
+function categoryLabel(category: DiagnosticRecord["category"]): string {
+  if (category === "migration") return t("迁移");
+  if (category === "security") return t("安全");
+  if (category === "performance") return t("性能");
+  return t("存储");
+}
+
 /** 真实环境诊断日志：迁移、安全拒绝、性能与存储事件。 */
 export class DiagnosticsModal extends Modal {
   constructor(
@@ -31,7 +39,7 @@ export class DiagnosticsModal extends Modal {
     for (const record of this.records.slice(0, DISPLAY_LIMIT)) {
       const row = list.createDiv({ cls: `sd-diagnostic-row is-${record.category}` });
       row.createSpan({ cls: "sd-diagnostic-time", text: localStamp(record.time, true) });
-      row.createSpan({ cls: "sd-diagnostic-tag", text: record.category });
+      row.createSpan({ cls: "sd-diagnostic-tag", text: categoryLabel(record.category) });
       row.createSpan({ cls: "sd-diagnostic-msg", text: record.message });
       if (record.detail) row.createDiv({ cls: "sd-diagnostic-detail", text: record.detail });
     }
@@ -47,7 +55,10 @@ export class DiagnosticsModal extends Modal {
       });
     }
     contentEl.createEl("button", { text: t("复制日志") }).onclick = () => {
-      void navigator.clipboard.writeText(JSON.stringify(this.records, null, 2)).then(() => new Notice(t("日志已复制")));
+      void navigator.clipboard
+        .writeText(JSON.stringify(this.records, null, 2))
+        .then(() => new Notice(t("日志已复制")))
+        .catch(() => new Notice(t("复制失败，请手动选择文本")));
     };
   }
 

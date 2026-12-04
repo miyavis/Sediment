@@ -5,8 +5,9 @@ import { TFile } from "obsidian";
 import { buildWeeklyReview } from "../features/review";
 import { buildChangeTimeline } from "../features/change-timeline";
 import type { DayRecord, MemoRecord, ToolCallRecord, WorkLogRecord } from "../types";
+import { isActiveDay } from "../types";
 import { addDays, dateKey, lastNDays, parseKey } from "../utils/dates";
-import { readBackup, restoreBackup } from "../features/audit";
+import { readBackupResult, restoreBackup } from "../features/audit";
 import { normalizeFolder } from "../utils/vault";
 import { ApiError, safeAgentPath } from "./api";
 import type {
@@ -49,8 +50,8 @@ export const queryMethods: QueryMethods = {
     const day = store.getDay(date);
     let streak = 0;
     let cursor = new Date();
-    if (store.getDay(dateKey(cursor)).contribution === 0) cursor = new Date(cursor.getTime() - 86400000);
-    while (store.getDay(dateKey(cursor)).contribution > 0 && streak < 400) {
+    if (!isActiveDay(store.getDay(dateKey(cursor)))) cursor = new Date(cursor.getTime() - 86400000);
+    while (isActiveDay(store.getDay(dateKey(cursor))) && streak < 400) {
       streak += 1;
       cursor = new Date(cursor.getTime() - 86400000);
     }
@@ -58,7 +59,7 @@ export const queryMethods: QueryMethods = {
     return {
       date,
       contribution: day.contribution,
-      active: day.contribution > 0,
+      active: isActiveDay(day),
       streak,
       notesCreated: day.notesCreated,
       wordsAdded: day.wordsAdded,
@@ -71,6 +72,7 @@ export const queryMethods: QueryMethods = {
   },
 
   getActiveContext(this: AgentApi) {
+    this.assertOperation("read");
     const workspace = this.plugin.app.workspace;
     let file = workspace.getActiveFile();
     if (!file) {
@@ -100,6 +102,7 @@ export const queryMethods: QueryMethods = {
   },
 
   async semanticSearch(this: AgentApi, query: string, limit = 10) {
+    this.assertOperation("read");
     return this.plugin.semantic.search(String(query ?? ""), limit);
   },
 
@@ -205,13 +208,18 @@ export const queryMethods: QueryMethods = {
     // confirm 档下撤销也是写操作，必须挂起审批；UI 的恢复按钮走另一条已确认路径。
     if (!meta?.replay && this.isConfirmMode()) {
       const before = await this.vault.read(file);
-      const after = readBackup(this.plugin, snapshotId);
+      const backup = readBackupResult(this.plugin, snapshotId);
+      if (!backup.ok) throw new ApiError("NOT_FOUND", "快照文件已被清理，无法撤销", 404);
       return this.holdForConfirm(
         "revert_agent_change", safe, "revert_agent_change", { id: snapshotId },
-        before, after, meta
+        before, backup.content, meta
       );
     }
-    await restoreBackup(this.plugin, file, snapshotId);
+    // 恢复本身会先给当前内容做快照并写一条 restore 决定，避免这次恢复不可逆。
+    await restoreBackup(this.plugin, file, snapshotId, {
+      tool: "revert_agent_change",
+      agent: meta?.agent || "agent",
+    });
     return { path: safe, reverted: true as const };
   },
 };

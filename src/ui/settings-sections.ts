@@ -30,7 +30,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   },
   {
     id: "agent",
-    title: "Agent 权限（可选）",
+    title: "Agent 权限",
     keys: [
       "agentWorkMode",
       "agentAccessMode",

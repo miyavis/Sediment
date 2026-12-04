@@ -1,23 +1,26 @@
 /** 今日页签的渲染逻辑。所有共享状态/方法通过 view 访问。
  *  工作日志与连接状态卡自智能体工坊迁入（D2=B）；番茄唯一入口是今日卡内 toggle。 */
+import { Notice } from "obsidian";
 import { exportTodayReport } from "../../../features/embed";
+import { installAgentsGuide } from "../../../features/agents-guide";
 import { dateKey, isSameLocalDay, localHHmm } from "../../../utils/dates";
 import { goalRing as goalRingSvg } from "../../../utils/charts";
 import { t, tf } from "../../../i18n";
 import { appendSvg } from "../../../utils/dom";
 import { renderWorkLogs } from "./agent";
-import { pendingReviewChanges } from "../review-queue";
+import { pendingReviewChanges, toolDisplayName } from "../review-queue";
 import { shouldShowOnboarding } from "../onboarding";
 import type { DashboardView } from "../../dashboard-view";
 
 export function renderToday(view: DashboardView, root: HTMLElement): void {
   const body = root.createDiv({ cls: "sd-body" });
   renderAuditSummary(view, body);
-  // 空库（刚安装/数据重置）时不渲染一片 0 的 bento，改为引导卡；用户关闭后回到常规视图。
-  if (shouldShowOnboarding(view.plugin.store.data, view.plugin.store.settings.onboardingDismissed)) {
-    renderOnboarding(view, body);
-    return;
-  }
+  const data = view.plugin.store.data;
+  const showOnboarding = shouldShowOnboarding(data, view.plugin.store.settings.onboardingDismissed);
+  if (showOnboarding) renderOnboarding(view, body);
+  // 完全空库只展示引导；已有笔记/速记时引导与今日面板并存，不遮挡用户数据。
+  const hasLocalActivity = Object.keys(data.days ?? {}).length > 0 || (data.memos ?? []).length > 0;
+  if (showOnboarding && !hasLocalActivity) return;
   const actions = body.createDiv({ cls: "sd-today-actions" });
   const memoAction = actions.createEl("button", {
     cls: "sd-today-action is-primary",
@@ -69,7 +72,7 @@ function renderOnboarding(view: DashboardView, root: HTMLElement): void {
   };
   card.createDiv({
     cls: "sd-card-sub",
-    text: t("这是一个本地优先的知识库插件。先确认工作模式与目录，再让 Agent 接入——所有写入都可审批、可回滚、可追溯。"),
+    text: t("这是一个本地优先的知识库插件。先启用本地 API、配置客户端并安装规则，再让 Agent 接入——所有写入都可审批、可回滚、可追溯。"),
   });
   const steps = card.createDiv({ cls: "sd-onboarding-steps" });
   const step = (n: number, text: string, action?: () => void, label?: string): void => {
@@ -78,12 +81,48 @@ function renderOnboarding(view: DashboardView, root: HTMLElement): void {
     row.createSpan({ text });
     if (action && label) row.createEl("button", { text: label }).onclick = action;
   };
-  step(1, t("在 Obsidian 设置 → 第三方插件 → Sediment 中确认日记目录与「确认后写入」模式"));
-  step(2, t("把 examples/AGENTS.md 复制到库根目录，让 Agent 走 MCP 写入"));
-  step(3, t("让 Agent 写入一次笔记，在智能体工坊审批——变更会出现在审计时间线"), () => {
+  step(
+    1,
+    t("启用本地 API（仅监听 127.0.0.1），Agent 才能连接"),
+    () => {
+      view.plugin.store.settings.agentServerEnabled = true;
+      void view.plugin.saveSettings().then(() => new Notice(t("本地 API 已启用")));
+    },
+    t("启用 API")
+  );
+  step(
+    2,
+    t("在设置里为本机客户端写入 MCP 配置（写入前自动备份）"),
+    () => openSedimentSettings(view),
+    t("打开设置")
+  );
+  step(
+    3,
+    t("安装 AGENTS.md 规则，告诉 Agent 一律走 MCP 写入"),
+    () => {
+      void installAgentsGuide(view.plugin.app.vault)
+        .then((result) => new Notice(result.status === "created" ? t("已在库根创建 AGENTS.md") : t("库根已有 AGENTS.md，未覆盖")))
+        .catch((error) => new Notice(`${t("安装失败")}: ${error instanceof Error ? error.message : String(error)}`));
+    },
+    t("安装规则")
+  );
+  step(4, t("让 Agent 写入一次笔记，在「审核」页审批——变更会出现在审计时间线"), () => {
     view.tab = "agent";
     view.render();
-  }, t("查看工坊"));
+  }, t("去审核"));
+}
+
+/** 打开 Sediment 设置页；不同版本 API 可能不可用，退回文字提示。 */
+function openSedimentSettings(view: DashboardView): void {
+  const setting = (view.plugin.app as unknown as {
+    setting?: { open(): void; openTabById(id: string): void };
+  }).setting;
+  if (!setting) {
+    new Notice(t("请打开 设置 → 第三方插件 → Sediment"));
+    return;
+  }
+  setting.open();
+  setting.openTabById(view.plugin.manifest.id);
 }
 
 /** 审计摘要：把差异化信号（待审/变更/快照/最近采纳）前置到今日页首屏。 */
@@ -102,7 +141,7 @@ function renderAuditSummary(view: DashboardView, root: HTMLElement): void {
   const summary = root.createDiv({ cls: "sd-audit-strip sd-today-audit" });
   summary.createSpan({ cls: "sd-audit-strip-title", text: t("Agent 写入审计") });
   summary.createSpan({
-    text: `${t("待审")} ${pending} · ${t("变更审查")} ${changes} · ${t("快照")} ${snapshots}` +
+    text: `${t("待审批")} ${pending} · ${t("变更记录")} ${changes} · ${t("快照")} ${snapshots}` +
       (lastKept?.time ? ` · ${tf("最近采纳 {time}", { time: localHHmm(lastKept.time) })}` : ""),
     attr: { title: lastKept?.path || "" },
   });
@@ -120,7 +159,7 @@ export function renderHints(view: DashboardView, root: HTMLElement): void {
   const list = card.createDiv({ cls: "sd-hint-list" });
   const hints = [
     t("贡献分是加权统计，不代表知识质量；口径可在周复盘底部查看。"),
-    t("Agent 生成的笔记会标为草稿，在「智能体工坊」里审核后再采纳。"),
+    t("Agent 生成的笔记会标为草稿，在「审核」页确认后再采纳。"),
     t("热力图格子可悬停查看当天明细，也可用方向键移动。"),
   ];
   for (const hint of hints) list.createDiv({ cls: "sd-hint-item", text: hint });
@@ -151,8 +190,9 @@ export function renderTodayCard(view: DashboardView, root: HTMLElement): void {
   const head = card.createDiv({ cls: "sd-today-head" });
   head.createDiv({ cls: "sd-today-title", text: t("今天") });
   head.createDiv({ cls: "sd-pill", text: tf("今日 Agent {n} 次", { n: calls }) });
-  const goalRing = head.createDiv({ cls: "sd-goal-ring", attr: { title: t("审批完成率") } });
-  appendSvg(goalRing, goalRingSvg(handled, Math.max(1, total), t("闭环进度：采纳 {ok} / 待处理 {total}").replace("{ok}", String(handled)).replace("{total}", String(total))));
+  const goalLabel = t("闭环进度：采纳 {ok} / 待处理 {total}").replace("{ok}", String(handled)).replace("{total}", String(total));
+  const goalRing = head.createDiv({ cls: "sd-goal-ring", attr: { title: goalLabel, "aria-label": goalLabel } });
+  appendSvg(goalRing, goalRingSvg(handled, Math.max(1, total), goalLabel));
   head.createEl("button", { cls: "sd-share-today", text: t("战报图片") }).onclick = () => {
     exportTodayReport({
       date: today,
@@ -166,10 +206,7 @@ export function renderTodayCard(view: DashboardView, root: HTMLElement): void {
   };
   const row = card.createDiv({ cls: "sd-today-row" });
   row.createSpan({
-    text: tf("待审 {n} · 采纳 {n} · 驳回 {n}", { n: pending })
-      .replace("{n}", String(pending)) // 三处 {n} 需分别替换
-      .replace("{n}", String(approved))
-      .replace("{n}", String(rejected)),
+    text: tf("待审 {pending} · 采纳 {approved} · 驳回 {rejected}", { pending, approved, rejected }),
   });
   row.createSpan({ text: tf("AI 写入 {n} 字", { n: day.aiWordsAdded ?? 0 }) });
   const progress = card.createDiv({ cls: "sd-progress" });
@@ -245,9 +282,9 @@ export function renderTodayAgent(view: DashboardView, root: HTMLElement): void {
   for (const call of calls.slice(0, 8)) {
     const row = list.createDiv({ cls: "sd-feed-row" });
     row.createSpan({ text: `${localHHmm(call.time)} · ${call.agent || "unknown"}` });
-    const tool = call.tool.replace(/^(GET|POST) /, "");
+    const tool = toolDisplayName(call.tool);
     const target = call.path ? call.path.split("/").pop() : "";
-    row.createEl("strong", { text: target ? `${tool} · ${target}` : tool, attr: { title: call.path || tool } });
+    row.createEl("strong", { text: target ? `${tool} · ${target}` : tool, attr: { title: call.path || call.tool } });
   }
   for (const log of logs) {
     const row = list.createDiv({ cls: "sd-feed-row" });

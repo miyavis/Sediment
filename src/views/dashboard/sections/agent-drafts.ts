@@ -16,17 +16,17 @@ export function listDraftFiles(view: DashboardView): TFile[] {
 export function renderDrafts(view: DashboardView, root: HTMLElement): void {
   const drafts = view.agentScan().drafts;
   if (drafts.length === 0) {
-    auditEmptyCard(root, t("AI 沉淀审核"), t("暂无草稿；Agent 产出的沉淀会进入这里等待审核。"));
+    auditEmptyCard(root, t("沉淀草稿"), t("暂无草稿；Agent 产出的沉淀会进入这里等待审核。"));
     return;
   }
   const card = root.createDiv({ cls: "sd-card" });
   const head = card.createDiv({ cls: "sd-card-head" });
-  head.createDiv({ cls: "sd-card-title", text: t("AI 沉淀审核") });
+  head.createDiv({ cls: "sd-card-title", text: t("沉淀草稿") });
   const mode = view.plugin.store.settings.agentWorkMode;
   card.createDiv({
     cls: "sd-card-sub",
     text: t("当前工作模式：") + (WORK_MODE_LABELS[mode] ? t(WORK_MODE_LABELS[mode]) : mode) +
-      t("。草稿需手动审核；「确认后写入」档下 Agent 的写操作会挂起在「待审写入」列表，采纳后才落盘；「自动执行」档不挂起。"),
+      t("。草稿需手动审核；「确认后写入」档下 Agent 的写操作会挂起在「待审批写入」列表，采纳后才落盘；「自动执行」档不挂起。"),
   });
   // 截断展示时卡头给出总数，避免用户误以为只有 20 份。
   if (drafts.length > 20) head.createDiv({ cls: "sd-card-sub", text: tf("共 {n} 份草稿", { n: drafts.length }) });
@@ -42,7 +42,7 @@ export function renderDrafts(view: DashboardView, root: HTMLElement): void {
     actions.createEl("button", { text: t("查看原文") }).onclick = () => {
       void view.plugin.app.vault.read(file).then((content) => {
         new DraftPreviewModal(view.plugin.app, file.basename, content).open();
-      });
+      }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
     };
     actions.createEl("button", { text: t("采纳并归档") }).onclick = () => {
       // 与「驳回删除」「完成待办」一致：状态变更先二次确认，再绕过 confirm 挂起直接落盘。
@@ -53,7 +53,8 @@ export function renderDrafts(view: DashboardView, root: HTMLElement): void {
           .then(() => {
             new Notice(t("已采纳"));
             view.render();
-          });
+          })
+          .catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
       });
     };
     actions.createEl("button", { text: t("合并到关联笔记") }).onclick = () => void mergeDraft(view, file);
@@ -66,7 +67,7 @@ export function renderDrafts(view: DashboardView, root: HTMLElement): void {
         void view.plugin.app.fileManager.trashFile(file).then(() => {
           new Notice(t("已驳回并移入回收站"));
           view.render();
-        });
+        }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
       });
     };
   }

@@ -2,6 +2,80 @@
 
 本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
 
+## [Unreleased]
+
+### 修复
+- 审计与回滚可信：快照按精确路径关联，恢复前先保存当前内容并写入审批决策，恢复动作本身可再撤销，避免把另一篇笔记的内容写进目标文件
+- 待审写入队列满时返回明确的队列已满错误，不再静默丢弃最旧记录、留下无法处理的挂起调用
+- 审批弹窗只计算一次差异并先裁剪公共前后缀，超大文件降级为按块展示，大笔记不再卡死
+- 审批弹窗与决策记录补齐哈希、Agent、工具、时间与快照信息；快照被保留策略清理时给出可读提示
+- 空文件不再被误判为新建导致审批必然失败；条目式写入冻结真实预览内容，不再展示未参与校验的哈希
+- 加载时被丢弃的坏审计记录按集合汇总写诊断，不再静默消失
+- 恢复 data 备份期间暂停保存，避免旧数据覆盖刚恢复的结果
+- 时间线每次审批只记一条决定并绑定本次快照，不再重复计数或错配
+- 导出支持 workLog 显式开关、路径哈希加盐，并对 CSV 回车与公式前缀做转义
+- 关闭「允许读取」后，搜索、列表、活动上下文统一拒绝；关闭「允许新建」后，对不存在路径的追加与覆盖需要新建权限
+- 目录黑名单拒绝尾随点/空格及控制与双向字符；更新 AGENTS.md 改用时间戳备份，备份失败不再提示成功
+- 令牌重生成增加确认，禁止保存空令牌，非法端口就地报错；客户端卸载增加确认，复制配置按客户端生成
+- Agent 可控字段增加长度预算；发布工作流固定 action SHA、按作业最小授权，并在发布前复用 lint、类型检查、测试与校验
+- 发布校验要求 changelog 章节至少一条内容，并把 MCP 桥接纳入 dist 字节比对；ESLint 覆盖 scripts、tests 与 mcp-server
+- 审批、恢复、速记等异步操作成功后才关闭弹窗，失败给出提示；切换笔记不再吞掉正在编辑的速记
+- 今日卡的待审、采纳、驳回使用各自计数；Diff 双栏改为逐行对齐，并补齐来源信息与可访问状态
+- 上手引导在尚无 Agent 调用时显示；健康检查徽章补齐背景与复选框标签
+- 重建历史不再把只有 Agent 写入的日子伪造成人工写作；AI 写入按真实增量统计
+- `reviewedChanges` 改用每次调用的 `reviewKey`，同毫秒同路径的调用不再共用结案状态，旧数据加载时自动补写
+- 跨午夜勾选日记待办计入日记所属日期；速记先写日记成功再入库；批量驳回分别统计成功与失败
+- streak 改用活跃天判定；日期格式化支持不补零 `M/D`；访问控制路径统一大小写；诊断按分类保底保留
+
+### 新增与改进
+- 审核页签与队列统一命名（审核 / 沉淀草稿 / 待审批写入 / 变更记录），术语表与 AGENTS.md 同步
+- 变更时间线支持按写入链分组、按日期分组与时间范围筛选，可展开差异与快照对比
+- 设置页新增搜索；简单/全部切换只切换样式，不再整页重建，滚动位置保留
+- 有待审写入时看板直达审核页；页签补充 roving tabindex 与 aria 属性
+- 速记筛选输入防抖；扫描缓存精确失效；时间线一次构建事件集并按路径索引快照；任务扫描并发上限
+
+### 测试
+- 新增时间线分组与时间范围、日期解析、跨午夜任务、审查键迁移等单测
+- 确认模式测试改用真实 Store；Modal stub 补齐 `containerEl`；MCP smoke 增加真实 `tools/call`
+- verify-release 校验 MCP 桥接源码逐字节一致
+
+### English
+
+#### Fixes
+- Trustworthy audit and rollback: snapshots are matched by exact path, the current content is saved before a restore, every restore is recorded as an approval decision, and the restore itself can be undone—no more writing another note's content into the target file.
+- When the pending-write queue is full, return an explicit queue-full error instead of silently dropping the oldest entry and leaving an unhandleable held call.
+- The approval dialog computes the diff once, trims common prefixes/suffixes first, and falls back to block-level rendering for very large files, so reviewing large notes no longer hangs.
+- The approval dialog and decision records now show hash, agent, tool, time, and snapshot; missing snapshots due to retention produce a readable notice.
+- Empty existing files are no longer mistaken for new files (which made approval always fail); entry-based writes freeze real preview content and stop showing a hash that was never verified.
+- Malformed audit records dropped at load are summarized into one diagnostic instead of silently disappearing.
+- Saving is paused while a data backup is being restored, so stale in-memory data cannot overwrite the restored result.
+- Each approval produces exactly one timeline decision bound to its own snapshot, with no duplicates or mismatches.
+- Exports support an explicit work-log switch, salted path hashes, and CSV escaping for carriage returns and formula prefixes.
+- Disabling "allow read" now blocks search, listing, and active-context too; disabling "allow create" requires create permission for appends/overwrites of non-existent paths.
+- The folder denylist rejects trailing dots/spaces and control/bidi characters; updating AGENTS.md uses timestamped backups and no longer reports success when the backup fails.
+- Token regeneration asks for confirmation, empty tokens are rejected, and invalid ports are reported inline; client uninstall asks for confirmation and copied config matches the selected client.
+- Agent-controlled fields now have length budgets; the release workflow pins action SHAs, uses least-privilege jobs, and reuses lint, typecheck, tests, and verification before publishing.
+- Release verification requires a non-empty changelog section and byte-compares the MCP bridge in dist; ESLint now covers scripts, tests, and mcp-server.
+- Approval, restore, and quick-memo dialogs close only after success and report failures; switching notes no longer discards a memo being edited.
+- The today card shows separate pending/approved/rejected counts; the diff view aligns rows line by line and includes source info and accessible states.
+- The onboarding guide appears when no agent calls exist yet; health-check badges have backgrounds and checkbox labels.
+- Rebuilding history no longer fabricates human writing for agent-only days; AI writing is counted by real increments.
+- `reviewedChanges` now uses a per-call `reviewKey`; calls with the same millisecond and path no longer share one review state, and legacy data is backfilled on load.
+- Checking off a task in a past daily note credits that note's date; memos are saved to the daily note before being stored; batch rejection reports success and failure counts separately.
+- Streaks use the active-day rule; date formats support unpadded `M/D`; access-control paths compare case-insensitively; diagnostics keep a per-category floor.
+
+#### Added and improved
+- Unified naming for the review tab and queues (Review / Drafts / Pending writes / Change log), with the glossary and AGENTS.md synced.
+- The change timeline groups by write chain and date, supports time-range filtering, and expands diffs and snapshot comparisons.
+- Settings search; the simple/all switch only toggles styles instead of rebuilding the page, preserving scroll position.
+- The dashboard opens the review tab when pending writes exist; tabs gained roving tabindex and ARIA attributes.
+- Debounced memo filtering, precise scan-cache invalidation, a single timeline event build with path-indexed snapshots, and a concurrency cap for task scanning.
+
+#### Tests
+- Added tests for timeline grouping and time ranges, date parsing, cross-midnight tasks, and review-key migration.
+- Confirm-mode tests now use the real Store; the Modal stub provides `containerEl`; MCP smoke performs a real `tools/call`.
+- verify-release checks that the MCP bridge source matches byte for byte.
+
 ## [1.5.4] - 2026-12-04
 
 ### 重构

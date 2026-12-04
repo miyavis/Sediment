@@ -5,8 +5,11 @@ import { t } from "../i18n";
 export class QuickMemoModal extends Modal {
   private text = "";
   private tags = "";
+  private busy = false;
+  private saveButton: HTMLButtonElement | null = null;
 
-  constructor(app: App, private onSubmit: (text: string, tags: string[]) => void) {
+  /** 返回 null 表示未写入（例如 #todo 内容为空），弹窗保留以便用户修改。 */
+  constructor(app: App, private onSubmit: (text: string, tags: string[]) => unknown) {
     super(app);
   }
 
@@ -25,7 +28,7 @@ export class QuickMemoModal extends Modal {
     area.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
         event.preventDefault();
-        this.doSubmit();
+        void this.doSubmit();
       }
     });
 
@@ -40,23 +43,45 @@ export class QuickMemoModal extends Modal {
     const cancel = actions.createEl("button", { text: t("取消") });
     cancel.onclick = () => this.close();
     const save = actions.createEl("button", { cls: "mod-cta", text: t("保存") });
-    save.onclick = () => this.doSubmit();
+    this.saveButton = save;
+    save.onclick = () => void this.doSubmit();
 
     area.focus();
   }
 
-  /** 空文本不静默丢弃：明确提示未保存，弹窗保持打开。 */
-  private doSubmit(): void {
+  /** 空文本不静默丢弃：明确提示未保存，弹窗保持打开。写入失败同样保留输入。 */
+  private async doSubmit(): Promise<void> {
+    if (this.busy) return;
     if (!this.text.trim()) {
       new Notice(t("内容为空，未保存"));
       return;
     }
+    const text = this.text;
     const tags = this.tags
       .split(/\s+/)
       .map((tag) => tag.replace(/^#/, ""))
       .filter(Boolean);
-    this.onSubmit(this.text, tags);
-    this.close();
+    this.busy = true;
+    if (this.saveButton) {
+      this.saveButton.disabled = true;
+      this.saveButton.setText(t("保存中…"));
+    }
+    try {
+      const result = await this.onSubmit(text, tags);
+      if (result === null) {
+        new Notice(t("未写入任何内容，请检查输入"));
+        return;
+      }
+      this.close();
+    } catch (error) {
+      new Notice(`${t("保存失败")}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.busy = false;
+      if (this.saveButton && this.saveButton.isConnected) {
+        this.saveButton.disabled = false;
+        this.saveButton.setText(t("保存"));
+      }
+    }
   }
 
   onClose(): void {

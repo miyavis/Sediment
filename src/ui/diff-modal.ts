@@ -1,4 +1,4 @@
-import { App, Component, MarkdownRenderer, Modal } from "obsidian";
+import { App, Component, MarkdownRenderer, Modal, Notice } from "obsidian";
 import { t, tf } from "../i18n";
 
 type DiffType = "same" | "add" | "remove";
@@ -11,46 +11,118 @@ interface DiffLine {
   newIndex?: number;
 }
 
-/** 基于 LCS 的逐行差异，结果按旧/新两栏对齐。 */
-export function computeDiff(before: string, after: string): DiffLine[] {
+/** DP 单元格上限：超过后改用线性降级结果，避免审批弹窗冻结或 OOM。 */
+const MAX_DIFF_CELLS = 2_000_000;
+
+export interface DiffResult {
+  lines: DiffLine[];
+  /** 内容过大，已降级为「整段删除 + 整段新增」 */
+  truncated: boolean;
+}
+
+/** 基于 LCS 的逐行差异；先裁掉公共前后缀，超大内容再线性降级。 */
+export function computeDiffResult(before: string, after: string): DiffResult {
   const oldLines = before.split("\n");
   const newLines = after.split("\n");
-  const n = oldLines.length;
-  const m = newLines.length;
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i -= 1) {
-    for (let j = m - 1; j >= 0; j -= 1) {
-      dp[i][j] = oldLines[i] === newLines[j]
-        ? dp[i + 1][j + 1] + 1
-        : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
   const lines: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (oldLines[i] === newLines[j]) {
-      lines.push({ type: "same", oldLine: oldLines[i], newLine: newLines[j], oldIndex: i + 1, newIndex: j + 1 });
+
+  let prefix = 0;
+  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+    prefix += 1;
+  }
+  let oldEnd = oldLines.length - 1;
+  let newEnd = newLines.length - 1;
+  while (oldEnd >= prefix && newEnd >= prefix && oldLines[oldEnd] === newLines[newEnd]) {
+    oldEnd -= 1;
+    newEnd -= 1;
+  }
+
+  for (let i = 0; i < prefix; i += 1) {
+    lines.push({ type: "same", oldLine: oldLines[i], newLine: newLines[i], oldIndex: i + 1, newIndex: i + 1 });
+  }
+
+  const oldMid = oldLines.slice(prefix, oldEnd + 1);
+  const newMid = newLines.slice(prefix, newEnd + 1);
+  const n = oldMid.length;
+  const m = newMid.length;
+  let truncated = false;
+
+  if (n * m > MAX_DIFF_CELLS) {
+    truncated = true;
+    for (let i = 0; i < n; i += 1) {
+      lines.push({ type: "remove", oldLine: oldMid[i], oldIndex: prefix + i + 1 });
+    }
+    for (let j = 0; j < m; j += 1) {
+      lines.push({ type: "add", newLine: newMid[j], newIndex: prefix + j + 1 });
+    }
+  } else if (n > 0 || m > 0) {
+    const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i -= 1) {
+      for (let j = m - 1; j >= 0; j -= 1) {
+        dp[i][j] = oldMid[i] === newMid[j]
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (oldMid[i] === newMid[j]) {
+        lines.push({
+          type: "same",
+          oldLine: oldMid[i],
+          newLine: newMid[j],
+          oldIndex: prefix + i + 1,
+          newIndex: prefix + j + 1,
+        });
+        i += 1;
+        j += 1;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        lines.push({ type: "remove", oldLine: oldMid[i], oldIndex: prefix + i + 1 });
+        i += 1;
+      } else {
+        lines.push({ type: "add", newLine: newMid[j], newIndex: prefix + j + 1 });
+        j += 1;
+      }
+    }
+    while (i < n) {
+      lines.push({ type: "remove", oldLine: oldMid[i], oldIndex: prefix + i + 1 });
       i += 1;
-      j += 1;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      lines.push({ type: "remove", oldLine: oldLines[i], oldIndex: i + 1 });
-      i += 1;
-    } else {
-      lines.push({ type: "add", newLine: newLines[j], newIndex: j + 1 });
+    }
+    while (j < m) {
+      lines.push({ type: "add", newLine: newMid[j], newIndex: prefix + j + 1 });
       j += 1;
     }
   }
-  while (i < n) {
-    lines.push({ type: "remove", oldLine: oldLines[i], oldIndex: i + 1 });
-    i += 1;
+
+  const suffixOld = oldEnd + 1;
+  const suffixNew = newEnd + 1;
+  const suffixCount = oldLines.length - suffixOld;
+  for (let k = 0; k < suffixCount; k += 1) {
+    lines.push({
+      type: "same",
+      oldLine: oldLines[suffixOld + k],
+      newLine: newLines[suffixNew + k],
+      oldIndex: suffixOld + k + 1,
+      newIndex: suffixNew + k + 1,
+    });
   }
-  while (j < m) {
-    lines.push({ type: "add", newLine: newLines[j], newIndex: j + 1 });
-    j += 1;
-  }
-  return lines;
+  return { lines, truncated };
 }
+
+export function computeDiff(before: string, after: string): DiffLine[] {
+  return computeDiffResult(before, after).lines;
+}
+
+export interface DiffMeta {
+  agent?: string;
+  tool?: string;
+  time?: string;
+  hash?: string;
+  snapshotId?: string;
+}
+
+type ActionCallback = () => void | Promise<void>;
 
 /** 并排 Diff：差异行高亮、双栏滚动联动、可采纳任一侧。 */
 export class DiffModal extends Modal {
@@ -60,16 +132,20 @@ export class DiffModal extends Modal {
   private mode: "diff" | "preview" = "diff";
   private component = new Component();
   private syncing = false;
+  private diff: DiffResult | null = null;
+  private busy = false;
 
   constructor(
     app: App,
     private titleText: string,
     private before: string,
     private after: string,
-    private onRestore?: () => void,
-    private onKeep?: () => void,
+    private onRestore?: ActionCallback,
+    private onKeep?: ActionCallback,
     /** 覆盖两个动作按钮的文案（如待审写入场景的「驳回丢弃 / 采纳写入」），不传保持原行为。 */
-    private labels?: { restore?: string; keep?: string; leftTitle?: string; rightTitle?: string }
+    private labels?: { restore?: string; keep?: string; leftTitle?: string; rightTitle?: string },
+    /** 审批来源：agent/tool/time/hash/snapshot，让审批者知道「在批哪一次写入」。 */
+    private meta?: DiffMeta
   ) {
     super(app);
   }
@@ -77,24 +153,37 @@ export class DiffModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     this.component.load();
+    this.containerEl.addClass("sd-diff-modal-container");
     contentEl.addClass("sd-diff-modal");
     contentEl.createEl("h2", { text: this.titleText });
 
+    this.diff = computeDiffResult(this.before, this.after);
     const meta = contentEl.createDiv({ cls: "sd-diff-meta" });
-    const added = computeDiff(this.before, this.after).filter((line) => line.type === "add").length;
-    const removed = computeDiff(this.before, this.after).filter((line) => line.type === "remove").length;
+    const added = this.diff.lines.filter((line) => line.type === "add").length;
+    const removed = this.diff.lines.filter((line) => line.type === "remove").length;
     meta.createSpan({ text: tf("+{n} 行", { n: added }) });
     meta.createSpan({ text: tf("-{n} 行", { n: removed }) });
+    if (this.diff.truncated) {
+      meta.createSpan({ cls: "sd-diff-truncated", text: t("差异过大，已按整段变更展示") });
+    }
+    this.renderProvenance(contentEl);
 
     const modes = contentEl.createDiv({ cls: "sd-diff-modes" });
     for (const mode of ["diff", "preview"] as const) {
       const label = mode === "diff" ? t("差异") : t("渲染预览");
-      const button = modes.createEl("button", { text: label });
+      const button = modes.createEl("button", {
+        text: label,
+        attr: { "aria-pressed": mode === this.mode ? "true" : "false" },
+      });
       if (mode === this.mode) button.addClass("is-active");
       button.onclick = () => {
         if (this.mode === mode) return;
         this.mode = mode;
-        modes.querySelectorAll("button").forEach((node) => node.toggleClass("is-active", node === button));
+        modes.querySelectorAll("button").forEach((node) => {
+          const active = node === button;
+          node.toggleClass("is-active", active);
+          node.setAttribute("aria-pressed", active ? "true" : "false");
+        });
         this.renderMode();
       };
     }
@@ -104,15 +193,59 @@ export class DiffModal extends Modal {
 
     const actions = contentEl.createDiv({ cls: "sd-diff-actions" });
     if (this.onRestore) {
-      actions.createEl("button", { text: this.labels?.restore ?? t("采用备份（撤销本次修改）") }).onclick = () => {
-        this.onRestore?.();
-        this.close();
+      const restore = actions.createEl("button", {
+        text: this.labels?.restore ?? t("采用备份（撤销本次修改）"),
+      });
+      restore.onclick = () => void this.runAction(restore, this.onRestore);
+    }
+    const keep = actions.createEl("button", {
+      cls: "mod-cta",
+      text: this.labels?.keep ?? t("保留当前并关闭"),
+    });
+    keep.onclick = () => void this.runAction(keep, this.onKeep);
+  }
+
+  /** 动作成功后才关闭：失败保留弹窗并提示，用户不会误以为已经落盘。 */
+  private async runAction(button: HTMLButtonElement, action?: ActionCallback): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    button.disabled = true;
+    const original = button.textContent;
+    button.setText(t("处理中…"));
+    try {
+      await action?.();
+      this.close();
+    } catch (error) {
+      button.disabled = false;
+      if (original) button.setText(original);
+      new Notice(error instanceof Error ? error.message : String(error));
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private renderProvenance(root: HTMLElement): void {
+    if (!this.meta) return;
+    const items: string[] = [];
+    if (this.meta.agent) items.push(`${t("来源")}：${this.meta.agent}`);
+    if (this.meta.tool) items.push(`${t("工具")}：${this.meta.tool}`);
+    if (this.meta.time) items.push(`${t("时间")}：${this.meta.time}`);
+    if (this.meta.hash) items.push(`SHA-256：${this.meta.hash.slice(0, 16)}…`);
+    if (this.meta.snapshotId) items.push(`${t("快照")}：${this.meta.snapshotId}`);
+    if (items.length === 0) return;
+    const bar = root.createDiv({ cls: "sd-diff-provenance" });
+    bar.setText(items.join(" · "));
+    if (this.meta.hash) {
+      bar.createEl("button", {
+        cls: "sd-diff-copy-hash",
+        text: t("复制完整哈希"),
+      }).onclick = () => {
+        void navigator.clipboard
+          .writeText(this.meta?.hash ?? "")
+          .then(() => new Notice(t("哈希已复制")))
+          .catch(() => new Notice(t("复制失败，请手动选择文本")));
       };
     }
-    actions.createEl("button", { cls: "mod-cta", text: this.labels?.keep ?? t("保留当前并关闭") }).onclick = () => {
-      this.onKeep?.();
-      this.close();
-    };
   }
 
   /** 差异模式逐行高亮；预览模式把两侧 Markdown 渲染成最终排版，便于看效果而非源码。 */
@@ -124,7 +257,7 @@ export class DiffModal extends Modal {
     if (this.mode === "diff") {
       this.left = this.column(this.grid, this.labels?.leftTitle ?? t("备份版本（修改前）"), "old");
       this.right = this.column(this.grid, this.labels?.rightTitle ?? t("当前版本（磁盘上）"), "new");
-      this.renderLines(computeDiff(this.before, this.after));
+      this.renderLines(this.diff?.lines ?? computeDiff(this.before, this.after));
       return;
     }
     const left = this.grid.createDiv({ cls: "sd-diff-column" });
@@ -156,7 +289,10 @@ export class DiffModal extends Modal {
   private column(grid: HTMLElement, title: string, side: "old" | "new"): HTMLElement {
     const wrapper = grid.createDiv({ cls: "sd-diff-column" });
     wrapper.createDiv({ cls: "sd-diff-head", text: title });
-    const body = wrapper.createDiv({ cls: "sd-diff-body" });
+    const body = wrapper.createDiv({
+      cls: "sd-diff-body",
+      attr: { tabindex: "0", role: "region", "aria-label": title },
+    });
     body.addEventListener("scroll", () => {
       if (this.syncing) return;
       this.syncing = true;

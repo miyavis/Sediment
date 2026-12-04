@@ -52,6 +52,8 @@ export async function rebuildHistory(store: Store, vault: Vault): Promise<Rebuil
     const isEmpty =
       !existing ||
       (existing.wordsAdded === 0 &&
+        existing.aiWordsAdded === 0 &&
+        (existing.hourlyWords ?? []).every((value) => !value) &&
         existing.notesCreated === 0 &&
         existing.edits === 0 &&
         existing.tasksCompleted === 0 &&

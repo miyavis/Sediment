@@ -26,6 +26,7 @@ export interface NoteQueryMethods {
 
 export const noteQueryMethods: NoteQueryMethods = {
   listNotes(this: AgentApi, folder = "", limit = 50): NoteSummary[] {
+    this.assertOperation("read");
     const prefix = normalizeFolder(folder).toLowerCase();
     return this.vault
       .getMarkdownFiles()
@@ -40,6 +41,7 @@ export const noteQueryMethods: NoteQueryMethods = {
   },
 
   async searchNotes(this: AgentApi, query: string, limit = 10): Promise<SearchResult[]> {
+    this.assertOperation("read");
     const needle = String(query ?? "").trim().toLowerCase();
     if (!needle) return [];
     const results: SearchResult[] = [];

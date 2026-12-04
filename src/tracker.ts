@@ -1,6 +1,6 @@
 import { TFile, type Plugin } from "obsidian";
 import type { Store } from "./data/store";
-import { dateKey } from "./utils/dates";
+import { dateKey, parseDailyNoteDate } from "./utils/dates";
 import { isPathInFolders, pluginOwnedFolders } from "./utils/vault";
 
 interface FileBaseline {
@@ -373,11 +373,19 @@ export class Tracker {
     this.store.updateDay(this.store.todayKey(), (day) => {
       day.wordsAdded += counted;
       day.wordsRemoved += removed;
-      day.tasksCompleted += tasks;
       day.capturedWords += captured;
       day.hourlyWords[hour] = (day.hourlyWords[hour] ?? 0) + counted;
       day.folderWords[folder] = (day.folderWords[folder] ?? 0) + counted;
     });
+    // 勾选任务按笔记所属日期计入：午夜后整理昨天的日记，完成项仍归昨天。
+    if (tasks > 0) {
+      const taskDay =
+        parseDailyNoteDate(file.path, this.store.settings.dailyNoteFolder, this.store.settings.dailyNoteFormat) ??
+        this.store.todayKey();
+      this.store.updateDay(taskDay, (day) => {
+        day.tasksCompleted += tasks;
+      });
+    }
     if (added > 0) this.markSession(file.path);
     this.markActive();
   }

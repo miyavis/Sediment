@@ -47,10 +47,12 @@ export const renameFileSync = typed<(from: string, to: string) => void>(nodeRena
 
 export const realPath = typed<(path: string) => string>(nodeRealpathSync);
 
+const chmodSync = typed<(path: string, mode: number) => void>(nodeChmodSync);
+
 /** 收紧文件权限（POSIX 0600）；Windows 上无实际效果，失败静默忽略。 */
 export function restrictFilePermissions(path: string): void {
   try {
-    nodeChmodSync(path, 0o600);
+    chmodSync(path, 0o600);
   } catch {
     // 平台不支持或文件不可用：忽略。
   }

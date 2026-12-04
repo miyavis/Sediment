@@ -226,12 +226,14 @@ export class AgentServer {
         }
         return parsed;
       };
-      const agent = str(query.get("agent"), "") || String(request.headers["x-agent"] ?? "");
+      const agent =
+        (str(query.get("agent"), "") || String(request.headers["x-agent"] ?? "")).slice(0, 200);
       // revert 请求体只有 snapshotId，用它作审计路径占位，避免审计行 path 为空（3.4）。
-      const loggedPath =
+      const loggedPath = (
         (typeof body.path === "string" ? body.path : "") ||
         str(query.get("path"), "") ||
-        (typeof body.snapshotId === "string" ? `snapshot:${body.snapshotId}` : "");
+        (typeof body.snapshotId === "string" ? `snapshot:${body.snapshotId}` : "")
+      ).slice(0, 1024);
       const tool = `${request.method} ${url.pathname}`;
       const isWrite = request.method !== "GET" && request.method !== "HEAD";
       const call = isWrite ? api.logToolCall(tool, agent, redactAuditPath(loggedPath)) : null;

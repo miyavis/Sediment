@@ -37,6 +37,7 @@ const sourceCollapsed = new WeakMap<DashboardView, Set<string>>();
 async function rejectPendingBatch(view: DashboardView, ids: string[]): Promise<void> {
   try {
     let ok = 0;
+    let failed = 0;
     for (const id of ids) {
       try {
         // 批量期间静默：N 条驳回只渲染一次、只弹一次提示。
@@ -44,9 +45,14 @@ async function rejectPendingBatch(view: DashboardView, ids: string[]): Promise<v
         ok += 1;
       } catch {
         // 某条已被处理（采纳/驳回）则跳过，其余继续。
+        failed += 1;
       }
     }
-    new Notice(tf("已驳回 {n} 条同源待审写入", { n: ok }));
+    new Notice(
+      failed > 0
+        ? tf("已驳回 {n} 条，{failed} 条未能驳回（可能已被处理）", { n: ok, failed })
+        : tf("已驳回 {n} 条同源待审写入", { n: ok })
+    );
   } catch (error) {
     new Notice(error instanceof Error ? error.message : String(error));
   }
@@ -54,12 +60,11 @@ async function rejectPendingBatch(view: DashboardView, ids: string[]): Promise<v
 }
 
 /** 驳回前统一确认：单条与同源批量都走这里，避免一击丢弃待审写入。 */
-function confirmReject(view: DashboardView, ids: string[], path?: string): void {
-  void confirmAction(view.plugin.app, rejectConfirmMessage(ids.length, path), t("驳回")).then((ok) => {
-    if (!ok) return;
-    if (ids.length === 1) void rejectPendingWrite(view, ids[0]);
-    else void rejectPendingBatch(view, ids);
-  });
+async function confirmReject(view: DashboardView, ids: string[], path?: string): Promise<void> {
+  const ok = await confirmAction(view.plugin.app, rejectConfirmMessage(ids.length, path), t("驳回"));
+  if (!ok) return;
+  if (ids.length === 1) await rejectPendingWrite(view, ids[0]);
+  else await rejectPendingBatch(view, ids);
 }
 
 /** confirm 档挂起的 Agent 写入：预览走 DiffModal，采纳才真正落盘。 */
@@ -82,14 +87,14 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     return ids.length >= 2 ? [...ids].reverse() : null;
   };
   if (pending.length === 0) {
-    auditEmptyCard(root, t("待审写入"), t("暂无待审写入；「确认后写入」档下的写操作会挂起在这里。"));
+    auditEmptyCard(root, t("待审批写入"), t("暂无待审批写入；「确认后写入」档下的写操作会挂起在这里。"));
     return;
   }
   // 标题始终显示总数；默认只铺 20 条，剩余通过「再显示」按 20 递增，避免静默截断。
   const page = pendingPage(pending.length, view.pendingShown);
   view.pendingShown = page.visible;
   const card = root.createDiv({ cls: "sd-card" });
-  card.createDiv({ cls: "sd-card-title", text: tf("待审写入 · {n}", { n: pending.length }) });
+  card.createDiv({ cls: "sd-card-title", text: tf("待审批写入 · {n}", { n: pending.length }) });
   card.createDiv({ cls: "sd-card-sub", text: t("「确认后写入」档下，Agent 的写操作挂起在这里，采纳后才真正落盘；驳回则丢弃。") });
   card.createDiv({ cls: "sd-card-sub", text: t("文件若在挂起后被修改，采纳会因版本冲突失败；可驳回后让 Agent 重发。") });
   card.createDiv({ cls: "sd-card-sub", text: t("失效项（目标被删除/移动）只能驳回，让 Agent 重发。") });
@@ -134,6 +139,12 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
           keep: t("全部采纳"),
           leftTitle: t("当前内容（未采纳）"),
           rightTitle: t("全部采纳后内容"),
+        },
+        {
+          agent: item.agent,
+          tool: item.tool,
+          time: localStamp(item.time),
+          hash: item.beforeHash,
         }
       ).open();
     };
@@ -174,12 +185,18 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         item.before,
         item.after,
         () => confirmReject(view, [item.id], item.path),
-        () => void approvePendingWrite(view, item.id),
+        () => approvePendingWrite(view, item.id),
         {
           restore: t("驳回丢弃"),
           keep: t("采纳写入"),
           leftTitle: t("当前内容（未采纳）"),
           rightTitle: t("采纳后内容（未落盘）"),
+        },
+        {
+          agent: item.agent,
+          tool: item.tool,
+          time: localStamp(item.time),
+          hash: item.beforeHash,
         }
       ).open();
     };
@@ -245,10 +262,12 @@ async function approvePendingWrite(view: DashboardView, id: string): Promise<voi
   try {
     await view.plugin.agentApi.approvePendingWrite(id);
     new Notice(t("已采纳，写入已落盘"));
+    view.render();
   } catch (error) {
-    new Notice(error instanceof Error ? error.message : String(error));
+    // 失败向上抛：DiffModal 保持打开并提示，用户不会误以为已落盘。
+    view.render();
+    throw error;
   }
-  view.render();
 }
 
 async function rejectPendingWrite(view: DashboardView, id: string, silent = false): Promise<void> {

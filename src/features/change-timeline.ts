@@ -1,6 +1,7 @@
 /** 变更时间线：把调用流水、待审写入、审批决定、快照合并成一条可检索的审计事件流。
  *  纯函数，不依赖 Obsidian / DOM；UI 与 MCP 工具共用同一口径。 */
 import type { PendingWriteRecord, SedimentData, ReviewChangeValue, ReviewDecision, ToolCallRecord, WriteDecisionRecord } from "../types";
+import { parseReviewKey, reviewKeyOf } from "./review-keys";
 
 export type TimelineKind = "call" | "pending" | "decision" | "snapshot";
 
@@ -42,8 +43,8 @@ export function reviewDecisionOf(value: ReviewChangeValue | undefined): ReviewDe
 
 function reviewTimeOf(key: string, value: ReviewChangeValue): string {
   if (typeof value !== "string" && value.time) return value.time;
-  // 旧格式只有 `time|path` 的 key，用调用时间近似。
-  return key.split("|")[0] ?? "";
+  // 旧格式只有 `time|path` 的 key，用调用时间近似；新键可能带 #n 撞键序号。
+  return parseReviewKey(key).time;
 }
 
 /** 按 pendingId 找关联调用，供 UI 把「调用→挂起」串起来。 */
@@ -60,10 +61,11 @@ export function buildChangeTimeline(data: SedimentData, options: TimelineOptions
   const reviewed = data.reviewedChanges ?? {};
   const writeDecisions = data.writeDecisions ?? [];
 
-  for (const call of calls) {
+  for (const [index, call] of calls.entries()) {
     if (!options.includeReads && call.tool.startsWith("GET ")) continue;
     events.push({
-      id: `call:${call.time}|${call.path}|${call.tool}`,
+      // 同毫秒同路径同工具的两次调用会撞 id；附加序号保证每条事件唯一。
+      id: `call:${index}:${call.time}|${call.path}|${call.tool}`,
       time: call.time,
       kind: "call",
       agent: call.agent || "agent",
@@ -79,13 +81,36 @@ export function buildChangeTimeline(data: SedimentData, options: TimelineOptions
     events.push(pendingEvent(item));
   }
 
+  // 快照按路径预索引并升序排列：审批决定逐条查找「调用之后最早快照」不再全表过滤+排序。
+  const snapshotIndex = new Map<string, typeof snapshots>();
+  for (const snap of snapshots) {
+    const list = snapshotIndex.get(snap.path);
+    if (list) list.push(snap);
+    else snapshotIndex.set(snap.path, [snap]);
+  }
+  for (const list of snapshotIndex.values()) {
+    list.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+  }
+  const callByPending = new Map<string, ToolCallRecord>();
+  for (const call of calls) {
+    if (call.pendingId && !callByPending.has(call.pendingId)) callByPending.set(call.pendingId, call);
+  }
+
+  // 采纳/驳回会同时写 reviewedChanges（供列表结案）与 writeDecisions（审计权威）。
+  // 时间线只从 writeDecisions 发决定，避免一次采纳显示成两条。
+  const decidedKeys = new Set<string>();
+  for (const decision of writeDecisions) {
+    const call = callByPending.get(decision.pendingId);
+    if (call) decidedKeys.add(reviewKeyOf(call));
+  }
+
   for (const [key, value] of Object.entries(reviewed)) {
-    const sep = key.indexOf("|");
-    const callTime = sep >= 0 ? key.slice(0, sep) : key;
-    const path = sep >= 0 ? key.slice(sep + 1) : "";
+    if (decidedKeys.has(key)) continue;
+    const { time: callTime, path } = parseReviewKey(key);
     const decision = reviewDecisionOf(value);
     if (!decision) continue;
-    const snapshot = snapshots.find((snap) => snap.path === path && snap.time >= callTime);
+    // 取本次调用之后最早的一份快照，而不是数组里最新的一份。
+    const snapshot = (snapshotIndex.get(path) ?? []).find((snap) => snap.time >= callTime);
     events.push({
       id: `decision:${key}`,
       time: reviewTimeOf(key, value),
@@ -143,6 +168,8 @@ function writeDecisionEvent(decision: WriteDecisionRecord): ChangeTimelineEvent 
     decision: decision.decision === "rejected" ? "reverted" : decision.decision === "approved" ? "kept" : undefined,
     pendingId: decision.pendingId,
     status: decision.decision,
+    hash: decision.beforeHash,
+    snapshotId: decision.snapshotId,
     ...(decision.reason ? { reason: decision.reason } : {}),
   };
 }
@@ -160,4 +187,88 @@ function pendingEvent(item: PendingWriteRecord): ChangeTimelineEvent {
     pendingId: item.id,
     status: item.stale ? "stale" : "held",
   };
+}
+
+/** 时间线展示的时间窗；筛选是 UI 口径，MCP 仍按条数分页。 */
+export type TimelineRange = "all" | "today" | "7d" | "30d";
+
+/** 时间窗起点（本地零点，毫秒）；all 返回 null 表示不截断。 */
+export function timelineRangeStart(range: TimelineRange, now: Date = new Date()): number | null {
+  if (range === "all") return null;
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  if (range === "7d") start.setDate(start.getDate() - 6);
+  if (range === "30d") start.setDate(start.getDate() - 29);
+  return start.getTime();
+}
+
+/** 一条写入链：调用 → 挂起 → 审批决定（+对应快照）聚成一组，避免同一次写入刷三行。 */
+export interface TimelineGroup {
+  key: string;
+  /** 链内最新事件时间，用于排序与日期分组。 */
+  time: string;
+  /** 链内事件，按时间升序；首行为起点、末行为当前结果。 */
+  events: ChangeTimelineEvent[];
+  pendingId?: string;
+  agent: string;
+  tool: string;
+  path: string;
+  /** 链内最新非快照事件的标题。 */
+  title: string;
+  status?: ChangeTimelineEvent["status"];
+}
+
+/**
+ * 按 pendingId 聚合写入链；无 pendingId 的事件（旧 reviewedChanges、独立快照）各自成组。
+ * 快照按 snapshotId 挂回曾引用它的写入链，展开时能看到「写入前快照」。
+ */
+export function groupChangeTimeline(events: ChangeTimelineEvent[]): TimelineGroup[] {
+  const groups = new Map<string, TimelineGroup>();
+  const snapshotGroup = new Map<string, string>();
+
+  const ensure = (key: string): TimelineGroup => {
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, time: "", events: [], agent: "user", tool: "", path: "", title: "" };
+      groups.set(key, group);
+    }
+    return group;
+  };
+
+  for (const event of events) {
+    if (!event.pendingId) continue;
+    const key = `write:${event.pendingId}`;
+    const group = ensure(key);
+    group.pendingId = event.pendingId;
+    group.events.push(event);
+    if (event.snapshotId) snapshotGroup.set(event.snapshotId, key);
+  }
+
+  for (const event of events) {
+    if (event.pendingId) continue;
+    if (event.kind === "snapshot" && event.snapshotId) {
+      const key = snapshotGroup.get(event.snapshotId);
+      if (key) {
+        groups.get(key)?.events.push(event);
+        continue;
+      }
+    }
+    ensure(`event:${event.id}`).events.push(event);
+  }
+
+  const result = [...groups.values()];
+  for (const group of result) {
+    group.events.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    const latest = group.events[group.events.length - 1];
+    const titleEvent = [...group.events].reverse().find((event) => event.kind !== "snapshot") ?? latest;
+    const statusEvent = [...group.events].reverse().find((event) => event.status) ?? latest;
+    group.time = latest.time;
+    group.title = titleEvent.title;
+    group.agent = titleEvent.agent;
+    group.tool = titleEvent.tool;
+    group.path = titleEvent.path;
+    group.status = statusEvent.status;
+  }
+
+  return result.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
 }

@@ -6,7 +6,7 @@ export type RangeKey = "7d" | "30d" | "90d" | "ytd" | "1y";
 export const TABS: Array<[TabKey, string]> = [
   ["today", "今日"],
   ["insights", "知识地层"],
-  ["agent", "智能体工坊"],
+  ["agent", "审核"],
 ];
 
 export const RANGE_OPTIONS: Array<[RangeKey, string]> = [

@@ -151,43 +151,22 @@ export class TaskManager {
   /** 单次全库扫描：拿到所有原生复选框，后续按作用域分组，避免同一页签重复读库。 */
   private async scanFileTasks(opts: TaskReadOptions): Promise<TaskItem[]> {
     const dailyFolder = normalizeFolder(this.plugin.store.settings.dailyNoteFolder);
-    const result: TaskItem[] = [];
-    for (const file of this.plugin.app.vault.getMarkdownFiles()) {
-      if (opts.accessible && !opts.accessible(file.path)) continue;
-      const cacheEntry = this.scanCache.get(file.path);
-      let items = cacheEntry?.items;
-      if (!cacheEntry || !items || cacheEntry.mtime !== file.stat.mtime || cacheEntry.size !== file.stat.size) {
-        if (!this.mayContainTasks(file.path, dailyFolder)) {
-          this.scanCache.delete(file.path);
-          continue;
-        }
-        const text = await this.plugin.app.vault.cachedRead(file);
-        if (!this.isTaskSource(file.path, text, dailyFolder)) {
-          this.scanCache.delete(file.path);
-          continue;
-        }
-        const { date, undated } = this.dateOf(file);
-        items = [];
-        const lines = text.split("\n");
-        for (let index = 0; index < lines.length; index += 1) {
-          const match = lines[index].match(CHECKBOX);
-          if (!match) continue;
-          // 缩进层级：Tab 或每 4 个空格算一级（Obsidian 原生列表缩进）。
-          const depth = checkboxDepth(match[1]);
-          items.push({
-            path: file.path,
-            line: index + 1,
-            text: match[3].trim(),
-            date,
-            undated,
-            checked: match[2].toLowerCase() === "x",
-            depth,
-          });
-        }
-        this.scanCache.set(file.path, { mtime: file.stat.mtime, size: file.stat.size, items });
+    const files = this.plugin.app.vault
+      .getMarkdownFiles()
+      .filter((file) => !opts.accessible || opts.accessible(file.path));
+    // 首次扫描要逐文件 cachedRead；并发上限 8，避免大库串行等待，也避免一次打开过多句柄。
+    const results: TaskItem[][] = Array.from({ length: files.length }, () => []);
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      while (true) {
+        const index = cursor;
+        cursor += 1;
+        if (index >= files.length) return;
+        results[index] = await this.scanOneFile(files[index], dailyFolder);
       }
-      result.push(...items);
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(8, files.length) }, worker));
+    const result = results.flat();
     // 同一文件 + 行号只保留一条：元数据缓存滞后或同一文件被重复列举时，
     // 看板会出现两条一模一样的任务（都显示同一个 L 行号）。
     const seen = new Set<string>();
@@ -197,6 +176,43 @@ export class TaskManager {
       seen.add(key);
       return true;
     });
+  }
+
+  /** 单文件扫描：命中 mtime+size 缓存直接返回，否则读取并更新缓存。 */
+  private async scanOneFile(file: TFile, dailyFolder: string): Promise<TaskItem[]> {
+    const cacheEntry = this.scanCache.get(file.path);
+    if (cacheEntry && cacheEntry.mtime === file.stat.mtime && cacheEntry.size === file.stat.size) {
+      return cacheEntry.items;
+    }
+    if (!this.mayContainTasks(file.path, dailyFolder)) {
+      this.scanCache.delete(file.path);
+      return [];
+    }
+    const text = await this.plugin.app.vault.cachedRead(file);
+    if (!this.isTaskSource(file.path, text, dailyFolder)) {
+      this.scanCache.delete(file.path);
+      return [];
+    }
+    const { date, undated } = this.dateOf(file);
+    const items: TaskItem[] = [];
+    const lines = text.split("\n");
+    for (let index = 0; index < lines.length; index += 1) {
+      const match = lines[index].match(CHECKBOX);
+      if (!match) continue;
+      // 缩进层级：Tab 或每 4 个空格算一级（Obsidian 原生列表缩进）。
+      const depth = checkboxDepth(match[1]);
+      items.push({
+        path: file.path,
+        line: index + 1,
+        text: match[3].trim(),
+        date,
+        undated,
+        checked: match[2].toLowerCase() === "x",
+        depth,
+      });
+    }
+    this.scanCache.set(file.path, { mtime: file.stat.mtime, size: file.stat.size, items });
+    return items;
   }
 
   /** 今日/遗留/未来/未安排/Agent 五组一次扫描完成（今日页渲染专用）。

@@ -155,7 +155,7 @@ export class SedimentPlugin extends Plugin {
       id: "quick-memo",
       name: t("记一条速记"),
       callback: () =>
-        new QuickMemoModal(this.app, (text, tags) => void this.memos.add(text, tags)).open(),
+        new QuickMemoModal(this.app, (text, tags) => this.memos.add(text, tags)).open(),
     });
     this.addCommand({
       id: "weekly-review",
@@ -274,6 +274,8 @@ export class SedimentPlugin extends Plugin {
 
   private serverRestartTimer: number | null = null;
   private refreshTimer: number | null = null;
+  /** 视图打开进行中标记：合并连发的 activateView，避免各建一个 leaf。 */
+  private activatingView = false;
 
   onunload(): void {
     if (this.serverRestartTimer !== null) window.clearTimeout(this.serverRestartTimer);
@@ -374,6 +376,17 @@ export class SedimentPlugin extends Plugin {
   }
 
   private async activateView(type: string): Promise<void> {
+    // 双击图标/命令连发时，两次调用会各建一个 leaf；这里合并为一次进行中的打开。
+    if (this.activatingView) return;
+    this.activatingView = true;
+    try {
+      await this.openView(type);
+    } finally {
+      this.activatingView = false;
+    }
+  }
+
+  private async openView(type: string): Promise<void> {
     const workspace = this.app.workspace;
     let leaf: WorkspaceLeaf | null = null;
     for (const candidate of workspace.getLeavesOfType(type)) {
@@ -383,11 +396,12 @@ export class SedimentPlugin extends Plugin {
         candidate.detach();
         continue;
       }
-      if (type === DASHBOARD_VIEW_TYPE && leaf) {
+      if (leaf) {
+        // 同类视图只保留一个 leaf：看板与速记都清理重复实例。
         candidate.detach();
         continue;
       }
-      if (!leaf) leaf = candidate;
+      leaf = candidate;
     }
     if (!leaf) {
       // 看板始终用 root split 的新标签页；速记才放右侧栏。

@@ -7,6 +7,10 @@ export const EN: Record<string, string> = {
   "打开速记面板": "Open memo panel",
   "记一条速记": "Add a memo",
   "待办": "Task",
+  "读取": "Read",
+  "检索": "Search",
+  "上下文": "Context",
+  "统计": "Stats",
   "生成本周工作复盘": "Generate this week's review",
   "开始 / 暂停专注计时": "Start / pause focus timer",
   "跳过当前专注 / 休息": "Skip current focus / break",
@@ -33,6 +37,8 @@ export const EN: Record<string, string> = {
   "数据格式异常，已暂停写入以保护原始数据": "Data format is invalid; writes paused to protect the original data",
   "数据结构损坏（{fields}），已暂停写入以保护原始数据": "Data structure is corrupted ({fields}); writes paused to protect the original data",
   "数据版本号迁移失败，已暂停写入以保护原始数据": "Version migration failed; writes paused to protect the original data",
+  "已为 {n} 条旧调用补写变更审查键，避免同毫秒调用共用结案状态":
+    "Backfilled review keys for {n} legacy calls so same-millisecond calls no longer share one review state",
   "恢复副本：{path}": "Recovery copy: {path}",
   "恢复副本创建失败": "Failed to create a recovery copy",
   "数据保存失败，请检查磁盘空间或文件权限": "Failed to save data; check disk space or file permissions",
@@ -122,6 +128,7 @@ export const EN: Record<string, string> = {
   "还没有标签。": "No tags yet.",
   "图片已插入速记": "Image inserted into memo",
   "速记已记录": "Memo saved",
+  "速记写入日记失败，已保留输入，请重试": "Failed to write the memo to the daily note. Your input is kept; please retry.",
   "速记已更新": "Memo updated",
   "速记已删除": "Memo deleted",
   "未找到日记中对应条目，速记已更新但日记未同步": "No matching daily-note entry found; memo updated but the daily note was not synced",
@@ -254,6 +261,8 @@ export const EN: Record<string, string> = {
   "逗号分隔；带这些标签的笔记对 Agent 不可读。": "Comma separated; notes with these tags are unreadable to agents.",
   "逗号分隔；带这些标签的笔记对 Agent 不可读写。": "Comma separated; notes with these tags are unreadable and unwritable to agents.",
   "Agent 权限（可选）": "Agent permissions (optional)",
+  "Agent 权限": "Agent permissions",
+  "Sediment 提供的是工作流约束，不是沙箱：拥有本机文件系统权限的进程仍可绕过这些开关，请保持环境可信。": "Sediment is a workflow guardrail, not a sandbox: a process with local filesystem access can still bypass these switches. Keep the environment trusted.",
   "基础": "Basics",
   "数据备份": "Data backup",
   "切换为「{mode}」将重置 5 个权限开关：允许读取、允许新建、允许局部修改、允许全量覆盖、允许删除（删除始终关闭）。是否继续？":
@@ -283,7 +292,7 @@ export const EN: Record<string, string> = {
   "addKnowledge 拒绝了非法分类：{category}": "addKnowledge rejected an unsafe category: {category}",
   "category 含路径分隔符，非法值已被忽略，笔记已回退到默认分类": "category contained path separators; ignored, the note fell back to the default category",
   "修改前存快照": "Snapshot before changes",
-  "覆盖或 Patch 前保存原文，支持 Agent 变更审查与一键恢复。": "Save original before overwrite/patch; enables review and one-click restore.",
+  "覆盖或 Patch 前保存原文，支持变更记录与一键恢复。": "Save original before overwrite/patch; enables the change log and one-click restore.",
   "自动备份统计数据": "Auto-backup stats",
   "把 data.json 快照写入库内普通文件夹，避免配置文件夹被同步工具忽略。": "Write data.json snapshots to a normal vault folder, since the vault config folder may be ignored by sync tools.",
   "备份目录": "Backup folder",
@@ -422,7 +431,14 @@ export const EN: Record<string, string> = {
   "已导出：{path}": "Exported: {path}",
   "导出失败": "Export failed",
 
-  // 看板 · 智能体工坊 / 年度 / 复盘 / 参照线
+  // 看板 · 审核 / 年度 / 复盘 / 参照线
+  "审核": "Review",
+  "沉淀草稿": "Distilled drafts",
+  "待审批写入": "Writes awaiting approval",
+  "待审批写入 · {n}": "Writes awaiting approval · {n}",
+  "变更记录": "Change log",
+  "待审批": "Awaiting approval",
+  "去审核": "Open review",
   "月报": "Monthly",
   "Agent 变更审查": "Agent change review",
   "变更历史 · {n}": "Change history · {n}",
@@ -449,6 +465,24 @@ export const EN: Record<string, string> = {
   "按 Agent 过滤": "Filter by agent",
   "按路径过滤": "Filter by path",
   "暂无审计记录。": "No audit records yet.",
+  "时间范围": "Time range",
+  "全部时间": "All time",
+  "昨天": "Yesterday",
+  "{n} 步": "{n} steps",
+  "查看差异": "View diff",
+  "查看快照": "View snapshot",
+  "快照对比": "Snapshot comparison",
+  "快照版本": "Snapshot version",
+  "打开笔记": "Open note",
+  "待审写入（只读预览）": "Pending write (read-only preview)",
+  "待审写入（已失效）": "Pending write (stale)",
+  "写入前快照": "Pre-write snapshot",
+  "已采纳待审写入": "Pending write accepted",
+  "已驳回待审写入": "Pending write rejected",
+  "待审写入已失效": "Pending write went stale",
+  "保留当前版本": "Keep current version",
+  "采用备份并撤销": "Use backup and revert",
+  "已驳回": "Rejected",
   "保留": "Kept",
   "撤销": "Reverted",
   "快照": "Snapshot",
@@ -560,6 +594,10 @@ export const EN: Record<string, string> = {
   "确认完成此 Agent 待办？": "Complete this Agent task?",
   "Agent 待办已完成": "Agent task completed",
   "操作失败": "Operation failed",
+  "复制失败，请手动选择文本": "Copy failed. Please select the text manually.",
+  "搜索设置": "Search settings",
+  "按名称或说明过滤，输入即生效。": "Filter by name or description; applies as you type.",
+  "例如：端口、备份、权重": "e.g. port, backup, weight",
   "Agent 任务": "Agent task",
   "连接与调用状态": "Connection & call status",
   "本地 API": "Local API",
@@ -933,4 +971,80 @@ export const EN: Record<string, string> = {
     "#todo tomorrow 15:00 Feature A:\n- Design\n- Implement\n- Test",
   "想到什么，随手记下…（可粘贴图片）\n例：#todo 明天 15:00 功能A: 设计 | 实现":
     "Jot down anything… (images can be pasted)\nExample: #todo tomorrow 15:00 Feature A: Design | Implement",
+  // 审查修复新增文案
+  "路径过长，最多 1024 字符": "Path is too long (max 1024 characters)",
+  "待审写入队列已满（100 条），请先处理现有待审项再重试":
+    "Pending write queue is full (100 items). Review existing items before retrying",
+  "加载时丢弃了格式异常的审计记录": "Dropped malformed audit records while loading",
+  "已有数据恢复正在进行": "A data restore is already in progress",
+  "差异过大，已按整段变更展示": "Diff too large; showing the whole changed block instead",
+  "处理中…": "Processing…",
+  "来源": "Source",
+  "工具": "Tool",
+  "时间": "Time",
+  "复制完整哈希": "Copy full hash",
+  "哈希已复制": "Hash copied",
+  "包含工作日志正文": "Include work log bodies",
+  "关闭时只导出日期、智能体与标签；任务/结论等自由文本可能含路径与业务细节。":
+    "When off, only dates, agents and tags are exported; free text such as tasks/conclusions may contain paths and business details.",
+  "未写入任何内容，请检查输入": "Nothing was written; please check your input",
+  "保存失败": "Save failed",
+  "从 {name} 移除 Sediment MCP 配置？不影响笔记与统计数据。":
+    "Remove the Sediment MCP configuration from {name}? Notes and statistics are not affected.",
+  "移除配置": "Remove configuration",
+  "按客户端输出对应格式（OpenCode 为 mcp 布局，Codex/Hermes 为 TOML/YAML）。":
+    "Output the format for the selected client (mcp layout for OpenCode, TOML/YAML for Codex/Hermes).",
+  "端口需为 1–65535 的整数": "Port must be an integer between 1 and 65535",
+  "泄露或遗忘时点击，旧令牌立即失效，已配置的客户端需要更新。":
+    "Click if leaked or forgotten; the old token stops working immediately and configured clients must be updated.",
+  "生成新令牌后旧令牌立即失效，已连接的客户端会写入失败。确认继续？":
+    "Generating a new token invalidates the old one immediately; connected clients will fail to write. Continue?",
+  "AGENTS.md 已更新，原文件已备份为 {name}": "AGENTS.md updated; the original was backed up as {name}",
+  "保留最近 {calls} 次调用、{decisions} 条审批决定、{snapshots} 份快照；更早的记录会被清理，可先导出留档。":
+    "Keeps the latest {calls} calls, {decisions} review decisions and {snapshots} snapshots; older records are cleaned up, so export them first if needed.",
+  "导出审计包": "Export audit bundle",
+  "已导出审计包：{path}": "Audit bundle exported: {path}",
+  "快照已被保留策略清理，无法对比；可直接查看当前版本":
+    "The snapshot was removed by the retention policy; compare against the current version instead",
+  "快照已被保留策略清理，无法对比": "The snapshot was removed by the retention policy; cannot compare",
+  "目标笔记已删除或移动，无法对比": "The target note was deleted or moved; cannot compare",
+  "快照读取失败，无法对比": "Failed to read the snapshot; cannot compare",
+  "恢复失败": "Restore failed",
+  "这是一个本地优先的知识库插件。先启用本地 API、配置客户端并安装规则，再让 Agent 接入——所有写入都可审批、可回滚、可追溯。":
+    "A local-first knowledge base plugin. Enable the local API, configure a client and install the guide, then connect your agent. Every write is approvable, reversible and traceable.",
+  "启用本地 API（仅监听 127.0.0.1），Agent 才能连接":
+    "Enable the local API (127.0.0.1 only) so the agent can connect",
+  "本地 API 已启用": "Local API enabled",
+  "启用 API": "Enable API",
+  "在设置里为本机客户端写入 MCP 配置（写入前自动备份）":
+    "Write the MCP configuration for your local client in settings (backed up automatically first)",
+  "打开设置": "Open settings",
+  "安装 AGENTS.md 规则，告诉 Agent 一律走 MCP 写入":
+    "Install the AGENTS.md rules so the agent always writes through MCP",
+  "安装失败": "Installation failed",
+  "安装规则": "Install rules",
+  "请打开 设置 → 第三方插件 → Sediment": "Open Settings → Community plugins → Sediment",
+  "待审 {pending} · 采纳 {approved} · 驳回 {rejected}":
+    "Pending {pending} · Approved {approved} · Rejected {rejected}",
+  "已驳回 {n} 条，{failed} 条未能驳回（可能已被处理）":
+    "Rejected {n}; {failed} could not be rejected (may already be handled)",
+  "迁移": "Migration",
+  "安全": "Security",
+  "性能": "Performance",
+  "存储": "Storage",
+  "上个月": "Previous month",
+  "下个月": "Next month",
+  // 术语统一：审核页与三队列命名
+  "让 Agent 写入一次笔记，在「审核」页审批——变更会出现在审计时间线":
+    "Have an agent write a note, approve it on the Review tab — the change appears in the audit timeline",
+  "Agent 生成的笔记会标为草稿，在「审核」页确认后再采纳。":
+    "Agent-written notes are marked as drafts; confirm them on the Review tab before accepting.",
+  "。草稿需手动审核；「确认后写入」档下 Agent 的写操作会挂起在「待审批写入」列表，采纳后才落盘；「自动执行」档不挂起。":
+    ". Drafts need manual review; in confirm mode agent writes are held in Writes awaiting approval until accepted; automatic mode applies them directly.",
+  "暂无待审批写入；「确认后写入」档下的写操作会挂起在这里。":
+    "No writes awaiting approval. Writes in confirm mode are held here.",
+  "暂无待确认的变更；Agent 的写入记录会出现在这里。":
+    "No changes to confirm. Agent writes will appear here.",
+  "非 MCP 智能体可把 write_note / patch_note / add_knowledge 提案放进插件目录 bridge/proposals/，在「审核」页预览后采纳或驳回；结果写到 bridge/decisions/。默认关闭，提案不会自动落盘。":
+    "Agents that cannot use MCP can drop write_note / patch_note / add_knowledge proposals into bridge/proposals/ in the plugin folder, preview them on the Review tab, and approve or reject. Decisions are written to bridge/decisions/. Off by default; proposals are never applied automatically.",
 };

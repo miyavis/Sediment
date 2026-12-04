@@ -12,6 +12,8 @@ export interface ExportOptions {
   format: "csv" | "json";
   /** 是否包含速记正文（默认关，脱敏） */
   includeMemoText: boolean;
+  /** 是否包含工作日志自由文本（默认关，可能含路径/敏感信息） */
+  includeWorkLogText: boolean;
   /** 是否包含文件路径类字段（默认关，脱敏） */
   includePaths: boolean;
 }
@@ -19,12 +21,20 @@ export interface ExportOptions {
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
   format: "json",
   includeMemoText: false,
+  includeWorkLogText: false,
   includePaths: false,
 };
 
 function csvEscape(value: string | number): string {
   const text = String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  // 公式注入：以 = + - @ 或制表/回车开头的文本先加单引号，Excel 不会当公式执行。
+  const guarded = typeof value === "string" && /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
+}
+
+/** 单次导出随机盐：路径短哈希不能被公开字典直接反推。 */
+function exportSalt(): string {
+  return Math.random().toString(36).slice(2, 10);
 }
 
 /** 每日指标 CSV：只含聚合数字，天然脱敏。 */
@@ -50,6 +60,7 @@ export function buildStatsCsv(store: Store): string {
  * 速记正文与文件路径默认剔除，需显式勾选才导出。
  */
 export function buildExportJson(store: Store, options: ExportOptions): string {
+  const salt = exportSalt();
   const memos = store.data.memos.map((memo) => ({
     id: memo.id,
     date: memo.date,
@@ -68,11 +79,15 @@ export function buildExportJson(store: Store, options: ExportOptions): string {
     date: log.date,
     time: log.time,
     agent: log.agent,
-    task: log.task,
-    summary: log.summary,
-    decisions: log.decisions,
-    learnings: log.learnings,
-    openQuestions: log.openQuestions,
+    ...(options.includeWorkLogText
+      ? {
+          task: log.task,
+          summary: log.summary,
+          decisions: log.decisions,
+          learnings: log.learnings,
+          openQuestions: log.openQuestions,
+        }
+      : {}),
     tags: log.tags,
     ...(options.includePaths ? { files: log.files } : {}),
   }));
@@ -87,7 +102,7 @@ export function buildExportJson(store: Store, options: ExportOptions): string {
             ...day,
             folderWords: Object.fromEntries(
               Object.entries(day.folderWords ?? {}).map(([folder, words]) => [
-                `path:${contentHash(folder).slice(0, 10)}`,
+                `path:${contentHash(`${salt}:${folder}`).slice(0, 10)}`,
                 words,
               ])
             ),
@@ -99,6 +114,7 @@ export function buildExportJson(store: Store, options: ExportOptions): string {
     plugin: "sediment",
     sanitization: {
       memoText: options.includeMemoText ? "included" : "removed",
+      workLogText: options.includeWorkLogText ? "included" : "removed",
       paths: options.includePaths ? "included" : "removed",
       secrets: "never-exported",
     },
@@ -113,8 +129,9 @@ export function buildExportJson(store: Store, options: ExportOptions): string {
 /** 审计包：变更时间线的 JSON / CSV 导出。路径默认以短哈希代替，需显式勾选才包含原文。 */
 export function buildAuditExport(store: Store, options: ExportOptions): string {
   const events = buildChangeTimeline(store.data);
+  const salt = exportSalt();
   const showPath = (path: string): string =>
-    options.includePaths ? path : path ? `path:${contentHash(path).slice(0, 10)}` : "";
+    options.includePaths ? path : path ? `path:${contentHash(`${salt}:${path}`).slice(0, 10)}` : "";
   const rows = events.map((event) => ({
     time: event.time,
     kind: event.kind,
@@ -144,6 +161,7 @@ export function buildAuditExport(store: Store, options: ExportOptions): string {
       kind: "audit-bundle",
       sanitization: {
         paths: options.includePaths ? "included" : "hashed",
+        pathSalt: salt,
         secrets: "never-exported",
       },
       events: rows,

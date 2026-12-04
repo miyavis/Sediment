@@ -1,40 +1,67 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import http from "node:http";
 
-const input = [
-  JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
-  JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
-  JSON.stringify({ jsonrpc: "2.0", id: 3, method: "ping", params: {} }),
-  JSON.stringify({ jsonrpc: "2.0", id: 4, method: "unknown/method", params: {} }),
-  JSON.stringify({
-    jsonrpc: "2.0",
-    id: 5,
-    method: "tools/call",
-    params: { name: "read_note", arguments: {} },
-  }),
-  "",
-].join("\n");
-
-const result = spawnSync(process.execPath, ["mcp-server/index.mjs"], {
-  input,
-  encoding: "utf8",
+/** 本地假 HTTP 端点：验证 tools/call 真的经由桥接脚本打到 HTTP，而不只是本地参数校验。 */
+const server = http.createServer((req, res) => {
+  if (req.url?.startsWith("/context")) {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, days: 7 }));
+    return;
+  }
+  res.writeHead(404, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: "not found" }));
 });
-if (result.status !== 0) {
-  console.error(result.stderr || "mcp bridge failed");
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const { port } = server.address();
+
+const messages = [
+  { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+  { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+  { jsonrpc: "2.0", id: 3, method: "ping", params: {} },
+  { jsonrpc: "2.0", id: 4, method: "unknown/method", params: {} },
+  { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "read_note", arguments: {} } },
+  {
+    jsonrpc: "2.0",
+    id: 6,
+    method: "tools/call",
+    params: { name: "get_daily_context", arguments: { days: 7 } },
+  },
+];
+
+const child = spawn(process.execPath, ["mcp-server/index.mjs"], {
+  env: { ...process.env, SEDIMENT_URL: `http://127.0.0.1:${port}`, SEDIMENT_TOKEN: "smoke-token" },
+  stdio: ["pipe", "pipe", "pipe"],
+});
+let stdout = "";
+let stderr = "";
+child.stdout.setEncoding("utf8");
+child.stderr.setEncoding("utf8");
+child.stdout.on("data", (chunk) => { stdout += chunk; });
+child.stderr.on("data", (chunk) => { stderr += chunk; });
+child.stdin.end(`${messages.map((message) => JSON.stringify(message)).join("\n")}\n`);
+
+const status = await new Promise((resolve) => child.on("close", resolve));
+await new Promise((resolve) => server.close(resolve));
+if (status !== 0) {
+  console.error(stderr || "mcp bridge failed");
   process.exit(1);
 }
 
-const messages = result.stdout.trim().split("\n").map((line) => JSON.parse(line));
-const init = messages.find((message) => message.id === 1);
-const list = messages.find((message) => message.id === 2);
-const ping = messages.find((message) => message.id === 3);
-const unknown = messages.find((message) => message.id === 4);
-const missingArgument = messages.find((message) => message.id === 5);
+const lines = stdout.trim().split("\n").filter(Boolean);
+const parsed = lines.map((line) => JSON.parse(line));
+const byId = (id) => parsed.find((message) => message.id === id);
+const init = byId(1);
+const list = byId(2);
+const ping = byId(3);
+const unknown = byId(4);
+const missingArgument = byId(5);
+const liveCall = byId(6);
 if (!init?.result || !list?.result?.tools) {
-  console.error("MCP handshake failed:", result.stdout);
+  console.error("MCP handshake failed:", stdout);
   process.exit(1);
 }
 if (!ping?.result || unknown?.error?.code !== -32601) {
-  console.error("MCP lifecycle smoke failed:", result.stdout);
+  console.error("MCP lifecycle smoke failed:", stdout);
   process.exit(1);
 }
 
@@ -78,7 +105,11 @@ if (unexpectedlyPresent.length > 0) {
   process.exit(1);
 }
 if (!missingArgument?.result?.isError || !missingArgument.result.content?.[0]?.text?.includes("缺少必填参数")) {
-  console.error("MCP required-argument validation failed:", result.stdout);
+  console.error("MCP required-argument validation failed:", stdout);
+  process.exit(1);
+}
+if (!liveCall?.result?.content?.[0]?.text?.includes('"ok": true')) {
+  console.error("MCP tools/call did not reach the HTTP endpoint:", stdout);
   process.exit(1);
 }
 

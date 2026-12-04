@@ -9,7 +9,13 @@ function readJson(raw: string): Record<string, unknown> | null {
   try {
     return JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    return null;
+    // JSONC（带注释的 OpenCode 配置）：去掉行注释与块注释后再试一次。
+    try {
+      const stripped = raw.replace(/^\s*\/\/.*$/gm, "").replace(/^\s*\/\*[\s\S]*?\*\//gm, "");
+      return JSON.parse(stripped) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -64,7 +70,8 @@ function removeFromClient(target: AgentTarget): boolean {
     return true;
   }
   const data = readJson(raw);
-  if (!data) return false;
+  // 配置存在且标记为已配置、却无法解析时不能静默跳过，否则用户以为已卸载。
+  if (!data) throw new Error("配置文件无法解析，请手动移除 sediment 条目");
   const root = (data[target.rootKey] ?? {}) as Record<string, unknown>;
   const servers = (root.servers ?? {}) as Record<string, unknown>;
   if (!root.sediment && !servers.sediment) return false;

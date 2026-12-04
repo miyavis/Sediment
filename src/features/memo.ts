@@ -4,6 +4,7 @@ import type { MemoRecord } from "../types";
 import { t } from "../i18n";
 import { dailyNotePath, dateKey, hhmm, isValidDateKey, parseKey } from "../utils/dates";
 import { ensureFolder, ensureParentFolder, normalizeFolder } from "../utils/vault";
+import { logError } from "../utils/log-error";
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -217,8 +218,15 @@ export class MemoManager {
       ...(source ? { sourcePath: source.path, sourceLine: source.line } : {}),
     };
 
+    // 先落日记再入内存库：反向顺序一旦日记写入失败，用户重试会在列表里多出一条重复记录。
+    try {
+      await this.appendToDailyNote(memo);
+    } catch (error) {
+      logError(this.plugin.store, "速记写入日记失败", error);
+      new Notice(t("速记写入日记失败，已保留输入，请重试"));
+      return null;
+    }
     this.store.addMemo(memo);
-    await this.appendToDailyNote(memo);
     new Notice(t("速记已记录"));
     return memo;
   }

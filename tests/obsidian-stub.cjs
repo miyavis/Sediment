@@ -40,7 +40,13 @@ class ItemView extends Component {
   constructor(leaf) { super(); this.leaf = leaf; this.contentEl = {}; }
 }
 class Modal extends Component {
-  constructor(app) { super(); this.app = app; this.contentEl = {}; }
+  constructor(app) {
+    super();
+    this.app = app;
+    this.contentEl = {};
+    // DiffModal 会在 onOpen 里给弹窗容器加类；测试桩保持最少可写表面即可。
+    this.containerEl = { addClass() {} };
+  }
   open() {}
   close() {}
 }

@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildChangeTimeline, findCallByPendingId, reviewDecisionOf } from "../../src/features/change-timeline";
+import {
+  buildChangeTimeline,
+  findCallByPendingId,
+  groupChangeTimeline,
+  reviewDecisionOf,
+  timelineRangeStart,
+} from "../../src/features/change-timeline";
 import { buildAuditExport, DEFAULT_EXPORT_OPTIONS } from "../../src/features/export";
 import { fakeConfirmPlugin } from "../helpers";
 import { AgentApi } from "../../src/agent/api";
@@ -100,8 +106,66 @@ test("buildChangeTimeline：limit/offset/agent/path/includeReads 口径（F15）
   assert.equal(paged[0].path, "notes/a.md", "offset=1 取时间倒序第 2 条");
 });
 
-test("buildAuditExport：JSON 默认哈希路径，CSV 为事件流", () => {
+test("groupChangeTimeline：同一 pendingId 的调用/挂起/审批/快照聚成一组", () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": "old\n" });
+  ctx.store.data.toolCalls.push({
+    time: "2026-11-22T10:00:00.000Z", tool: "POST /note", agent: "qoder", path: "notes/a.md",
+    pendingId: "pw-1", held: true,
+  });
+  ctx.store.data.pendingWrites.push({
+    id: "pw-1", time: "2026-11-22T10:00:01.000Z", tool: "write_note", agent: "qoder",
+    path: "notes/a.md", request: { kind: "write_note", args: { path: "notes/a.md", content: "new", mode: "overwrite" } },
+    before: "old\n", beforeHash: "deadbeef", after: "new", expectAbsent: false,
+  });
+  ctx.store.data.snapshots.push({
+    id: "snap-1", path: "notes/a.md", time: "2026-11-22T10:02:00.000Z", tool: "write_note", agent: "qoder",
+  });
+  ctx.store.data.writeDecisions = [
+    {
+      id: "decision:pw-1:approved", time: "2026-11-22T10:03:00.000Z", pendingId: "pw-1",
+      decision: "approved", tool: "write_note", agent: "qoder", path: "notes/a.md",
+      beforeHash: "deadbeef", snapshotId: "snap-1",
+    },
+  ];
+
+  const groups = groupChangeTimeline(buildChangeTimeline(ctx.store.data as never));
+  assert.equal(groups.length, 1, "同一写入链只占一组");
+  const group = groups[0];
+  assert.equal(group.pendingId, "pw-1");
+  assert.deepEqual(group.events.map((event) => event.kind), ["call", "pending", "snapshot", "decision"]);
+  assert.deepEqual(group.events.map((event) => event.time), [
+    "2026-11-22T10:00:00.000Z",
+    "2026-11-22T10:00:01.000Z",
+    "2026-11-22T10:02:00.000Z",
+    "2026-11-22T10:03:00.000Z",
+  ], "链内按时间升序，快照挂回写入链");
+  assert.equal(group.status, "approved");
+  assert.equal(group.time, "2026-11-22T10:03:00.000Z", "组时间取链内最新事件");
+});
+
+test("groupChangeTimeline：无 pendingId 的事件各自成组，组间按时间倒序", () => {
   const ctx = fakeConfirmPlugin();
+  ctx.store.data.toolCalls = [
+    { time: "2026-11-22T10:00:00.000Z", tool: "POST /note", agent: "a", path: "notes/a.md" },
+    { time: "2026-11-22T12:00:00.000Z", tool: "POST /note", agent: "b", path: "notes/b.md" },
+  ];
+  const groups = groupChangeTimeline(buildChangeTimeline(ctx.store.data as never));
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].path, "notes/b.md");
+  assert.equal(groups[1].path, "notes/a.md");
+  assert.equal(groups[0].events.length, 1);
+});
+
+test("timelineRangeStart：本地零点为界，all 不截断", () => {
+  const now = new Date(2026, 11, 4, 15, 30);
+  assert.equal(timelineRangeStart("all", now), null);
+  assert.equal(new Date(timelineRangeStart("today", now) ?? 0).getHours(), 0);
+  assert.equal(new Date(timelineRangeStart("today", now) ?? 0).getDate(), 4);
+  assert.equal(new Date(timelineRangeStart("7d", now) ?? 0).getDate(), 28, "近 7 天含今天，起点是 11/28");
+  assert.equal(new Date(timelineRangeStart("30d", now) ?? 0).getMonth(), 10, "近 30 天跨到 11 月");
+});
+
+test("buildAuditExport：JSON 默认哈希路径，CSV 为事件流", () => {  const ctx = fakeConfirmPlugin();
   ctx.store.data.toolCalls.push({
     time: "2026-11-22T10:00:00.000Z", tool: "POST /note", agent: "qoder", path: "Sediment/knowledge/secret.md",
   });

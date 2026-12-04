@@ -143,7 +143,9 @@ export const patchMethods: PatchMethods = {
     const snapshotId = this.backupNote(safe, before, meta);
     this.plugin.tracker.markAgentWrite(safe);
     await this.vault.process(file, () => result);
-    this.plugin.store.updateDay(this.plugin.store.todayKey(), (day) => { day.aiWordsAdded += countWords(String(input.content ?? "")); });
+    this.plugin.store.updateDay(this.plugin.store.todayKey(), (day) => {
+      day.aiWordsAdded += Math.max(0, countWords(result) - countWords(before));
+    });
     return { path: safe, version: versionOf(result), mtime: file.stat.mtime, snapshotId: snapshotId || undefined, diffSummary, createdHeading };
   },
 

@@ -36,6 +36,9 @@ export const noteWriteMethods: NoteWriteMethods = {
     const folder = safe.includes("/") ? safe.slice(0, safe.lastIndexOf("/")) : "";
     const existing = this.vault.getAbstractFileByPath(safe);
     if (mode === "create" && existing) throw new Error(`笔记已存在：${safe}`);
+    // append/overwrite 落到不存在的路径时实际会新建文件，必须单独要求「允许新建」。
+    if (!(existing instanceof TFile) && mode !== "create") this.assertOperation("create");
+    const previous = existing instanceof TFile ? await this.vault.read(existing) : "";
 
     const knowledgeBase = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
     const finalContent =
@@ -44,31 +47,37 @@ export const noteWriteMethods: NoteWriteMethods = {
         : content;
 
     if (!bypassConfirm && (meta?.hold || this.isConfirmMode())) {
-      const previous = existing instanceof TFile ? await this.vault.read(existing) : "";
       const after = mode === "append" && existing instanceof TFile
         ? `${previous.trimEnd()}\n\n${finalContent}`
         : finalContent;
       return {
-        ...this.holdForConfirm("write_note", safe, "write_note", { path: safe, content: finalContent, mode }, previous, after, meta),
+        ...this.holdForConfirm(
+          "write_note", safe, "write_note", { path: safe, content: finalContent, mode },
+          previous, after, { ...meta, expectAbsent: !(existing instanceof TFile) }
+        ),
         path: safe,
       };
     }
 
     await ensureFolder(this.vault, folder);
     this.plugin.tracker.markAgentWrite(safe);
+    let written = finalContent;
     if (mode === "append" && existing instanceof TFile) {
-      const previous = await this.vault.read(existing);
       this.backupNote(safe, previous, meta);
-      await this.vault.modify(existing, `${previous.trimEnd()}\n\n${finalContent}`);
+      written = `${previous.trimEnd()}\n\n${finalContent}`;
+      await this.vault.modify(existing, written);
     } else if (existing instanceof TFile) {
-      const previous = await this.vault.read(existing);
       this.backupNote(safe, previous, meta);
       await this.vault.modify(existing, finalContent);
     } else {
       await this.vault.create(safe, finalContent);
     }
+    // 只记真实新增：覆盖时减去原文词数，追加时只算追加段。
+    const added = mode === "append"
+      ? countWords(finalContent)
+      : Math.max(0, countWords(written) - countWords(previous));
     this.plugin.store.updateDay(this.plugin.store.todayKey(), (day) => {
-      day.aiWordsAdded += countWords(content);
+      day.aiWordsAdded += added;
     });
     return { path: safe };
   },

@@ -2,7 +2,8 @@
 import { Notice, Setting } from "obsidian";
 import { generateToken } from "../agent/api";
 import { hasAgentsGuide, installAgentsGuide } from "../features/agents-guide";
-import { t } from "../i18n";
+import { t, tf } from "../i18n";
+import { confirmAction } from "./confirm-modal";
 import { parsePort } from "./settings-pure";
 import type { SettingsSectionContext } from "./settings-context";
 
@@ -21,18 +22,33 @@ export function renderConnectionSection(ctx: SettingsSectionContext): void {
   new Setting(containerEl)
     .setName(t("端口"))
     .setDesc(t("默认 27123，修改后服务会自动重启。"))
-    .addText((text) =>
+    .addText((text) => {
+      const errorEl = text.inputEl.parentElement?.createDiv({ cls: "sd-field-error" });
+      const setInvalid = (message: string): void => {
+        text.inputEl.addClass("is-invalid");
+        text.inputEl.setAttribute("aria-invalid", "true");
+        errorEl?.setText(message);
+      };
+      const clearInvalid = (): void => {
+        text.inputEl.removeClass("is-invalid");
+        text.inputEl.removeAttribute("aria-invalid");
+        errorEl?.setText("");
+      };
       text
         .setPlaceholder("27123")
         .setValue(String(settings.agentServerPort))
         .onChange((value) => {
           const port = parsePort(value);
-          if (port !== null) {
-            settings.agentServerPort = port;
-            save();
+          if (port === null) {
+            // 不写回非法值，避免服务按 0/NaN 端口重启。
+            setInvalid(t("端口需为 1–65535 的整数"));
+            return;
           }
-        })
-    );
+          clearInvalid();
+          settings.agentServerPort = port;
+          save();
+        });
+    });
 
   let tokenRevealed = false;
   const tokenSetting = new Setting(containerEl)
@@ -44,9 +60,25 @@ export function renderConnectionSection(ctx: SettingsSectionContext): void {
       .setPlaceholder(t("点击右侧按钮生成"))
       .setValue(settings.agentServerToken)
       .onChange((value) => {
-        settings.agentServerToken = value.trim();
+        const token = value.trim();
+        if (!token) {
+          // 空令牌等于关闭鉴权，不落盘；失焦时恢复为当前有效令牌。
+          text.inputEl.addClass("is-invalid");
+          text.inputEl.setAttribute("aria-invalid", "true");
+          return;
+        }
+        text.inputEl.removeClass("is-invalid");
+        text.inputEl.removeAttribute("aria-invalid");
+        settings.agentServerToken = token;
         save();
       });
+    text.inputEl.addEventListener("blur", () => {
+      if (settings.agentServerToken) {
+        text.setValue(settings.agentServerToken);
+        text.inputEl.removeClass("is-invalid");
+        text.inputEl.removeAttribute("aria-invalid");
+      }
+    });
     tokenSetting.addButton((button) =>
       button
         .setButtonText(t("显示"))
@@ -60,9 +92,15 @@ export function renderConnectionSection(ctx: SettingsSectionContext): void {
 
   new Setting(containerEl)
     .setName(t("重新生成令牌"))
-    .setDesc(t("泄露或遗忘时点击，旧令牌立即失效。"))
+    .setDesc(t("泄露或遗忘时点击，旧令牌立即失效，已配置的客户端需要更新。"))
     .addButton((button) =>
-      button.setButtonText(t("生成新令牌")).onClick(() => {
+      button.setButtonText(t("生成新令牌")).onClick(async () => {
+        const ok = await confirmAction(
+          ctx.app,
+          t("生成新令牌后旧令牌立即失效，已连接的客户端会写入失败。确认继续？"),
+          t("生成新令牌")
+        );
+        if (!ok) return;
         settings.agentServerToken = generateToken();
         save();
         ctx.rerender();
@@ -75,15 +113,23 @@ export function renderConnectionSection(ctx: SettingsSectionContext): void {
   agentsGuideSetting.addButton((button) =>
     button.setButtonText(t("一键安装")).setDisabled(hasAgentsGuide(ctx.app.vault)).onClick(async () => {
       const result = await installAgentsGuide(ctx.app.vault);
-      new Notice(result === "created" ? t("已在库根创建 AGENTS.md") : t("库根已有 AGENTS.md，未覆盖"));
+      new Notice(result.status === "created" ? t("已在库根创建 AGENTS.md") : t("库根已有 AGENTS.md，未覆盖"));
       ctx.rerender();
     })
   );
   if (hasAgentsGuide(ctx.app.vault)) {
     agentsGuideSetting.addButton((button) =>
       button.setButtonText(t("更新规则")).setCta().onClick(async () => {
-        const result = await installAgentsGuide(ctx.app.vault, true);
-        new Notice(result === "updated" ? t("AGENTS.md 已更新，原文件已备份为 .bak") : t("AGENTS.md 更新失败"));
+        try {
+          const result = await installAgentsGuide(ctx.app.vault, true);
+          new Notice(
+            result.backupPath
+              ? tf("AGENTS.md 已更新，原文件已备份为 {name}", { name: result.backupPath })
+              : t("AGENTS.md 更新失败")
+          );
+        } catch (error) {
+          new Notice(`${t("AGENTS.md 更新失败")}: ${error instanceof Error ? error.message : String(error)}`);
+        }
       })
     );
   }
@@ -92,7 +138,7 @@ export function renderConnectionSection(ctx: SettingsSectionContext): void {
     .setName(t("启用文件桥（实验）"))
     .setDesc(
       t(
-        "非 MCP 智能体可把 write_note / patch_note / add_knowledge 提案放进插件目录 bridge/proposals/，在工坊预览后采纳或驳回；结果写到 bridge/decisions/。默认关闭，提案不会自动落盘。"
+        "非 MCP 智能体可把 write_note / patch_note / add_knowledge 提案放进插件目录 bridge/proposals/，在「审核」页预览后采纳或驳回；结果写到 bridge/decisions/。默认关闭，提案不会自动落盘。"
       )
     )
     .addToggle((toggle) =>

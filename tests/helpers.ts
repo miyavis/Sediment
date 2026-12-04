@@ -6,7 +6,6 @@ import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import { spawnSync } from "node:child_process";
-import { contentHash } from "../src/utils/hash";
 /** obsidian 类型里的 TFile 构造函数无参；测试假实现接受路径，做显式类型桥接。 */
 export const TFileWithPath = TFile as unknown as new (path: string) => TFile;
 
@@ -28,6 +27,7 @@ import { BRIDGE_SOURCE } from "../src/agent/bridge-source";
 import {
   computeContribution,
   createEmptyDay,
+  DEFAULT_DATA,
   DEFAULT_SETTINGS,
   type AgentUsageMap,
   type DayRecord,
@@ -425,98 +425,40 @@ export function memoryVault(files: Record<string, string> = {}) {
   return { store, vault };
 }
 
-/** 带完整 pendingWrites 挂起面与真实 TaskManager 的假插件。 */
+/** 带完整 pendingWrites 挂起面与真实 TaskManager 的假插件。
+ *  队列/决策/重放等状态机直接跑真实 Store，避免 fake 自己实现导致真实实现坏了测试仍绿。 */
 export function fakeConfirmPlugin(partial: Partial<SedimentSettings> = {}, files: Record<string, string> = {}) {
-  const s = settings(partial);
-  const pendingWrites: Array<Record<string, any>> = [];
-  const diagnostics: Array<{ category: string; message: string; detail?: string }> = [];
+  // 测试默认关闭自动备份：内存 vault 没有 adapter，定时保存后备份必然失败并污染 console 断言。
+  const s = settings({ backupEnabled: false, ...partial });
   const { store: fileStore, vault } = memoryVault(files);
-  const writeDecisions: Array<Record<string, unknown>> = [];
-  const store: Record<string, any> = {
+  const storeHost = {
+    loadData: async () => null,
+    saveData: async () => {},
+    app: { vault, fileManager: { trashFile: async () => {} } },
+    refreshViews: () => {},
+  } as unknown as ConstructorParameters<typeof Store>[0];
+  const store = new Store(storeHost);
+  store.data = {
+    ...DEFAULT_DATA,
+    days: {},
+    memos: [],
+    workLogs: [],
+    toolCalls: [],
+    agentUsage: {},
+    snapshots: [],
+    reviewedChanges: {},
+    pendingWrites: [],
+    writeDecisions: [],
+    diagnostics: [],
+    editSessions: {},
+    folderMigration: null,
+    focusSessions: [],
+    pomodoro: null,
     settings: s,
-    data: { snapshots: [], memos: [], workLogs: [], toolCalls: [], days: {}, pendingWrites, writeDecisions, reviewedChanges: {} },
-    logDiagnostic: (category: string, message: string, detail?: string) => {
-      diagnostics.push({ category, message, detail });
-    },
-    recordWriteDecision: (record: { id: string; tool: string; agent: string; path: string }, decision: string, reason?: string) => {
-      writeDecisions.unshift({
-        id: `decision:${record.id}:${decision}`,
-        time: new Date().toISOString(),
-        pendingId: record.id,
-        decision,
-        tool: record.tool,
-        agent: record.agent,
-        path: record.path,
-        ...(reason ? { reason } : {}),
-      });
-    },
-    updateDay: () => {},
-    scheduleSave: () => {},
-    todayKey: () => dateKey(new Date()),
-    addPendingWrite: (record: Record<string, any>) => {
-      pendingWrites.unshift(record);
-    },
-    removePendingWrite: (id: string) => {
-      const index = pendingWrites.findIndex((item) => item.id === id);
-      return index < 0 ? undefined : pendingWrites.splice(index, 1)[0];
-    },
-    exemptFromStale: (_ids: string[]) => {},
-    clearStaleExempt: (_ids: string[]) => {},
-    rebasePendingAfterApprove: async (
-      path: string,
-      oldHash: string,
-      recomputeAfter?: (current: string, record: Record<string, any>) => string | null
-    ) => {
-      const file = vault.getAbstractFileByPath(path) as { path: string } | null;
-      if (!file) return 0;
-      const current = fileStore.get(path) ?? "";
-      const newHash = contentHash(current);
-      let n = 0;
-      for (const r of pendingWrites) {
-        if (r.path === path && !r.stale && r.beforeHash === oldHash) {
-          r.before = current;
-          r.beforeHash = newHash;
-          if (recomputeAfter) {
-            const next = recomputeAfter(current, r);
-            if (next !== null) r.after = next;
-          }
-          n += 1;
-        }
-      }
-      return n;
-    },
-    logToolCall: (record: Record<string, any>) => {
-      store.data.toolCalls.unshift(record);
-      return record;
-    },
-    markToolCallHeld: (call: Record<string, any> | null, pendingId: string) => {
-      if (!call) return;
-      call.held = true;
-      call.pendingId = pendingId;
-    },
-    releaseToolCall: (pendingId: string) => {
-      const call = store.data.toolCalls.find(
-        (item: Record<string, any>) => item.pendingId === pendingId && item.held
-      );
-      if (!call) return false;
-      delete call.held;
-      return true;
-    },
-    dropPendingToolCall: (pendingId: string) => {
-      const index = store.data.toolCalls.findIndex(
-        (item: Record<string, any>) => item.pendingId === pendingId && item.held
-      );
-      if (index < 0) return false;
-      store.data.toolCalls.splice(index, 1);
-      return true;
-    },
-    reviewChange: (key: string, decision: string) => {
-      store.data.reviewedChanges[key] = { decision, time: new Date().toISOString() };
-    },
-    addWorkLog: (record: Record<string, any>) => {
-      store.data.workLogs.unshift(record);
-    },
   };
+  const pendingWrites = store.data.pendingWrites;
+  const diagnostics = store.data.diagnostics;
+  const writeDecisions = store.data.writeDecisions;
   const memos = {
     add: async (text: string, tags: string[] = []) => {
       const memo = {
@@ -615,7 +557,8 @@ export function fakeClock(start: number) {
 /** tracker 行为测试桩：假 vault + 假 store + 可注入时钟。 */
 export function trackerHarness(
   initial: Record<string, string>,
-  clock = fakeClock(new Date(2026, 10, 20, 9, 0, 0).getTime())
+  clock = fakeClock(new Date(2026, 10, 20, 9, 0, 0).getTime()),
+  overrides: Partial<SedimentSettings> = {}
 ) {
   const contents = new Map<string, string>(Object.entries(initial));
   const files = new Map<string, TFile>();
@@ -642,7 +585,7 @@ export function trackerHarness(
   const days: Record<string, DayRecord> = {};
   const store = {
     data: { editSessions: {} as Record<string, string[]> },
-    settings: settings(),
+    settings: settings(overrides),
     todayKey: () => dateKey(new Date(clock.now())),
     updateDay: (key: string, mutate: (d: DayRecord) => void) => {
       const d = (days[key] ??= createEmptyDay());

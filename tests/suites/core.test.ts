@@ -15,6 +15,7 @@ import {
   computeContribution,
   createEmptyDay,
   DEFAULT_SETTINGS,
+  isActiveDay,
   type AgentUsageMap,
   type DayRecord,
   type FocusSessionRecord,
@@ -33,6 +34,7 @@ import {
   eachDay,
   formatDailyNoteName,
   dailyNotePath,
+  parseDailyNoteDate,
   hhmm,
   localHHmm,
   localStamp,
@@ -48,8 +50,10 @@ import { TaskManager } from "../../src/features/tasks";
 import { buildStatsCsv, buildExportJson, DEFAULT_EXPORT_OPTIONS, exportData } from "../../src/features/export";
 import { todayLine } from "../../src/features/embed";
 import { Store } from "../../src/data/store";
+import { migrateReviewKeys } from "../../src/features/review-keys";
 import {
   isAgentActive,
+  MAX_AGENT_KEYS,
   rebuildAgentUsage,
   recentDayCount,
   recentHourCount,
@@ -58,6 +62,8 @@ import {
   summarizeAgentUsage,
   totalAgentCalls,
 } from "../../src/data/agent-usage";
+import { trimDiagnostics } from "../../src/data/store-sanitize";
+import { uninstallMcp } from "../../src/features/uninstall";
 import { AgentApi, ApiError, safeAgentPath, stampAgentProvenance } from "../../src/agent/api";
 import { FileBridge } from "../../src/features/file-bridge";
 import { reconcilePendingWrites, markStaleByPaths } from "../../src/agent/reconcile";
@@ -84,6 +90,7 @@ import {
   pendingChangeRows,
   pendingReviewChanges,
   reviewBadgeCount,
+  toolDisplayName,
 } from "../../src/views/dashboard/review-queue";
 import { SETTINGS_SECTIONS, settingsSection } from "../../src/ui/settings-sections";
 import {
@@ -205,6 +212,18 @@ test("dates：eachDay 含两端", () => {
 
 test("dates：formatDailyNoteName 替换占位符", () => {
   assert.equal(formatDailyNoteName("YYYY/MM/DD", new Date(2026, 0, 5)), "2026/01/05");
+  // 不补零的 M/D 也要生效，不能留下字面量。
+  assert.equal(formatDailyNoteName("YYYY-M-D", new Date(2026, 0, 5)), "2026-1-5");
+});
+
+test("dates：parseDailyNoteDate 从日记路径反解日期，目录/格式不匹配或日期非法时为 null", () => {
+  assert.equal(parseDailyNoteDate("Daily/2026-12-04.md", "Daily", "YYYY-MM-DD"), "2026-12-04");
+  assert.equal(parseDailyNoteDate("2026-1-5.md", "", "YYYY-M-D"), "2026-01-05");
+  assert.equal(parseDailyNoteDate("Daily/2026-12-04.md", "Journal", "YYYY-MM-DD"), null);
+  assert.equal(parseDailyNoteDate("Daily/2026/12/04.md", "Daily", "YYYY-MM-DD"), null);
+  // 2026-02-31 不能被 Date 静默归一化成 3 月。
+  assert.equal(parseDailyNoteDate("Daily/2026-02-31.md", "Daily", "YYYY-MM-DD"), null);
+  assert.equal(parseDailyNoteDate("Daily/notes-2026-12-04.md", "Daily", "YYYY-MM-DD"), null);
 });
 
 test("dates：hhmm 补零", () => {
@@ -349,7 +368,7 @@ test("export：默认脱敏不含正文/路径/令牌", () => {
 });
 
 test("export：勾选后才包含正文与路径", () => {
-  const json = buildExportJson(fakeStore(), { format: "json", includeMemoText: true, includePaths: true });
+  const json = buildExportJson(fakeStore(), { format: "json", includeMemoText: true, includeWorkLogText: false, includePaths: true });
   const parsed = JSON.parse(json);
   assert.equal(parsed.memos[0].text, "私密正文");
   assert.equal(parsed.memos[0].sourcePath, "daily/secret.md");
@@ -821,6 +840,7 @@ test("audit：restoreBackup 成功恢复内容；快照缺失不得清空笔记�
     const vault = {
       configDir: ".obsidian",
       adapter: { getFullPath: () => backupDir },
+      read: async () => "当前内容",
       process: async (_f: { path: string }, cb: (data: string) => string) => { written = cb("当前内容"); },
     } as never;
     const plugin = { app: { vault } } as never;
@@ -1003,16 +1023,18 @@ test("agents-guide：一键安装/更新 AGENTS.md（C4）", async () => {
     read: async (f: { path: string }) => files.get(f.path) ?? "",
     modify: async (f: { path: string }, content: string) => { files.set(f.path, content); },
   } as never;
-  assert.equal(await installAgentsGuide(vault), "created");
+  assert.equal((await installAgentsGuide(vault)).status, "created");
   assert.equal(files.get("AGENTS.md"), AGENTS_GUIDE);
   // 已存在且未指定 overwrite → 跳过。
   files.set("AGENTS.md", "自定义规则");
-  assert.equal(await installAgentsGuide(vault), "skipped");
+  assert.equal((await installAgentsGuide(vault)).status, "skipped");
   assert.equal(files.get("AGENTS.md"), "自定义规则");
-  // overwrite=true → 更新并备份原内容。
-  assert.equal(await installAgentsGuide(vault, true), "updated");
+  // overwrite=true → 更新并写带时间戳的备份，返回实际备份路径。
+  const updated = await installAgentsGuide(vault, true);
+  assert.equal(updated.status, "updated");
+  assert.match(updated.backupPath ?? "", /^AGENTS\.md\.\d{8}-\d{6}\.bak$/);
   assert.equal(files.get("AGENTS.md"), AGENTS_GUIDE);
-  assert.equal(files.get("AGENTS.md.bak"), "自定义规则");
+  assert.equal(files.get(updated.backupPath ?? ""), "自定义规则");
 });
 
 test("audit：非法快照名拒绝路径穿越（A4）", async () => {
@@ -1044,6 +1066,7 @@ test("audit：中文/空格路径的快照可正常读取与恢复（差异对�
     const vault = {
       configDir: ".obsidian",
       adapter: { getFullPath: () => backupDir },
+      read: async () => "当前内容",
       process: async (_f: unknown, cb: (data: string) => string) => { written = cb("当前内容"); },
     } as never;
     const plugin = { app: { vault } } as never;
@@ -1082,7 +1105,9 @@ test("Store.load：数组中畸形元素被过滤，不污染下游（A6）", as
   assert.equal(store.data.snapshots.length, 1);
   assert.equal(store.data.toolCalls.length, 1);
   assert.equal(store.data.workLogs.length, 1);
-  assert.equal(store.data.diagnostics.length, 1);
+  // 原始诊断 + 一条「加载时丢弃了格式异常的审计记录」汇总诊断。
+  assert.equal(store.data.diagnostics.filter((d) => d.message === "m").length, 1);
+  assert.ok(store.data.diagnostics.some((d) => d.message === "加载时丢弃了格式异常的审计记录"));
 });
 
 test("Store.logDiagnostic：令牌不落明文诊断与工具路径（A5）", () => {
@@ -1187,6 +1212,26 @@ test("Store.load：pendingWrites 损坏同样阻塞写入并保留恢复副本",
   const copy = written.find(([p]) => p === store.recoveryCopyPath);
   assert.ok(copy);
   assert.deepEqual(JSON.parse(copy[1]), raw);
+});
+
+test("Store.load：旧调用补写变更审查键，同毫秒同路径各用独立键", async () => {
+  const time = "2026-12-04T10:00:00.000Z";
+  const call = { time, tool: "POST note", agent: "a", path: "n.md" };
+  const raw = {
+    version: 1,
+    toolCalls: [{ ...call }, { ...call }],
+    reviewedChanges: { [`${time}|n.md`]: { decision: "kept", time } },
+  };
+  const { vault } = fakeVault();
+  const { plugin } = fakePluginWith(vault, raw);
+  const store = new Store(plugin);
+
+  await store.load();
+
+  assert.equal(store.data.toolCalls[0].reviewKey, `${time}|n.md`, "最新调用保留原键，已审查记录继续命中");
+  assert.equal(store.data.toolCalls[1].reviewKey, `${time}#2|n.md`, "更早的同毫秒调用使用撞键序号");
+  assert.ok(store.data.reviewedChanges[`${time}|n.md`], "旧审查记录不改写，仍按新→旧顺序对应最新调用");
+  assert.equal(migrateReviewKeys(store.data), 0, "迁移幂等");
 });
 
 test("Store.load：无版本号且形状符合 v1 时自动迁移写回", async () => {
@@ -1679,4 +1724,91 @@ test("新客户端：VS Code 使用 servers（JSON），configSnippet 输出对�
   assert.match(codexSnippet, /\[mcp_servers\.sediment\]/);
   const hermesSnippet = configSnippet(fakeSetupPlugin(""), "hermes");
   assert.match(hermesSnippet, /mcp_servers:/);
+});
+test("agentUsage：客户端标识超过上限时淘汰最久未调用的条目", () => {
+  const usage: AgentUsageMap = {};
+  const base = Date.parse("2026-01-01T00:00:00.000Z");
+  for (let i = 0; i < MAX_AGENT_KEYS + 5; i += 1) {
+    recordAgentUsage(usage, `agent-${i}`, new Date(base + i * 1000).toISOString(), "GET /stats", base + i * 1000);
+  }
+  assert.equal(Object.keys(usage).length, MAX_AGENT_KEYS);
+  assert.ok(usage[`agent-${MAX_AGENT_KEYS + 4}`], "最新调用的客户端必须保留");
+  assert.equal(usage["agent-0"], undefined, "最久未调用的客户端应被淘汰");
+});
+
+test("diagnostics：超上限淘汰最旧，但每个分类保留底线", () => {
+  // 生产数据是新记录在前：构造 370 条较新的 performance + 30 条更旧的 security。
+  const newestFirst = [
+    ...Array.from({ length: 370 }, (_, i) => ({
+      time: new Date(2026, 0, 2, 0, 0, i % 60).toISOString(),
+      category: "performance" as const,
+      message: `p-${i}`,
+    })),
+    ...Array.from({ length: 30 }, (_, i) => ({
+      time: new Date(2026, 0, 1, 0, 0, i).toISOString(),
+      category: "security" as const,
+      message: `s-${i}`,
+    })),
+  ];
+  const kept = trimDiagnostics(newestFirst, 300);
+  assert.equal(kept.length, 300);
+  assert.equal(kept.filter((r) => r.category === "security").length, 30, "少量安全证据不能被刷屏分类挤掉");
+  assert.equal(kept.filter((r) => r.category === "performance").length, 270);
+  assert.equal(kept[0]?.message, "p-0", "新记录仍在最前");
+});
+
+test("日记目录同步：写入口与读入口不一致时不报告 changed", async () => {
+  const { syncDailyNotesFolder } = await import("../../src/features/daily-notes-sync");
+  const access = {
+    get: () => "日记",
+    set: () => true,
+  };
+  assert.equal(syncDailyNotesFolder(access, "日记", "Journal"), "changed");
+  const mismatched = {
+    get: () => "日记",
+    set: () => false,
+  };
+  assert.equal(syncDailyNotesFolder(mismatched, "日记", "Journal"), "unavailable");
+});
+
+test("uninstall：删除桥接脚本及其目录，保留插件目录", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-uninstall-"));
+  try {
+    const pluginDir = path.join(tmp, ".obsidian", "plugins", "sediment");
+    const bridge = path.join(pluginDir, "mcp-server", "index.mjs");
+    fs.mkdirSync(path.dirname(bridge), { recursive: true });
+    fs.writeFileSync(bridge, "#!/usr/bin/env node\n", "utf8");
+    const vault = {
+      configDir: ".obsidian",
+      adapter: { getFullPath: (rel: string) => path.join(tmp, rel) },
+    };
+    const plugin = { app: { vault } } as unknown as SedimentPlugin;
+    const result = uninstallMcp(plugin, [], true);
+    assert.equal(result.bridge, true);
+    assert.equal(result.failures.length, 0);
+    assert.equal(fs.existsSync(bridge), false);
+    assert.equal(fs.existsSync(path.join(pluginDir, "mcp-server")), false);
+    assert.equal(fs.existsSync(pluginDir), true, "插件目录本身不能被删");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("streak：活跃天按任一指标判定，不被贡献取整断签", () => {
+  const day = createEmptyDay();
+  day.wordsAdded = 90; // 不足 100 词 → contribution 为 0
+  assert.equal(computeContribution(day), 0);
+  assert.equal(isActiveDay(day), true, "写了 90 字仍算活跃天");
+  const idle = createEmptyDay();
+  assert.equal(isActiveDay(idle), false);
+});
+
+test("toolDisplayName：写入/读取按方法区分，未知工具保留原名", () => {
+  assert.equal(toolDisplayName("POST /patch-note"), "局部修改");
+  assert.equal(toolDisplayName("GET /note"), "读取");
+  assert.equal(toolDisplayName("POST /note"), "新建/覆盖");
+  assert.equal(toolDisplayName("GET /semantic-search"), "检索");
+  assert.equal(toolDisplayName("GET /tasks/overdue"), "待办");
+  assert.equal(toolDisplayName("POST /add-knowledge"), "沉淀");
+  assert.equal(toolDisplayName("POST /custom-thing"), "POST /custom-thing");
 });

@@ -110,6 +110,28 @@ function normalizeFolderMigration(value: unknown): FolderMigrationRecord | null 
   };
 }
 
+/** 诊断全局上限。 */
+export const DIAGNOSTICS_CAP = 300;
+/** 单个分类的最低保留条数：某一类（如 api）刷屏时不能把安全/迁移证据挤掉。 */
+export const DIAGNOSTICS_CATEGORY_FLOOR = 50;
+
+/** 超上限时从最旧的一端淘汰，但每个分类至少保留 FLOOR 条；仍超限才硬截断。 */
+export function trimDiagnostics(records: DiagnosticRecord[], cap = DIAGNOSTICS_CAP): DiagnosticRecord[] {
+  if (records.length <= cap) return records;
+  const counts = new Map<string, number>();
+  for (const record of records) counts.set(record.category, (counts.get(record.category) ?? 0) + 1);
+  const kept = [...records];
+  for (let i = kept.length - 1; i >= 0 && kept.length > cap; i -= 1) {
+    const category = kept[i]?.category;
+    if (category && (counts.get(category) ?? 0) > DIAGNOSTICS_CATEGORY_FLOOR) {
+      counts.set(category, (counts.get(category) ?? 1) - 1);
+      kept.splice(i, 1);
+    }
+  }
+  if (kept.length > cap) kept.length = cap;
+  return kept;
+}
+
 /** 字段存在但类型/形状异常视为结构损坏；缺失或 null 走默认值补齐，不算损坏。 */
 export function corruptFields(loaded: Partial<SedimentData>): string[] {
   const recordKeys = ["days", "reviewedChanges", "editSessions", "settings", "pomodoro"] as const;
@@ -141,6 +163,24 @@ function sanitizePendingWrites(value: unknown): PendingWriteRecord[] {
     : [];
 }
 
+/** 设置逐字段按默认值类型归一化：单个 null/错误类型不能把备份、目录等配置打穿。 */
+export function normalizeSettings(raw: unknown): SedimentSettings {
+  const source = isRecord(raw) ? raw : {};
+  const next = { ...DEFAULT_SETTINGS };
+  for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof SedimentSettings>) {
+    const fallback = DEFAULT_SETTINGS[key];
+    const value = source[key];
+    if (typeof fallback === "string") {
+      if (typeof value === "string") (next[key] as string) = value;
+    } else if (typeof fallback === "number") {
+      if (typeof value === "number" && Number.isFinite(value)) (next[key] as number) = value;
+    } else if (typeof fallback === "boolean") {
+      if (typeof value === "boolean") (next[key] as boolean) = value;
+    }
+  }
+  return next;
+}
+
 /** 把已加载的原始数据补齐为完整 SedimentData；不做版本/损坏守卫（由 load 决定）。 */
 export function sanitizeLoadedData(loaded: Partial<SedimentData>): SedimentData {
   return {
@@ -158,14 +198,14 @@ export function sanitizeLoadedData(loaded: Partial<SedimentData>): SedimentData 
     // 旧版 data.json 没有该字段时默认空数组，保证升级兼容。
     pendingWrites: sanitizePendingWrites(loaded.pendingWrites),
     writeDecisions: onlyValid(loaded.writeDecisions, validWriteDecision),
-    diagnostics: onlyValid(loaded.diagnostics, validDiagnostic),
+    diagnostics: trimDiagnostics(onlyValid(loaded.diagnostics, validDiagnostic)),
     editSessions: loaded.editSessions && typeof loaded.editSessions === "object" && !Array.isArray(loaded.editSessions)
       ? loaded.editSessions
       : {},
     folderMigration: normalizeFolderMigration(loaded.folderMigration),
     focusSessions: Array.isArray(loaded.focusSessions) ? loaded.focusSessions : [],
     pomodoro: loaded.pomodoro ?? null,
-    settings: { ...DEFAULT_SETTINGS, ...(loaded.settings && typeof loaded.settings === "object" ? loaded.settings : {}) },
+    settings: normalizeSettings(loaded.settings),
   };
 }
 

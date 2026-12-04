@@ -23,7 +23,7 @@ export function permissionsForWorkMode(mode: WorkMode): WorkModePermissions {
 export function parseDailyNoteFormat(value: string): { format: string; unsupported: string[] } {
   const format = value || "YYYY-MM-DD";
   const unsupported = (format.match(/[A-Za-z_]+/g) ?? []).filter(
-    (token) => token !== "YYYY" && token !== "MM" && token !== "DD"
+    (token) => token !== "YYYY" && token !== "MM" && token !== "DD" && token !== "M" && token !== "D"
   );
   return { format, unsupported };
 }

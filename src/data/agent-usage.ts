@@ -11,6 +11,8 @@ const HOUR_MS = 60 * 60 * 1000;
 /** 小时桶保留 25 个（当前小时 + 之前 24 个），日期桶保留 8 天。 */
 const KEEP_HOURS = 25;
 const KEEP_DAYS = 8;
+/** 客户端标识来自请求方，必须设上限：异常客户端不断变换名字时不至于无限膨胀。 */
+export const MAX_AGENT_KEYS = 64;
 
 function emptyUsage(): AgentUsageStat {
   return { total: 0, lastAt: "", lastTool: "", hours: {}, days: {} };
@@ -43,6 +45,7 @@ export function sanitizeAgentUsage(value: unknown): AgentUsageMap | null {
       days: isCountMap(stat.days) ? { ...stat.days } : {},
     };
   }
+  pruneAgentKeys(usage, "");
   return usage;
 }
 
@@ -80,6 +83,31 @@ export function recordAgentUsage(
   const day = dateKey(new Date(at));
   stat.days[day] = (stat.days[day] ?? 0) + 1;
   pruneAgentUsage(stat, nowMs);
+  pruneAgentKeys(usage, agent);
+}
+
+/** 客户端数量超上限时，优先淘汰最久没有调用的条目；当前调用的 agent 永远保留。 */
+function pruneAgentKeys(usage: AgentUsageMap, keepAgent: string): void {
+  const keys = Object.keys(usage);
+  if (keys.length <= MAX_AGENT_KEYS) return;
+  const removable = keys
+    .filter((key) => key !== keepAgent)
+    .sort((a, b) => {
+      const left = Date.parse(usage[a]?.lastAt ?? "");
+      const right = Date.parse(usage[b]?.lastAt ?? "");
+      const leftValid = Number.isFinite(left);
+      const rightValid = Number.isFinite(right);
+      if (leftValid && rightValid && left !== right) return left - right;
+      if (leftValid !== rightValid) return leftValid ? 1 : -1;
+      return (usage[b]?.total ?? 0) - (usage[a]?.total ?? 0);
+    });
+  while (keys.length > MAX_AGENT_KEYS && removable.length > 0) {
+    const victim = removable.shift();
+    if (victim !== undefined) {
+      delete usage[victim];
+      keys.pop();
+    }
+  }
 }
 
 function pruneAgentUsage(stat: AgentUsageStat, nowMs: number): void {

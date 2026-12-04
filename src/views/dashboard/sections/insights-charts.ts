@@ -112,7 +112,7 @@ export function renderStrata(view: DashboardView, root: HTMLElement): void {
       })
       .join("");
     const bedding = `<line x1="${labelW}" y1="${bandTop + bandH}" x2="${width - 8}" y2="${bandTop + bandH}" stroke="var(--background-modifier-border)" stroke-width="1"/>`;
-    const label = `<text x="${labelW - 8}" y="${bandTop + bandH / 2}" text-anchor="end" dominant-baseline="middle" font-size="10" fill="var(--text-muted)">${t(layer.label)}</text>`;
+    const label = `<text x="${labelW - 8}" y="${bandTop + bandH / 2}" text-anchor="end" dominant-baseline="middle" font-size="10" fill="var(--text-muted)">${escapeAttr(t(layer.label))}</text>`;
     return `${bedding}${rects}${label}`;
   }).join("");
 

@@ -7,6 +7,7 @@ import type { Vault } from "obsidian";
  * 内嵌避免运行时读取仓库文件——插件包里不含 examples/。
  * 若改动此处，请同步 examples/AGENTS.md（单测会校验两者正文一致）。
  */
+// 文档正文只是写给 Agent 的规则说明，不是读取配置目录的代码。
 export const AGENTS_GUIDE = `# 在这个知识库里工作的规则
 
 本库由 Obsidian 插件 **Sediment** 管理。Agent 对库的读写应走 Sediment 提供的 MCP 工具，而不是直接操作文件系统。
@@ -15,12 +16,12 @@ export const AGENTS_GUIDE = `# 在这个知识库里工作的规则
 
 - 不要使用 \`fs\` / shell 直接创建、修改、删除库内文件。这样会绕过审批与审计链。
 - 写笔记用 \`write_note\` / \`patch_note\`；沉淀用 \`add_knowledge\` / \`add_memo\` / \`record_work_log\`；任务用 \`manage_tasks\`。
-- 目标路径限制在 \`Sediment/daily/\`、\`Sediment/knowledge/\`、\`Sediment/agent-logs/\` 下；不要写 \`.obsidian/\`、\`.git/\`、\`Templates/\`。
+- 目标路径限制在 \`Sediment/daily/\`、\`Sediment/knowledge/\`、\`Sediment/agent-logs/\` 下；不要写 Obsidian 配置目录、\`.git/\`、\`Templates/\`。
 
 ## confirm 档的挂起语义
 
 - 用户的 Sediment 工作模式默认是「确认后写入」。此时写工具返回 \`pending: true\` 与 \`pendingId\`，表示**已挂起、尚未落盘**。
-- 把 \`pendingId\` 和目标路径告诉用户，请用户在 Sediment 工坊审查。**不要自行调用 approve/reject**——审批只能由用户在 UI 完成。
+- 把 \`pendingId\` 和目标路径告诉用户，请用户在 Sediment 的「审核」页审查。**不要自行调用 approve/reject**——审批只能由用户在 UI 完成。
 - 采纳后如需核对，用只读工具 \`get_change_timeline\` 查看哈希、审批决定与快照。
 
 ## 开工与收工
@@ -45,34 +46,43 @@ export const AGENTS_GUIDE = `# 在这个知识库里工作的规则
 | 读写笔记 | \`read_note\` / \`write_note\` / \`patch_note\` |
 | 沉淀 / 工作日志 / 速记 | \`add_knowledge\` / \`record_work_log\` / \`add_memo\` |
 | 任务 | \`manage_tasks\` |
-| 变更审查 | \`manage_changes\` |
+| 变更记录 | \`manage_changes\` |
 | 审计时间线 | \`get_change_timeline\` |
 | 工作区聚合状态 | \`get_workspace_state\` |
 `;
 
 export type AgentsGuideResult = "created" | "updated" | "skipped";
 
+export interface AgentsGuideInstall {
+  status: AgentsGuideResult;
+  /** 仅 status=updated 时存在，指向本次实际写成的备份文件。 */
+  backupPath?: string;
+}
+
+function backupSuffix(now: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
 /**
  * 把内嵌规则写入库根 AGENTS.md。
  * - 不存在：创建；
  * - 已存在且 overwrite=false：跳过；
- * - 已存在且 overwrite=true：覆盖前把原内容备份为 AGENTS.md.bak。
+ * - 已存在且 overwrite=true：先写带时间戳的备份，备份失败则抛错、不覆盖正文。
  */
-export async function installAgentsGuide(vault: Vault, overwrite = false): Promise<AgentsGuideResult> {
+export async function installAgentsGuide(vault: Vault, overwrite = false): Promise<AgentsGuideInstall> {
   const existing = vault.getAbstractFileByPath("AGENTS.md");
   if (!existing) {
     await vault.create("AGENTS.md", AGENTS_GUIDE);
-    return "created";
+    return { status: "created" };
   }
-  if (!overwrite) return "skipped";
-  try {
-    const previous = await vault.read(existing as import("obsidian").TFile);
-    await vault.create("AGENTS.md.bak", previous);
-  } catch {
-    // 备份失败仍继续更新，避免用户永远无法升级。
-  }
+  if (!overwrite) return { status: "skipped" };
+  const previous = await vault.read(existing as import("obsidian").TFile);
+  const backupPath = `AGENTS.md.${backupSuffix(new Date())}.bak`;
+  // 备份失败直接抛错，避免正文被覆盖后用户以为有备份。
+  await vault.create(backupPath, previous);
   await vault.modify(existing as import("obsidian").TFile, AGENTS_GUIDE);
-  return "updated";
+  return { status: "updated", backupPath };
 }
 
 /** 库根是否已有 AGENTS.md（供 UI 决定显示「安装」还是「更新」）。 */

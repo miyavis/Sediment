@@ -12,12 +12,12 @@
 
 - 不要使用 `fs` / shell 直接创建、修改、删除库内文件。这样会绕过审批与审计链。
 - 写笔记用 `write_note` / `patch_note`；沉淀用 `add_knowledge` / `add_memo` / `record_work_log`；任务用 `manage_tasks`。
-- 目标路径限制在 `Sediment/daily/`、`Sediment/knowledge/`、`Sediment/agent-logs/` 下；不要写 `.obsidian/`、`.git/`、`Templates/`。
+- 目标路径限制在 `Sediment/daily/`、`Sediment/knowledge/`、`Sediment/agent-logs/` 下；不要写 Obsidian 配置目录、`.git/`、`Templates/`。
 
 ## confirm 档的挂起语义
 
 - 用户的 Sediment 工作模式默认是「确认后写入」。此时写工具返回 `pending: true` 与 `pendingId`，表示**已挂起、尚未落盘**。
-- 把 `pendingId` 和目标路径告诉用户，请用户在 Sediment 工坊审查。**不要自行调用 approve/reject**——审批只能由用户在 UI 完成。
+- 把 `pendingId` 和目标路径告诉用户，请用户在 Sediment 的「审核」页审查。**不要自行调用 approve/reject**——审批只能由用户在 UI 完成。
 - 采纳后如需核对，用只读工具 `get_change_timeline` 查看哈希、审批决定与快照。
 
 ## 开工与收工
@@ -42,6 +42,6 @@
 | 读写笔记 | `read_note` / `write_note` / `patch_note` |
 | 沉淀 / 工作日志 / 速记 | `add_knowledge` / `record_work_log` / `add_memo` |
 | 任务 | `manage_tasks` |
-| 变更审查 | `manage_changes` |
+| 变更记录 | `manage_changes` |
 | 审计时间线 | `get_change_timeline` |
 | 工作区聚合状态 | `get_workspace_state` |

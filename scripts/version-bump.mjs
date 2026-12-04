@@ -27,8 +27,8 @@ if (pkg.version !== version) {
 // 2. package-lock.json：只改顶层与根包两处版本，保留依赖版本与格式。
 const lockPath = "package-lock.json";
 let lock = readFileSync(lockPath, "utf8");
-lock = lock.replace(/^  "version": "[^"]+"/m, `  "version": "${version}"`);
-lock = lock.replace(/^(      "version": )"[^"]+"/m, `$1"${version}"`);
+lock = lock.replace(/^ {2}"version": "[^"]+"/m, `  "version": "${version}"`);
+lock = lock.replace(/^( {6}"version": )"[^"]+"/m, `$1"${version}"`);
 writeIfChanged(lockPath, lock);
 
 // 3. manifest.json

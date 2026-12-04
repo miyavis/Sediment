@@ -19,6 +19,8 @@ export class MemoView extends ItemView {
   private filter = "";
   private walkId: string | null = null;
   private showArchived = false;
+  /** 搜索输入防抖：逐键全量重建最多 2000 条卡片会明显卡顿。 */
+  private filterTimer: number | null = null;
   /** 知识区扫描缓存：避免每次 render() 都全库扫描 markdown 文件。key=limit，值={files, ts}。 */
   private knowledgeScanCache = new Map<number, { files: TFile[]; ts: number }>();
 
@@ -43,8 +45,19 @@ export class MemoView extends ItemView {
     this.registerEvent(this.plugin.app.workspace.on("file-open", () => this.refreshContent()));
   }
 
+  async onClose(): Promise<void> {
+    if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
+    this.filterTimer = null;
+  }
+
   /** 只刷新列表和沉淀区，不碰用户正在输入的速记框。 */
   refreshContent(): void {
+    // 用户正在输入（速记/搜索/标签）时跳过整块重绘，避免焦点与未提交内容被 file-open 冲掉。
+    const active = activeDocument.activeElement;
+    if (active && this.contentEl.contains(active)) {
+      const tag = active.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || (active as HTMLElement).isContentEditable) return;
+    }
     if (this.tab !== "all") {
       this.render();
       return;
@@ -204,8 +217,12 @@ export class MemoView extends ItemView {
     });
     filterInput.value = this.filter;
     filterInput.addEventListener("input", () => {
-      this.filter = filterInput.value.trim().toLowerCase();
-      this.renderList(root);
+      if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
+      this.filterTimer = window.setTimeout(() => {
+        this.filterTimer = null;
+        this.filter = filterInput.value.trim().toLowerCase();
+        this.renderList(root);
+      }, 120);
     });
     filterRow.createSpan({ cls: "sd-memo-count" });
     const archiveLabel = filterRow.createEl("label", { cls: "sd-archive-toggle" });

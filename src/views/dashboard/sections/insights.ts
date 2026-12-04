@@ -296,7 +296,10 @@ export function renderReview(view: DashboardView, root: HTMLElement): void {
   head.createDiv({ cls: "sd-card-title", text: t("知识复盘 · 本周") });
   const markdown = buildWeeklyReview(view.plugin.store, new Date());
   head.createEl("button", { text: t("复制 Markdown") }).onclick = () => {
-    void navigator.clipboard.writeText(markdown).then(() => new Notice(t("周复盘已复制")));
+    void navigator.clipboard
+      .writeText(markdown)
+      .then(() => new Notice(t("周复盘已复制")))
+      .catch(() => new Notice(t("复制失败，请手动选择文本")));
   };
   const preview = card.createDiv({ cls: "sd-review-preview" });
   void MarkdownRenderer.render(view.plugin.app, markdown, preview, "", view);

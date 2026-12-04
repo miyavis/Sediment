@@ -1,6 +1,26 @@
 /** 审核队列的纯函数口径：页签徽章计数、待审变更过滤、Agent 待办子集。
  *  不依赖 obsidian / DOM，供渲染层与单测共用，避免徽章与卡片数量漂移。 */
 import type { ToolCallRecord } from "../../types";
+import { reviewKeyOf } from "../../features/review-keys";
+import { t } from "../../i18n";
+
+/** 工具调用的用户可读名称：界面不直接暴露 `POST /patch-note` 这类接口名。
+ *  读取类返回「读取 · 资源」，写入类按操作类型归类，与审核列表的徽章口径一致。 */
+export function toolDisplayName(tool: string): string {
+  // 工具名形如 "POST /patch-note" 或 "GET semantic-search"：方法前缀与可选斜杠一起去掉。
+  const name = tool.replace(/^(GET|POST) \/?/, "");
+  if (name === "patch-note") return t("局部修改");
+  if (name.includes("frontmatter")) return t("属性");
+  if (name.includes("knowledge")) return t("沉淀");
+  if (name.includes("memo")) return t("速记");
+  if (name === "note" || name === "notes") return tool.startsWith("GET ") ? t("读取") : t("新建/覆盖");
+  if (name === "search" || name === "semantic-search") return t("检索");
+  if (name === "context" || name === "active-context") return t("上下文");
+  if (name === "tasks" || name.startsWith("tasks/") || name.startsWith("agent-task/")) return t("待办");
+  if (name === "worklog" || name === "worklogs") return t("工作日志");
+  if (name === "stats" || name === "activity" || name === "graph" || name === "review") return t("统计");
+  return tool;
+}
 
 export interface ReviewQueueCounts {
   drafts: number;
@@ -41,7 +61,7 @@ export function recentChangeRows(
     .map((call) => ({
       call,
       missing: !exists(call.path),
-      reviewed: Boolean(reviewed[`${call.time}|${call.path}`]),
+      reviewed: Boolean(reviewed[reviewKeyOf(call)]),
     }));
 }
 
@@ -83,7 +103,7 @@ export function pendingReviewChanges(
       return true;
     })
     .filter((call) => /\.(md|json)$/.test(call.path))
-    .filter((call) => !reviewed[`${call.time}|${call.path}`]);
+    .filter((call) => !reviewed[reviewKeyOf(call)]);
 }
 
 /** Agent 待办子集：来自速记委派（有 memoId、无笔记路径），等价于 source === "agent"。 */

@@ -89,6 +89,13 @@ import {
   reviewedChangeRows,
   reviewBadgeCount,
 } from "../../src/views/dashboard/review-queue";
+import {
+  allocateReviewKey,
+  legacyReviewKey,
+  migrateReviewKeys,
+  parseReviewKey,
+  reviewKeyOf,
+} from "../../src/features/review-keys";
 import { combinedWriteResult, rejectConfirmMessage } from "../../src/views/dashboard/sections/agent";
 import { dedupeTasks } from "../../src/views/dashboard-view";
 import { isDashboardEmpty, shouldShowOnboarding } from "../../src/views/dashboard/onboarding";
@@ -117,6 +124,20 @@ import {
   parseBridgeProposal,
 } from "../../src/agent/bridge-schema";
 import { TFileWithPath, day, settings, accessSettings, fakeStore, LayoutFn, layoutFn, fakeSetupPlugin, openCodeTarget, fakeVault, fakePluginWith, fakeAgentPlugin, TFileStub, asApiError, HoldResult, memoryVault, fakeConfirmPlugin, pendingIdOf, newTFile, noticeMessages, fakeClock, trackerHarness, pomodoroHarness, memoryStorage, memoHarness, rawHttp, seedAgentMemo, pendingRecord, fakeHealthPlugin, fakeSemanticPlugin, fakeEmbed, migrationHarness, fakeBridgeHarness, proposalPath, decisionPath, freePort } from "../helpers";
+test("tracker：跨午夜勾选日记里的待办，计入日记日期而非今天", async () => {
+  const h = trackerHarness(
+    { "2026-11-19.md": "- [ ] 写周报\n" },
+    fakeClock(new Date(2026, 10, 20, 9, 0, 0).getTime()),
+    { dailyNoteFolder: "", dailyNoteFormat: "YYYY-MM-DD" }
+  );
+  await h.tracker.start();
+  h.contents.set("2026-11-19.md", "- [x] 写周报\n");
+  h.fire("modify", "2026-11-19.md");
+  await h.advance(200);
+  assert.equal(h.days["2026-11-19"]?.tasksCompleted, 1, "勾选昨天的日记，任务归 11-19");
+  assert.equal(h.days["2026-11-20"]?.tasksCompleted ?? 0, 0, "不把昨天的待办算到今天");
+});
+
 test("tracker：Agent 抑制期内人的编辑不被吞，窗口结束按实际 diff 补计", async () => {
   const h = trackerHarness({ "notes/a.md": "hello world" }); // 基线 2 词
   await h.tracker.start();
@@ -351,19 +372,21 @@ test("i18n：英文表覆盖源码中所有 t()/tf() 中文键", () => {
   assert.deepEqual(missing, [], `EN 表缺少翻译：${missing.join(" | ")}`);
 });
 
-test("上手引导：只有空库且未关闭时显示，关闭后空库也不再显示", () => {
+test("上手引导：未接入 Agent 且未关闭时显示，关闭后不再显示", () => {
   const empty = { days: {}, memos: [], toolCalls: [] };
   assert.equal(isDashboardEmpty(empty), true);
   assert.equal(shouldShowOnboarding(empty, false), true);
   assert.equal(shouldShowOnboarding(empty, true), false, "关闭后引导必须消失");
+  // 已有笔记/速记但从未接入 Agent：仍然给引导，避免老用户看不到接入入口。
   const withDay = { ...empty, days: { "2026-12-04": createEmptyDay() } };
-  assert.equal(isDashboardEmpty(withDay), false);
-  assert.equal(shouldShowOnboarding(withDay, false), false);
+  assert.equal(isDashboardEmpty(withDay), true);
+  assert.equal(shouldShowOnboarding(withDay, false), true);
   const withMemo = {
     ...empty,
     memos: [{ id: "m1", date: "2026-12-04", time: "10:00", text: "x", tags: [], converted: false }],
   };
-  assert.equal(shouldShowOnboarding(withMemo, false), false);
+  assert.equal(shouldShowOnboarding(withMemo, false), true);
+  // 一旦有过 Agent 调用就视为已接入。
   const withCall = {
     ...empty,
     toolCalls: [{ time: "2026-12-04T10:00:00", tool: "write_note", agent: "a", path: "p.md" }],
@@ -710,6 +733,48 @@ test("reviewedChangeRows：已审查项归入变更历史，与待审行互补�
   assert.deepEqual(pending.map((r) => r.call.path), ["pending.md"]);
   assert.equal(history.length + pending.length, recentChangeRows(calls, reviewed, () => true).length);
   assert.ok(history.every((r) => r.reviewed), "历史行都是已审查");
+});
+
+test("review-keys：同毫秒同路径的多次调用分配不同审查键，路径段可解析", () => {
+  const time = "2026-12-04T10:00:00.000Z";
+  const base = { time, tool: "POST note", agent: "a", path: "n.md" };
+  type Call = typeof base & { reviewKey?: string };
+  const first: Call = { ...base };
+  const second: Call = { ...base };
+  const third: Call = { ...base };
+  first.reviewKey = allocateReviewKey(first, []);
+  second.reviewKey = allocateReviewKey(second, [first]);
+  third.reviewKey = allocateReviewKey(third, [first, second]);
+  assert.equal(reviewKeyOf(first), `${time}|n.md`);
+  assert.equal(reviewKeyOf(second), `${time}#2|n.md`);
+  assert.equal(reviewKeyOf(third), `${time}#3|n.md`);
+  assert.equal(new Set([first, second, third].map(reviewKeyOf)).size, 3, "三条调用不再共用结案键");
+  assert.deepEqual(parseReviewKey(reviewKeyOf(second)), { time, path: "n.md" });
+  assert.deepEqual(parseReviewKey(legacyReviewKey(first)), { time, path: "n.md" });
+});
+
+test("migrateReviewKeys：旧调用补写撞键序号，保留已有键且可重复执行", () => {
+  const time = "2026-12-04T10:00:00.000Z";
+  // 存储顺序为新→旧：最新一条保留原键，更早的同毫秒调用拿 #2。
+  const newer = { time, tool: "POST note", agent: "a", path: "n.md" };
+  const older = { time, tool: "POST note", agent: "a", path: "n.md" };
+  const kept = { time: "2026-12-04T09:00:00.000Z", tool: "POST note", agent: "a", path: "x.md", reviewKey: "custom-key" };
+  const data = { toolCalls: [newer, older, kept] } as unknown as Parameters<typeof migrateReviewKeys>[0];
+  assert.equal(migrateReviewKeys(data), 2);
+  assert.equal(reviewKeyOf(newer), `${time}|n.md`);
+  assert.equal(reviewKeyOf(older), `${time}#2|n.md`);
+  assert.equal(reviewKeyOf(kept), "custom-key");
+  assert.equal(migrateReviewKeys(data), 0, "重复迁移无副作用");
+});
+
+test("pendingReviewChanges：按每次调用的 reviewKey 结案，互不连带", () => {
+  const time = "2026-12-04T10:00:00.000Z";
+  const calls = [
+    { time, tool: "POST note", agent: "a", path: "n.md", reviewKey: `${time}|n.md` },
+    { time, tool: "POST note", agent: "a", path: "m.md", reviewKey: `${time}#2|m.md` },
+  ];
+  const reviewed = { [`${time}|n.md`]: "kept" as const };
+  assert.deepEqual(pendingReviewChanges(calls, reviewed).map((call) => call.path), ["m.md"]);
 });
 
 test("parseTodoPrefix：速记框 #todo 前缀解析日期时间，缺省默认今天", () => {
@@ -1232,7 +1297,7 @@ test("A4：保存持续失败时 Notice 60 秒节流，console 与诊断每次�
   noticeMessages.length = 0;
   const originalError = console.error;
   let logged = 0;
-  console.error = () => { logged += 1; };
+  console.error = (message?: unknown) => { if (String(message).includes("保存 data.json 失败")) logged += 1; };
   try {
     await store.save();
     await store.save();

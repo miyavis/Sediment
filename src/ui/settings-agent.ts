@@ -7,6 +7,11 @@ import { permissionsForWorkMode } from "./settings-pure";
 import type { SettingsSectionContext } from "./settings-context";
 
 export function renderAgentSections(ctx: SettingsSectionContext): void {
+  // 真正授予权限的设置区必须说明边界：这是工作流约束，不是沙箱。
+  ctx.containerEl.createDiv({
+    cls: "sd-setup-hint",
+    text: t("Sediment 提供的是工作流约束，不是沙箱：拥有本机文件系统权限的进程仍可绕过这些开关，请保持环境可信。"),
+  });
   renderWorkModeSection(ctx);
   renderPermissionSection(ctx);
   renderAgentFoldersSection(ctx);
@@ -115,7 +120,7 @@ function renderPermissionSection(ctx: SettingsSectionContext): void {
 
   new Setting(containerEl)
     .setName(t("修改前存快照"))
-    .setDesc(t("覆盖或 Patch 前保存原文，支持 Agent 变更审查与一键恢复。"))
+    .setDesc(t("覆盖或 Patch 前保存原文，支持变更记录与一键恢复。"))
     .addToggle((toggle) =>
       toggle.setValue(settings.enableAuditSnapshot).onChange((value) => {
         settings.enableAuditSnapshot = value;

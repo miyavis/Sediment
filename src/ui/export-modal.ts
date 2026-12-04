@@ -52,6 +52,15 @@ export class ExportModal extends Modal {
       );
 
     new Setting(contentEl)
+      .setName(t("包含工作日志正文"))
+      .setDesc(t("关闭时只导出日期、智能体与标签；任务/结论等自由文本可能含路径与业务细节。"))
+      .addToggle((toggle) =>
+        toggle.setValue(this.options.includeWorkLogText).onChange((value) => {
+          this.options.includeWorkLogText = value;
+        })
+      );
+
+    new Setting(contentEl)
       .setName(t("包含文件路径"))
       .setDesc(t("关闭时剔除来源待办路径、产出路径与工作日志涉及文件。"))
       .addToggle((toggle) =>

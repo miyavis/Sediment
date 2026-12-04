@@ -4,6 +4,7 @@ import { Notice, TFile } from "obsidian";
 import { t, tf } from "../i18n";
 import { contentHash } from "../utils/hash";
 import { findCallByPendingId } from "../features/change-timeline";
+import { reviewKeyOf } from "../features/review-keys";
 import type { PendingWriteRecord } from "../types";
 import { bridgePendingId, type BridgeProposal } from "./bridge-schema";
 import { applyPatchToText, type PatchInput } from "./api-patch";
@@ -41,33 +42,50 @@ export const reviewMethods: ReviewMethods = {
     meta: WriteMeta = {}
   ): AgentPendingResult {
     const id = meta.id ?? `pw-${Date.now().toString(36)}-${Array.from(crypto.getRandomValues(new Uint8Array(4))).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+    // 请求侧字段直接落 data.json：限制长度，避免超大 path/agent 或预览长期驻留拖慢保存。
+    if (path.length > 1024) throw new ApiError("INVALID_INPUT", t("路径过长，最多 1024 字符"), 400);
+    const agentName = (meta.agent || "agent").slice(0, 200);
+    const toolName = tool.slice(0, 200);
+    const previewAfter = after.length > 256 * 1024 ? `${after.slice(0, 256 * 1024)}\n…（预览已截断）` : after;
     // 条目式写入（速记/工作日志/任务快照等）的 before 也为空串，不能当成「新建文件」。
     const ENTRY_KINDS = new Set([
       "memo", "task_snapshot", "task_complete", "delegate_task", "snapshot_tasks",
       "claim_agent_task", "complete_agent_task", "agent_task_claim", "agent_task_complete",
       "revert_agent_change",
     ]);
-    const expectAbsent = before === "" && !ENTRY_KINDS.has(kind);
+    const isEntry = ENTRY_KINDS.has(kind);
+    // 条目式写入没有全文 before，不能拿空串哈希冒充「内容校验」。
+    const expectAbsent = meta.expectAbsent ?? (before === "" && !isEntry);
+    const beforeHash = isEntry ? undefined : contentHash(before);
     // 先把调用标记为挂起，再加待审项：addPendingWrite 会触发界面软刷新，
     // 顺序反了会让尚未 held 的调用短暂出现在「变更审查」。
     if (meta.source !== "bridge") {
       this.plugin.store.markToolCallHeld(meta.call ?? null, id);
     }
-    this.plugin.store.addPendingWrite({
+    const added = this.plugin.store.addPendingWrite({
       id,
       time: new Date().toISOString(),
-      tool,
-      agent: meta.agent || "agent",
+      tool: toolName,
+      agent: agentName,
       path,
       request: { kind, args },
       before,
-      beforeHash: contentHash(before),
+      ...(beforeHash ? { beforeHash } : {}),
       expectAbsent,
-      after,
+      after: previewAfter,
       ...(meta.source === "bridge" && meta.proposalId
         ? { source: "bridge" as const, proposalId: meta.proposalId }
         : {}),
     });
+    if (!added) {
+      // 队列满时拒绝新挂起，并撤销刚标记的 held，避免留下指向不存在待审项的调用。
+      if (meta.source !== "bridge") this.plugin.store.dropPendingToolCall(id);
+      throw new ApiError(
+        "QUEUE_FULL",
+        t("待审写入队列已满（100 条），请先处理现有待审项再重试"),
+        409
+      );
+    }
     const message = tf("confirm 模式下写入已挂起待审：{path}", { path });
     this.plugin.store.logDiagnostic("storage", message, `${id} · ${tool}`);
     // 主动提醒用户有待审写入到达；文件桥批量导入不逐条弹窗，避免刷屏。
@@ -97,7 +115,7 @@ export const reviewMethods: ReviewMethods = {
     }
     const call = findCallByPendingId(this.plugin.store.data.toolCalls ?? [], record.id);
     if (this.plugin.store.releaseToolCall(record.id)) {
-      if (call) this.plugin.store.reviewChange?.(`${call.time}|${call.path}`, "kept");
+      if (call) this.plugin.store.reviewChange?.(reviewKeyOf(call), "kept");
       return;
     }
     const logged = this.plugin.store.logToolCall(
@@ -109,7 +127,7 @@ export const reviewMethods: ReviewMethods = {
       },
       false
     );
-    this.plugin.store.reviewChange?.(`${logged.time}|${logged.path}`, "kept");
+    this.plugin.store.reviewChange?.(reviewKeyOf(logged), "kept");
   },
 
   /** 采纳前复验：删除/移动 → STALE_PENDING；内容被改 → CONTENT_CHANGED。 */
@@ -125,7 +143,7 @@ export const reviewMethods: ReviewMethods = {
       }
       return;
     }
-    if (record.before === "") return;
+    if (!record.expectAbsent && record.beforeHash === undefined) return;
     if (!(file instanceof TFile)) {
       throw new ApiError(
         "STALE_PENDING",
@@ -199,7 +217,14 @@ export const reviewMethods: ReviewMethods = {
         this.plugin.store.clearStaleExempt(siblings);
       }
       this.settlePendingCall(record, true);
-      this.plugin.store.recordWriteDecision?.(record, "approved", record.source === "bridge" ? "user_approved" : undefined);
+      // 恢复类写入已由 restoreBackup 记录带 snapshotId 的决定，这里不再重复。
+      if (record.request.kind !== "revert_agent_change") {
+        this.plugin.store.recordWriteDecision?.(
+          { ...record, afterHash: contentHash(record.after) },
+          "approved",
+          record.source === "bridge" ? "user_approved" : undefined
+        );
+      }
       if (record.source === "bridge") {
         this.bridgeSink?.notifyDecision(record, "approved", "user_approved");
       }

@@ -139,17 +139,26 @@ export interface WriteMeta {
   id?: string;
   /** 采纳重放：仍过门禁但不再挂起 */
   replay?: boolean;
+  /** 挂起时目标是否必须不存在；缺省由 before 是否为空推断，会误伤已存在的空文件 */
+  expectAbsent?: boolean;
 }
 
 /** 阻止路径逃逸出库外；configDir 由调用方从 Vault#configDir 传入，不再假定固定目录名。 */
 export function safeAgentPath(input: string, configDir: string): string {
-  const path = normalizePath(String(input ?? ""))
+  const raw = String(input ?? "");
+  if (raw.length > 1024) throw new ApiError("INVALID_INPUT", "路径过长，最多 1024 字符");
+  const path = normalizePath(raw)
     .replace(/\\/g, "/")
     .replace(/^\/+/, "")
     .replace(/\/+/g, "/");
   if (!path) throw new ApiError("EMPTY_PATH", "路径不能为空");
   if (path.split("/").some((part) => part === ".." || part === ".")) {
     throw new ApiError("FORBIDDEN", "非法路径：不允许 . 或 ..");
+  }
+  // Windows 会静默去掉段尾的点/空格，尾点可绕过目录黑名单；控制字符与双向字符也不允许。
+  // eslint-disable-next-line no-control-regex -- 路径校验需要拒绝不可见控制字符与双向字符
+  if (path.split("/").some((part) => /[. ]$/.test(part) || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(part))) {
+    throw new ApiError("FORBIDDEN", "非法路径：不允许段尾点/空格或不可见控制字符");
   }
   const lower = path.toLowerCase();
   const config = configDir.replace(/^\/+|\/+$/g, "").toLowerCase();
@@ -243,8 +252,9 @@ export class AgentApi {
     return { tool, agent, call };
   }
 
-  /** 写入前把原文快照存到插件 backups 目录，返回快照 id。 */
-  backupNote(path: string, content: string, meta?: WriteMeta): string {
+  /** 写入前把原文快照存到插件 backups 目录，返回快照 id。
+   *  preserveId 用于「恢复前快照」：达到上限清理时跳过正在恢复的源快照。 */
+  backupNote(path: string, content: string, meta?: WriteMeta, preserveId?: string): string {
     if (!this.plugin.store.settings.enableAuditSnapshot) return "";
     try {
       const directory = vaultGetFullPath(
@@ -253,12 +263,26 @@ export class AgentApi {
       );
       if (!directory) return "";
       ensureDirectory(directory, { recursive: true });
-      const id = `${Date.now()}-${path.replace(/[\\/]/g, "_")}`;
+      // 随机后缀避免同一毫秒内 a/b.md 与 a_b.md 的扁平化文件名相撞。
+      const random = Math.random().toString(36).slice(2, 8);
+      const id = `${Date.now()}-${random}-${path.replace(/[\\/]/g, "_")}`;
       writeTextFile(`${directory}/${id}`, content, "utf8");
       const files = listDirectory(directory).sort();
-      // 文件保留数与快照索引上限（200）一致，避免索引里有记录但文件已被清理。
+      // 单笔记保留上限：高频写入的笔记不能把其它笔记的历史快照挤掉。
+      const perPathKeep = 20;
+      const samePath = this.plugin.store.data.snapshots
+        .filter((snapshot) => snapshot.path === path && snapshot.id !== id && snapshot.id !== preserveId)
+        .sort((a, b) => b.time.localeCompare(a.time));
+      for (const expired of samePath.slice(perPathKeep - 1)) {
+        const index = files.indexOf(expired.id);
+        if (index < 0) continue;
+        files.splice(index, 1);
+        removeFile(`${directory}/${expired.id}`);
+      }
+      // 全局文件保留数与快照索引上限（200）一致，避免索引里有记录但文件已被清理。
       while (files.length > 200) {
-        const old = files.shift();
+        const index = files.findIndex((name) => name !== preserveId);
+        const [old] = files.splice(index >= 0 ? index : 0, 1);
         if (old) removeFile(`${directory}/${old}`);
       }
       const remaining = new Set(files);

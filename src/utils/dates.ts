@@ -60,12 +60,69 @@ export function lastNDays(n: number, end: Date = new Date()): string[] {
   return Array.from({ length: n }, (_, i) => dateKey(addDays(end, -(n - 1 - i))));
 }
 
-/** 把 YYYY / MM / DD 占位符替换成实际日期。 */
+/** 把 YYYY / MM / DD 占位符替换成实际日期；M / D 输出不补零的月份与日期。 */
 export function formatDailyNoteName(format: string, d: Date): string {
   return format
     .replace(/YYYY/g, String(d.getFullYear()))
     .replace(/MM/g, String(d.getMonth() + 1).padStart(2, "0"))
-    .replace(/DD/g, String(d.getDate()).padStart(2, "0"));
+    .replace(/DD/g, String(d.getDate()).padStart(2, "0"))
+    .replace(/M/g, String(d.getMonth() + 1))
+    .replace(/D/g, String(d.getDate()));
+}
+
+/**
+ * 从日记路径反解日期（YYYY-MM-DD）；目录或格式不匹配、日期非法时返回 null。
+ * 与 formatDailyNoteName / dailyNotePath 共用同一套占位符，跨午夜归属任务时用。
+ */
+export function parseDailyNoteDate(path: string, folder: string, format: string): string | null {
+  const norm = normalizeFolder(folder);
+  const prefix = norm ? `${norm}/` : "";
+  if (!path.startsWith(prefix)) return null;
+  const name = path.slice(prefix.length).replace(/\.md$/i, "");
+  const tokens: Array<"Y" | "M" | "D"> = [];
+  let pattern = "^";
+  for (let i = 0; i < format.length; ) {
+    if (format.startsWith("YYYY", i)) {
+      pattern += "(\\d{4})";
+      tokens.push("Y");
+      i += 4;
+    } else if (format.startsWith("MM", i)) {
+      pattern += "(\\d{2})";
+      tokens.push("M");
+      i += 2;
+    } else if (format.startsWith("DD", i)) {
+      pattern += "(\\d{2})";
+      tokens.push("D");
+      i += 2;
+    } else if (format[i] === "M") {
+      pattern += "(\\d{1,2})";
+      tokens.push("M");
+      i += 1;
+    } else if (format[i] === "D") {
+      pattern += "(\\d{1,2})";
+      tokens.push("D");
+      i += 1;
+    } else {
+      pattern += /[.*+?^${}()|[\]\\]/.test(format[i]) ? `\\${format[i]}` : format[i];
+      i += 1;
+    }
+  }
+  pattern += "$";
+  const match = new RegExp(pattern).exec(name);
+  if (!match) return null;
+  let year = -1;
+  let month = -1;
+  let day = -1;
+  tokens.forEach((token, index) => {
+    const value = Number(match[index + 1]);
+    if (token === "Y") year = value;
+    else if (token === "M") month = value;
+    else day = value;
+  });
+  if (tokens.length !== 3 || year < 0 || month < 0 || day < 0) return null;
+  const parsed = new Date(year, month - 1, day);
+  if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) return null;
+  return dateKey(parsed);
 }
 
 /**

@@ -41,6 +41,8 @@ export interface ToolCallRecord {
   tool: string;
   agent: string;
   path: string;
+  /** 变更审查键：默认 time|path，同毫秒同路径的后续调用追加 #n；旧数据缺失时回退 */
+  reviewKey?: string;
   /** confirm 档挂起中、尚未落盘；不计入变更审查，驳回后移除 */
   held?: boolean;
   /** 关联的待审写入 id，用于采纳/驳回时结算这条调用 */
@@ -90,6 +92,12 @@ export interface WriteDecisionRecord {
   agent: string;
   path: string;
   reason?: string;
+  /** 审批时目标的原文哈希；恢复类决定同样记录 */
+  beforeHash?: string;
+  /** 落盘/恢复后的内容哈希 */
+  afterHash?: string;
+  /** 关联快照 id：采纳时的回滚点，或恢复时采用的源快照 */
+  snapshotId?: string;
 }
 
 /** 修改前的全文快照记录 */
@@ -442,6 +450,19 @@ export function computeContribution(d: DayRecord, settings: SedimentSettings = D
     Math.floor(d.focusMinutes / focusPer);
   const cap = settings.contributionDailyCap ?? 0;
   return cap > 0 ? Math.min(raw, cap) : raw;
+}
+
+/** 活跃天：任一日指标有值即算，避免“写了 90 字但贡献取整为 0”被当成断签。 */
+export function isActiveDay(d: DayRecord): boolean {
+  return (
+    d.wordsAdded > 0 ||
+    d.wordsRemoved > 0 ||
+    d.edits > 0 ||
+    d.notesCreated > 0 ||
+    d.tasksCompleted > 0 ||
+    d.activeMinutes > 0 ||
+    d.focusMinutes > 0
+  );
 }
 
 export const DEFAULT_DATA: SedimentData = {

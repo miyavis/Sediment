@@ -66,9 +66,10 @@ export function isPathAllowedByMode(path: string, settings: AccessSettings): boo
   return splitList(settings.agentAllowedFolders).some((folder) => matchesFolder(path, folder));
 }
 
-/** 分类/子目录名会被直接拼进 vault 路径，含路径分隔符或 .. 的一律视为非法。 */
+/** 分类/子目录名会被直接拼进 vault 路径，含路径分隔符、..、尾点/尾空格或控制字符的一律视为非法。 */
 export function isSafePathSegmentName(value: string): boolean {
-  return !/[/\\]|\.\./.test(value);
+  // eslint-disable-next-line no-control-regex -- 安全检查需要匹配控制字符与双向字符
+  return !/[/\\]|\.\.|[. ]$|[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value);
 }
 
 /** 根据设置解析出知识库分类列表。 */

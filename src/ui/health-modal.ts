@@ -8,6 +8,7 @@ import {
   type HealthKind,
 } from "../features/health";
 import { t, tf } from "../i18n";
+import { logError } from "../utils/log-error";
 
 /** 笔记健康度报告：勾选问题后一键转成 #to-agent 任务，交给智能体整理。 */
 export class HealthModal extends Modal {
@@ -54,11 +55,13 @@ export class HealthModal extends Modal {
     });
 
     const list = contentEl.createDiv({ cls: "sd-health-list" });
-    for (const issue of this.issues) {
+    this.issues.forEach((issue, index) => {
       const key = `${issue.kind}|${issue.path}`;
       const row = list.createDiv({ cls: "sd-health-item" });
       const box = row.createEl("input", { type: "checkbox" });
       box.checked = this.selected.has(key);
+      box.id = `sd-health-${index}`;
+      box.setAttribute("aria-label", `${t(HEALTH_LABEL[issue.kind])}：${issue.path}`);
       box.addEventListener("change", () => {
         if (box.checked) this.selected.add(key);
         else this.selected.delete(key);
@@ -72,7 +75,7 @@ export class HealthModal extends Modal {
         void this.plugin.app.workspace.openLinkText(issue.path, "", false);
       };
       body.createDiv({ cls: "sd-health-detail", text: issue.detail });
-    }
+    });
 
     const footer = contentEl.createDiv({ cls: "sd-health-footer" });
     this.button = footer.createEl("button", { cls: "mod-cta" });
@@ -91,6 +94,12 @@ export class HealthModal extends Modal {
         );
         this.close();
         this.plugin.refreshViews(true);
+      }).catch((error) => {
+        // 失败后必须恢复按钮，否则弹窗停留在「委派中」永久禁用。
+        this.button.disabled = false;
+        this.updateButton();
+        logError(this.plugin.store, "健康检查委派失败", error);
+        new Notice(error instanceof Error ? error.message : t("操作失败"));
       });
     };
   }
