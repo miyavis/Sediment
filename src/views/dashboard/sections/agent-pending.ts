@@ -146,6 +146,11 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
           tool: item.tool,
           time: localStamp(item.time),
           hash: item.beforeHash,
+        },
+        // 合并文本由各成员预览拼出：任一成员超限，右侧「全部采纳后内容」就不是全文，必须明示并二次确认。
+        {
+          before: item.beforeTruncated,
+          after: groupIds.some((id) => pending.find((p) => p.id === id)?.afterTruncated),
         }
       ).open();
     };
@@ -198,7 +203,9 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
           tool: item.tool,
           time: localStamp(item.time),
           hash: item.beforeHash,
-        }
+        },
+        // 超 256KB 的待审写入：弹窗明示只预览了前 256KB，采纳前再确认一次，避免把没看过的内容落盘。
+        { before: item.beforeTruncated, after: item.afterTruncated }
       ).open();
     };
     actions.createEl("button", { text: t("驳回") }).onclick = () => confirmReject(view, [item.id], item.path);

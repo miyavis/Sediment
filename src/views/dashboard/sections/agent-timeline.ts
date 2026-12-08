@@ -211,7 +211,9 @@ function timelineActions(parent: HTMLElement, view: DashboardView, event: Change
             tool: record.tool,
             time: localStamp(record.time),
             hash: record.beforeHash,
-          }
+          },
+          // 只读预览也要标出截断：否则看到的是前 256KB，却会被当成全文。
+          { before: record.beforeTruncated, after: record.afterTruncated }
         ).open();
       };
     }

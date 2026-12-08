@@ -98,7 +98,8 @@ import {
   reviewKeyOf,
 } from "../../src/features/review-keys";
 import { combinedWriteResult, rejectConfirmMessage, renderChangeRows } from "../../src/views/dashboard/sections/agent";
-import { approvePendingWrite as approvePendingWriteUi } from "../../src/views/dashboard/sections/agent-pending";
+import { approvePendingWrite as approvePendingWriteUi, renderPendingWrites } from "../../src/views/dashboard/sections/agent-pending";
+import { renderChangeTimeline } from "../../src/views/dashboard/sections/agent-timeline";
 import { agentEmptyHint } from "../../src/views/dashboard/sections/agent-common";
 import { dedupeTasks } from "../../src/views/dashboard-view";
 import { isDashboardEmpty, shouldShowOnboarding } from "../../src/views/dashboard/onboarding";
@@ -1478,6 +1479,8 @@ test("速记漫步分词：CJK 按 Unicode 脚本属性取二元词，扩展区�
 interface FakeEl {
   tag: string;
   text: string;
+  /** input / select 的当前值；渲染层会直接读它做过滤，缺省会抛 TypeError。 */
+  value: string;
   classes: Set<string>;
   attrs: Record<string, string>;
   children: FakeEl[];
@@ -1519,6 +1522,7 @@ function fakeEl(tag = "div"): FakeEl {
   const el: FakeEl = {
     tag,
     text: "",
+    value: "",
     classes: new Set<string>(),
     attrs: {},
     children: [],
@@ -1673,6 +1677,88 @@ test("未超限的预览不弹二次确认", async () => {
   keep?.onclick?.();
   await flushMicro();
   assert.equal(kept, 1, "未超限直接采纳");
+});
+
+/** 桩记录了全部已构造弹窗；这里按类型筛出 DiffModal，用于断言调用点传了什么构造参数。 */
+function createdDiffModals(): DiffModal[] {
+  const stubPath = path.resolve(process.cwd(), "tests", "obsidian-stub.cjs");
+  const stub = require.cache[stubPath]?.exports as { createdModals?: unknown[] } | undefined;
+  return (stub?.createdModals ?? []).filter((item): item is DiffModal => item instanceof DiffModal);
+}
+
+function truncationOf(modal: DiffModal): { before?: boolean; after?: boolean } | undefined {
+  return (modal as unknown as { truncation?: { before?: boolean; after?: boolean } }).truncation;
+}
+
+/** 只够跑 renderPendingWrites 的假视图：待审队列 + 分页计数 + 重绘。 */
+function pendingView(pending: PendingWriteRecord[]): Record<string, unknown> {
+  return {
+    plugin: {
+      store: { data: { pendingWrites: pending } },
+      agentApi: {},
+      app: { vault: {}, workspace: { openLinkText: async () => {} } },
+    },
+    pendingShown: 20,
+    render: () => {},
+  };
+}
+
+test("待审单条预览：超限记录必须把截断标注传给 DiffModal（否则顶部不明示、采纳前也不二次确认）", () => {
+  const before = createdDiffModals().length;
+  const root = fakeEl("div");
+  renderPendingWrites(
+    pendingView([pendingRecord({ beforeTruncated: true, afterTruncated: true })]) as never,
+    root as never
+  );
+  fakeButton(root, t("预览并审批"))?.onclick?.();
+  const modals = createdDiffModals();
+  assert.equal(modals.length, before + 1, "点击预览应新建一个 DiffModal");
+  assert.deepEqual(truncationOf(modals[modals.length - 1]), { before: true, after: true });
+});
+
+test("同源批量预览：任一成员超限即按截断处理（合并文本由成员预览拼出）", () => {
+  const request = { kind: "write_note", args: { path: "notes/a.md", mode: "overwrite" } };
+  const before = createdDiffModals().length;
+  const root = fakeEl("div");
+  renderPendingWrites(
+    pendingView([
+      pendingRecord({ id: "pw-1", request, after: "第一版", beforeTruncated: true }),
+      pendingRecord({ id: "pw-2", request, after: "第二版", afterTruncated: true }),
+    ]) as never,
+    root as never
+  );
+  fakeButton(root, tf("批量预览并审批({n})", { n: 2 }))?.onclick?.();
+  const modals = createdDiffModals();
+  assert.equal(modals.length, before + 1, "点击批量预览应新建一个 DiffModal");
+  assert.deepEqual(truncationOf(modals[modals.length - 1]), { before: true, after: true });
+});
+
+test("时间线待审预览：只读弹窗也要标出截断，避免把不全的预览当成全文", () => {
+  const before = createdDiffModals().length;
+  const view = {
+    plugin: {
+      store: {
+        data: {
+          toolCalls: [],
+          pendingWrites: [
+            pendingRecord({ time: new Date().toISOString(), beforeTruncated: true, afterTruncated: true }),
+          ],
+          writeDecisions: [],
+          snapshots: [],
+          reviewedChanges: {},
+        },
+        settings: {},
+      },
+      app: { vault: {}, workspace: { openLinkText: async () => {} } },
+    },
+    render: () => {},
+  };
+  const root = fakeEl("div");
+  renderChangeTimeline(view as never, root as never);
+  fakeButton(root, t("查看差异"))?.onclick?.();
+  const modals = createdDiffModals();
+  assert.equal(modals.length, before + 1, "点击查看差异应新建一个 DiffModal");
+  assert.deepEqual(truncationOf(modals[modals.length - 1]), { before: true, after: true });
 });
 
 test("变更历史每行用自己那次变更的快照回退，同路径两次变更互不串", async () => {

@@ -54,18 +54,6 @@ export function resolveChangeSnapshot(
 }
 
 /**
- * 待审项右侧「采纳后内容」预览：write_note 的 after 是重放载荷（只存新内容，不重复存全文），
- * append 模式需要在这里用 before + after 还原成最终文本，其余情况直接用 after。
- */
-export function pendingPreviewAfter(item: PendingWriteRecord): string {
-  const mode = item.request.args.mode;
-  if (item.request.kind === "write_note" && mode === "append" && !item.expectAbsent) {
-    return `${item.before.trimEnd()}\n\n${item.after}`;
-  }
-  return item.after;
-}
-
-/**
  * 计算同源组按顺序全部采纳后的最终文本（纯计算，不落盘）。
  * 与 approvePendingBatch 的 replay 顺序一致：ids 已按时间升序（最旧在前）。
  * - patch_note：在当前文本上重放补丁；

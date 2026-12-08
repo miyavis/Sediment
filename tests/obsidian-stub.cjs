@@ -46,6 +46,8 @@ class Plugin extends Component {}
 class ItemView extends Component {
   constructor(leaf) { super(); this.leaf = leaf; this.contentEl = {}; }
 }
+/** 已创建的弹窗实例（按构造顺序），供调用点断言构造参数（如 DiffModal 的截断标注）。 */
+const createdModals = [];
 class Modal extends Component {
   constructor(app) {
     super();
@@ -53,6 +55,7 @@ class Modal extends Component {
     this.contentEl = {};
     // DiffModal 会在 onOpen 里给弹窗容器加类；测试桩保持最少可写表面即可。
     this.containerEl = { addClass() {} };
+    createdModals.push(this);
   }
   open() {}
   close() {}
@@ -177,6 +180,8 @@ module.exports = {
   addIcon,
   /** 已注册的图标 id（按注册顺序），供启动用例断言。 */
   registeredIcons,
+  /** 已构造的弹窗实例，供调用点断言构造参数。 */
+  createdModals,
   normalizePath,
   moment,
   Platform,
