@@ -22,5 +22,10 @@ export function logError(
 ): void {
   console.error(`Sediment: ${scope}`, error);
   const detail = error instanceof Error ? error.message : String(error);
-  sink?.logDiagnostic(category, scope, detail, false);
+  try {
+    sink?.logDiagnostic(category, scope, detail, false);
+  } catch (sinkError) {
+    // 诊断通道自身失败不得冒泡，否则会覆盖调用方原本要处理的错误。
+    console.error("Sediment: 诊断日志写入失败", sinkError);
+  }
 }

@@ -1,6 +1,7 @@
 /** 一键把 AGENTS.md 放进库根，让编码 Agent 走 Sediment MCP 写入（护城河的产品化入口）。 */
 
-import type { Vault } from "obsidian";
+import { TFile, type Vault } from "obsidian";
+import { t } from "../i18n";
 
 /**
  * 内嵌规则正文，与 examples/AGENTS.md 保持一致（去掉模板注释）。
@@ -72,16 +73,19 @@ function backupSuffix(now: Date): string {
  */
 export async function installAgentsGuide(vault: Vault, overwrite = false): Promise<AgentsGuideInstall> {
   const existing = vault.getAbstractFileByPath("AGENTS.md");
+  if (existing && !(existing instanceof TFile)) {
+    throw new Error(t("库根的 AGENTS.md 是文件夹，请先手动处理"));
+  }
   if (!existing) {
     await vault.create("AGENTS.md", AGENTS_GUIDE);
     return { status: "created" };
   }
   if (!overwrite) return { status: "skipped" };
-  const previous = await vault.read(existing as import("obsidian").TFile);
+  const previous = await vault.read(existing);
   const backupPath = `AGENTS.md.${backupSuffix(new Date())}.bak`;
   // 备份失败直接抛错，避免正文被覆盖后用户以为有备份。
   await vault.create(backupPath, previous);
-  await vault.modify(existing as import("obsidian").TFile, AGENTS_GUIDE);
+  await vault.modify(existing, AGENTS_GUIDE);
   return { status: "updated", backupPath };
 }
 

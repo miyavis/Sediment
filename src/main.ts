@@ -160,7 +160,11 @@ export class SedimentPlugin extends Plugin {
     this.addCommand({
       id: "weekly-review",
       name: t("生成本周工作复盘"),
-      callback: () => void this.generateReview(),
+      callback: () =>
+        void this.generateReview().catch((error) => {
+          console.error("Sediment: 生成周复盘失败", error);
+          new Notice(tf("生成周复盘失败：{error}", { error: error instanceof Error ? error.message : String(error) }));
+        }),
     });
     this.addCommand({
       id: "pomodoro-toggle",
@@ -292,8 +296,12 @@ export class SedimentPlugin extends Plugin {
   }
 
   private async shutdown(): Promise<void> {
-    await this.agentServer?.stop();
-    await this.store.flush();
+    try {
+      await this.agentServer?.stop();
+    } finally {
+      // 停服务失败也必须冲刷保存：卸载阶段没有第二次落盘机会。
+      await this.store.flush();
+    }
   }
 
   async saveSettings(): Promise<void> {

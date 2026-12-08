@@ -119,9 +119,13 @@ export function renderConnectionSection(ctx: SettingsSectionContext): void {
     .setDesc(t("在库根写入 AGENTS.md，告诉编码智能体一律走 MCP 写入。"));
   agentsGuideSetting.addButton((button) =>
     button.setButtonText(t("一键安装")).setDisabled(hasAgentsGuide(ctx.app.vault)).onClick(async () => {
-      const result = await installAgentsGuide(ctx.app.vault);
-      new Notice(result.status === "created" ? t("已在库根创建 AGENTS.md") : t("库根已有 AGENTS.md，未覆盖"));
-      ctx.rerender();
+      try {
+        const result = await installAgentsGuide(ctx.app.vault);
+        new Notice(result.status === "created" ? t("已在库根创建 AGENTS.md") : t("库根已有 AGENTS.md，未覆盖"));
+        ctx.rerender();
+      } catch (error) {
+        new Notice(`${t("AGENTS.md 安装失败")}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     })
   );
   if (hasAgentsGuide(ctx.app.vault)) {

@@ -153,10 +153,10 @@ export const patchMethods: PatchMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "patch");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof TFile)) throw new Error(`笔记不存在：${safe}`);
+    if (!(file instanceof TFile)) throw new ApiError("NOT_FOUND", `笔记不存在：${safe}`, 404);
     const before = await this.vault.read(file);
     if (ifMatch && versionOf(before) !== ifMatch) {
-      throw new Error(`版本冲突：${safe} 已被修改，请重新读取后再写入`);
+      throw new ApiError("VERSION_CONFLICT", `版本冲突：${safe} 已被修改，请重新读取后再写入`, 409);
     }
     const result = applyFrontmatterUpdate(before, updates);
     if (!bypassConfirm && (meta?.hold || this.isConfirmMode())) {

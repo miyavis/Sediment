@@ -111,9 +111,9 @@ export function uninstallMcp(
   if (removeBridge && state.bridgePath) {
     try {
       const sep = Math.max(state.bridgePath.lastIndexOf("/"), state.bridgePath.lastIndexOf("\\"));
-      const dir = state.bridgePath.slice(0, sep);
       removePath(state.bridgePath, { recursive: true, force: true });
-      removePath(dir, { recursive: true, force: true });
+      // 无分隔符时 slice(0, -1) 会指向错误路径，宁可不删父目录。
+      if (sep > 0) removePath(state.bridgePath.slice(0, sep), { recursive: true, force: true });
       bridge = true;
     } catch (error) {
       failures.push(tf("桥接脚本：{detail}", { detail: error instanceof Error ? error.message : String(error) }));

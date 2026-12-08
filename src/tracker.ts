@@ -129,7 +129,8 @@ export class Tracker {
       while (queue.length > 0) {
         const file = queue.shift();
         if (!file || this.baseline.has(file.path)) continue;
-        this.baseline.set(file.path, await this.snapshot(file));
+        const snap = await this.snapshot(file);
+        if (snap) this.baseline.set(file.path, snap);
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
@@ -265,6 +266,11 @@ export class Tracker {
       return;
     }
     const final = await this.snapshot(file);
+    if (!final) {
+      // 读不到最终内容时无法可靠补计：丢弃基线，下一次 modify 只会重建基线。
+      this.baseline.delete(path);
+      return;
+    }
     const base = pending.agentSnap ?? pending.frozen ?? final;
     this.baseline.set(path, final);
     if (!file.path.endsWith(".md") || this.isExcluded(file.path)) return;
@@ -275,12 +281,13 @@ export class Tracker {
     this.countEdit(file, added, removed, tasks);
   }
 
-  private async snapshot(file: TFile): Promise<FileBaseline> {
+  private async snapshot(file: TFile): Promise<FileBaseline | null> {
     try {
       const text = await this.plugin.app.vault.cachedRead(file);
       return { words: countWords(text), tasks: countCheckedTasks(text) };
     } catch {
-      return { words: 0, tasks: 0 };
+      // 不能返回 {0,0}：那会把整篇内容当成新增/删除计入，且基线被清零后重复计数。
+      return null;
     }
   }
 
@@ -299,11 +306,12 @@ export class Tracker {
     if (!this.ready || !file.path.endsWith(".md") || this.isExcluded(file.path)) return;
     // Obsidian 启动时会为已有文件补发 create 事件，不能当成"新建笔记"统计。
     if (file.stat.ctime < this.startedAt - 60_000) return;
-    let text = "";
+    let text: string;
     try {
       text = await this.plugin.app.vault.cachedRead(file);
     } catch {
-      // 读不到就按空文件处理
+      // 读不到就不建基线：下一次 modify 会按「无基线」先建基线，避免整篇误计为新增。
+      return;
     }
     const snap = { words: countWords(text), tasks: countCheckedTasks(text) };
     this.baseline.set(file.path, snap);
@@ -337,6 +345,8 @@ export class Tracker {
   private async onModify(file: TFile): Promise<void> {
     if (!this.ready || !file.path.endsWith(".md") || this.isExcluded(file.path)) return;
     const snap = await this.snapshot(file);
+    // 读取失败时保留原基线，等下一次能读到时再算 diff，避免误计整篇内容。
+    if (!snap) return;
 
     const pending = this.pendingAgent.get(file.path);
     if (pending) {

@@ -120,7 +120,7 @@ import { TFileWithPath, day, settings, accessSettings, fakeStore, LayoutFn, layo
 import { readBackup, restoreBackup } from "../../src/features/audit";
 import { assertNoExternalSymlink } from "../../src/agent/api";
 import { findSection, applyFrontmatterUpdate } from "../../src/agent/api-helpers";
-import { hasYamlServer, removeTomlServer, removeYamlServer } from "../../src/agent/config-formats";
+import { hasYamlServer, removeTomlServer, removeYamlServer, upsertYamlServer } from "../../src/agent/config-formats";
 import { installAgentsGuide, AGENTS_GUIDE } from "../../src/features/agents-guide";
 
 // 内嵌规则须与 examples/AGENTS.md 正文一致（去掉 HTML 注释块后）。
@@ -802,6 +802,41 @@ test("config-formats：removeYamlServer 只删 mcp_servers 段内条目，id 按
   assert.equal(hasYamlServer("  sedXment:\n", "sed.ment"), false);
 });
 
+test("config-formats：upsertYamlServer 结束缩进的 mcp_servers 段，不吞掉兄弟键", () => {
+  const entry = { command: "node", args: ["a"], env: { SEDIMENT_TOKEN: "t" } };
+  const nested = "settings:\n  mcp_servers:\n    other:\n      command: x\n  keep: 1\n";
+  const out = upsertYamlServer(nested, "sediment", entry);
+  const lines = out.split("\n");
+  const sedimentIdx = lines.indexOf("    sediment:");
+  const keepIdx = lines.indexOf("  keep: 1");
+  assert.ok(sedimentIdx >= 0, "条目应写入 mcp_servers 段内");
+  assert.ok(keepIdx >= 0, "mcp_servers 的兄弟键必须保留");
+  assert.ok(sedimentIdx < keepIdx, "新条目必须落在兄弟键之前，而不是追加到文件末尾");
+
+  // 顶层 mcp_servers 仍能正确结束（回归）。
+  const top = "mcp_servers:\n  sediment:\n    command: old\nkeep: 1\n";
+  const topOut = upsertYamlServer(top, "sediment", entry);
+  assert.match(topOut, /^keep: 1$/m);
+  assert.match(topOut, /^  sediment:$/m);
+  assert.doesNotMatch(topOut, /command: old/, "旧条目应被替换");
+});
+
+test("log-error：诊断通道自身抛错不得冒泡到调用方", () => {
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const sink = {
+      logDiagnostic: () => {
+        throw new Error("sink boom");
+      },
+    };
+    assert.doesNotThrow(() => logError(sink, "测试作用域", new Error("原始错误")));
+    assert.doesNotThrow(() => logError(null, "测试作用域", new Error("原始错误")));
+  } finally {
+    console.error = original;
+  }
+});
+
 test("exportData：同名文件冲突时递增 -2/-3 不覆盖（F11）", async () => {
   const existing = new Set<string>();
   const created: string[] = [];
@@ -1068,7 +1103,8 @@ test("agents-guide：内嵌规则与 examples/AGENTS.md 正文一致", () => {
 test("agents-guide：一键安装/更新 AGENTS.md（C4）", async () => {
   const files = new Map<string, string>();
   const vault = {
-    getAbstractFileByPath: (p: string) => (files.has(p) ? { path: p } : null),
+    // 真实 vault 返回 TFile 实例；用桩 TFile 才走得到读/写分支。
+    getAbstractFileByPath: (p: string) => (files.has(p) ? new (TFile as unknown as new (path: string) => TFile)(p) : null),
     create: async (p: string, content: string) => { files.set(p, content); },
     read: async (f: { path: string }) => files.get(f.path) ?? "",
     modify: async (f: { path: string }, content: string) => { files.set(f.path, content); },
@@ -1085,6 +1121,19 @@ test("agents-guide：一键安装/更新 AGENTS.md（C4）", async () => {
   assert.match(updated.backupPath ?? "", /^AGENTS\.md\.\d{8}-\d{6}\.bak$/);
   assert.equal(files.get("AGENTS.md"), AGENTS_GUIDE);
   assert.equal(files.get(updated.backupPath ?? ""), "自定义规则");
+});
+
+test("agents-guide：库根 AGENTS.md 是文件夹时给出明确错误而不是 TypeError", async () => {
+  const vault = {
+    getAbstractFileByPath: (p: string) => (p === "AGENTS.md" ? { path: p, children: [] } : null),
+    create: async () => {},
+    read: async () => "",
+    modify: async () => {},
+  } as never;
+  await assert.rejects(
+    () => installAgentsGuide(vault, true),
+    (error: unknown) => error instanceof Error && /文件夹/.test(error.message)
+  );
 });
 
 test("audit：非法快照名拒绝路径穿越（A4）", async () => {

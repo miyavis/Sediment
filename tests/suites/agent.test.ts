@@ -1077,3 +1077,18 @@ test("confirm 档：snapshotTasks 预览同样只数可访问待办", async () =
   assert.ok(written.includes("公开待办"));
   assert.ok(!written.includes("私密待办"));
 });
+
+test("patch：updateFrontmatter 用 ApiError 返回 NOT_FOUND / VERSION_CONFLICT", async () => {
+  const { vault } = memoryVault({ "notes/a.md": "---\ntitle: old\n---\nbody\n" });
+  const { api } = fakeAgentPlugin({}, {
+    plugin: { app: { vault, metadataCache: { getFileCache: () => undefined, resolvedLinks: {} } } },
+  });
+  await assert.rejects(api.updateFrontmatter("notes/missing.md", { a: 1 }), (error) => {
+    const e = asApiError(error);
+    return e.code === "NOT_FOUND" && e.status === 404;
+  });
+  await assert.rejects(api.updateFrontmatter("notes/a.md", { a: 1 }, "deadbeef"), (error) => {
+    const e = asApiError(error);
+    return e.code === "VERSION_CONFLICT" && e.status === 409;
+  });
+});

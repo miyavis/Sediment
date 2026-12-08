@@ -567,9 +567,14 @@ export function trackerHarness(
     return file;
   };
   const handlers = new Map<string, Array<(file: TFile) => void>>();
+  /** 注入读失败：模拟 cachedRead 抛错，验证基线不被清零。 */
+  const failReads = new Set<string>();
   const vault = {
     getMarkdownFiles: () => [...contents.keys()].map(fileFor),
-    cachedRead: async (file: TFile) => contents.get(file.path) ?? "",
+    cachedRead: async (file: TFile) => {
+      if (failReads.has(file.path)) throw new Error("read failed");
+      return contents.get(file.path) ?? "";
+    },
     getAbstractFileByPath: (path: string) => files.get(path) ?? null,
     on: (name: string, cb: (file: TFile) => void) => {
       const list = handlers.get(name) ?? [];
@@ -599,7 +604,7 @@ export function trackerHarness(
     clock.advance(ms);
     await new Promise<void>((resolve) => setImmediate(resolve));
   };
-  return { tracker, clock, contents, days, fire, advance };
+  return { tracker, clock, contents, days, fire, advance, failReads };
 }
 
 

@@ -97,9 +97,8 @@ export function upsertYamlServer(raw: string, id: string, entry: {
       const childIndent = `${serversIndent}  `;
       while (i < lines.length) {
         const cur = lines[i];
-        // 段结束：遇到缩进 <= serversIndent 的非空行
-        if (cur.trim() && !/^\s/.test(cur) &&
-            (cur.match(/^(\s*)/)?.[1].length ?? 0) <= serversIndent.length) break;
+        // 段结束：遇到缩进 <= serversIndent 的非空行（按缩进比较，兼容嵌套的 mcp_servers）
+        if (cur.trim() && (cur.match(/^(\s*)/)?.[1].length ?? 0) <= serversIndent.length) break;
         const idMatch = cur.match(idRe);
         if (idMatch && idMatch[1].length === childIndent.length) {
           // 跳过旧 id 条目及其子行（缩进更深）

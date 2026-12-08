@@ -192,6 +192,24 @@ test("tracker：窗口过期后的 modify 走 settle 即返回，不回退基线
   assert.equal(h.days[key].wordsRemoved, 0);
 });
 
+test("tracker：读取失败不把基线清零，恢复后只计真实新增", async () => {
+  const h = trackerHarness({ "notes/a.md": "one two three four five" }); // 基线 5 词
+  await h.tracker.start();
+  const key = dateKey(new Date(h.clock.now()));
+
+  h.failReads.add("notes/a.md");
+  h.contents.set("notes/a.md", "one two three four five six");
+  h.fire("modify", "notes/a.md");
+  await h.advance(200);
+  assert.equal(h.days[key]?.wordsRemoved ?? 0, 0, "读取失败不得按 0 词计入删除");
+
+  h.failReads.delete("notes/a.md");
+  h.contents.set("notes/a.md", "one two three four five six seven"); // 7 词
+  h.fire("modify", "notes/a.md");
+  await h.advance(200);
+  assert.equal(h.days[key]?.wordsAdded ?? 0, 2, "基线保留后只计真实新增 2 词");
+});
+
 test("tracker：无基线文件只建基线，不把整篇内容误计为新增", async () => {
   const h = trackerHarness({});
   await h.tracker.start();
@@ -1424,3 +1442,4 @@ test("B3：escapeAttr 导出复用——& < > 双引号全量转义", () => {
   assert.equal(escapeAttr('a&b<c>d"e'), "a&amp;b&lt;c&gt;d&quot;e");
   assert.equal(escapeAttr(""), "");
 });
+

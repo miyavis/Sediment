@@ -34,6 +34,13 @@
 - 语义索引的向量化阶段单篇读取失败只跳过该文件，其余笔记仍走 embedding 结果
 - 一键配置移除 YAML 条目限定在 mcp_servers 段内，其他段同名键不再误删；服务器 id 按字面量匹配
 - 客户端配置备份脱敏覆盖未加引号的 `SEDIMENT_TOKEN = value` 写法
+- 配置写入按下标缩进判定 mcp_servers 段结束，嵌套结构下不再把兄弟键并入或吞掉
+- 诊断日志通道自身抛错不再冒泡，原始错误照常处理
+- 一键安装/更新 AGENTS.md 失败给出提示；库根同名路径是文件夹时给出明确错误
+- frontmatter 更新以 ApiError 返回 404/409，服务端能映射为正确状态码
+- 笔记读取失败不再把字数基线清零，恢复后只统计真实新增
+- 生成周复盘失败给出提示；卸载时停服务失败仍会保存数据
+- 卸载客户端时缺少路径分隔符不再误删父目录
 
 ### 工程
 - 版本同步只替换 package-lock 根包版本，不再按缩进误改依赖版本；同步脚本路径改为相对脚本自身解析
@@ -62,6 +69,13 @@
 - A per-file read failure during embedding build skips only that file; the remaining notes still use embedding results.
 - Removing a YAML entry during one-click setup is scoped to the `mcp_servers` section, and server ids are matched literally.
 - Config backup redaction also covers the unquoted `SEDIMENT_TOKEN = value` form.
+- Config writes detect the end of the `mcp_servers` block by indentation, so nested structures no longer swallow sibling keys.
+- A failure inside the diagnostic sink no longer masks the error the caller was handling.
+- Installing or updating AGENTS.md surfaces failures; a folder at that path produces a clear error.
+- Frontmatter updates raise ApiError with 404/409 so the server maps them to the right status codes.
+- A failed note read no longer resets the word-count baseline; later edits count only real additions.
+- Weekly review generation failures are surfaced; a shutdown that fails to stop the server still saves data.
+- Uninstalling the client no longer removes a parent directory when the path has no separator.
 
 #### Engineering
 - Version sync only rewrites the root package version in package-lock instead of matching by indentation; sync scripts resolve paths relative to themselves.
