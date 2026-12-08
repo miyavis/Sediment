@@ -48,6 +48,17 @@ test("permissionsForWorkMode：所有档位都不得开放删除", () => {
   }
 });
 
+test("permissionsForWorkMode：未知档位回退最小权限，不开放写入", () => {
+  const unknown = permissionsForWorkMode("bogus" as never);
+  assert.deepEqual(unknown, {
+    read: true,
+    create: false,
+    patch: false,
+    overwrite: false,
+    delete: false,
+  });
+});
+
 test("parseDailyNoteFormat：接受 YYYY / MM / DD 组合，空值回退默认", () => {
   assert.deepEqual(parseDailyNoteFormat("YYYY-MM-DD"), { format: "YYYY-MM-DD", unsupported: [] });
   assert.deepEqual(parseDailyNoteFormat("YYYY/MM/DD"), { format: "YYYY/MM/DD", unsupported: [] });

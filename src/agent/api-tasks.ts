@@ -109,6 +109,8 @@ export const taskMethods: TaskMethods = {
   async completeAgentTask(this: AgentApi, id: string, resultPath?: string, bypassAccess = false, meta?: WriteMeta) {
     const memo = this.plugin.store.data.memos.find((item) => item.id === id);
     if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
+    // resultPath 只是结果引用，但会进入审计与导出：按库内路径口径校验，拒绝越界/系统目录写法。
+    const safeResultPath = resultPath ? safeAgentPath(resultPath, this.vault.configDir) : undefined;
     if (!bypassAccess) {
       const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
       this.assertPathAllowed(target, "patch");
@@ -122,7 +124,7 @@ export const taskMethods: TaskMethods = {
     memo.tags = memo.tags.filter((tag) => tag !== "to-agent" && tag !== "agent-in-progress" && tag !== "agent-done");
     memo.tags.push("agent-done");
     memo.converted = true;
-    if (resultPath) memo.resultPath = resultPath;
+    if (safeResultPath) memo.resultPath = safeResultPath;
     this.plugin.store.scheduleSave();
     await this.plugin.memos.syncTags(memo);
     return memo;

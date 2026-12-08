@@ -354,6 +354,14 @@ test("normalizeFolder：去掉首尾与重复斜杠", () => {
   assert.equal(normalizeFolder(""), "");
 });
 
+test("normalizeFolder：解析 . / .. 段与反斜杠，不越出库根", () => {
+  assert.equal(normalizeFolder("../../escape"), "escape");
+  assert.equal(normalizeFolder("a/../b"), "b");
+  assert.equal(normalizeFolder("..\\secret"), "secret");
+  assert.equal(normalizeFolder("./a/./b/"), "a/b");
+  assert.equal(normalizeFolder(".."), "");
+});
+
 test("export：默认脱敏不含正文/路径/令牌", () => {
   const json = buildExportJson(fakeStore(), { ...DEFAULT_EXPORT_OPTIONS });
   assert.ok(!json.includes("私密正文"));
@@ -509,6 +517,20 @@ test("configureAgent：桥接脚本无法落盘时抛错（F14）", () => {
     const data = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
     assert.equal(data.mcp.sediment, undefined);
     assert.equal(data.mcp.servers?.sediment, undefined);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("configureAgent：客户端配置不是合法 JSON 时给出可读错误", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-bad-json-"));
+  try {
+    const cfgPath = path.join(tmp, "opencode.json");
+    fs.writeFileSync(cfgPath, '{ "mcp": { "servers": ', "utf8");
+    assert.throws(
+      () => configureAgent(fakeSetupPlugin(tmp), openCodeTarget(cfgPath)),
+      (error: unknown) => error instanceof Error && /不是有效 JSON/.test(error.message)
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

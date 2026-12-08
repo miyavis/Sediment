@@ -1,12 +1,19 @@
 import type { Vault } from "obsidian";
 import type { SedimentSettings } from "../types";
 
-/** 去掉路径首尾多余的斜杠，并合并重复斜杠。 */
+/** 归一化目录：统一分隔符，去掉空段与 "."，解析 ".." 但绝不越出库根。 */
 export function normalizeFolder(path: string): string {
-  return path
-    .trim()
-    .replace(/^\/+|\/+$/g, "")
-    .replace(/\/+/g, "/");
+  const segments: string[] = [];
+  for (const part of String(path ?? "").trim().replace(/\\/g, "/").split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      // 已在根时继续 ".." 不产生任何位移，避免"../../escape"逃出库根。
+      segments.pop();
+      continue;
+    }
+    segments.push(part);
+  }
+  return segments.join("/");
 }
 
 /** 插件自身产出的四个目录（日记/复盘/工作日志/备份），归一化后去空。 */

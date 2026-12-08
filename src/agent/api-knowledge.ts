@@ -103,7 +103,12 @@ export const knowledgeMethods: KnowledgeMethods = {
         ? this.inferCategory(title, String(input.content ?? ""), tags)
         : categories[0]) ||
       t("未分类");
-    const sub = normalizeFolder(input.folder ?? "").split("/").filter((part) => part && part !== "." && part !== "..").join("/");
+    // 反斜杠与 . / .. 段一律拒绝：不把越界写法静默改写成别的目录（normalizeFolder 会解析，但这里要明确报错）。
+    const rawSub = String(input.folder ?? "");
+    if (rawSub.includes("\\") || rawSub.split("/").some((part) => part === "." || part === "..")) {
+      throw new ApiError("FORBIDDEN", t("知识笔记目标路径不合法"), 403);
+    }
+    const sub = normalizeFolder(rawSub).split("/").filter((part) => part && part !== "." && part !== "..").join("/");
     const folder = [base, category, sub].filter(Boolean).join("/");
     this.assertPathAllowed(folder ? `${folder}/placeholder.md` : "placeholder.md", "create");
 

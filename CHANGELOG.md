@@ -41,6 +41,10 @@
 - 笔记读取失败不再把字数基线清零，恢复后只统计真实新增
 - 生成周复盘失败给出提示；卸载时停服务失败仍会保存数据
 - 卸载客户端时缺少路径分隔符不再误删父目录
+- 工作模式未知值时按最小权限处理，不再默认开放写入
+- 目录归一化统一反斜杠并解析 `.`/`..` 段，设置值无法越出库根；addKnowledge 仍显式拒绝越界写法
+- 完成 Agent 任务时校验并归一化 resultPath，越界路径与系统目录被拒
+- 客户端配置不是合法 JSON 时给出可操作的修复提示，不再抛裸解析错误
 
 ### 工程
 - 版本同步只替换 package-lock 根包版本，不再按缩进误改依赖版本；同步脚本路径改为相对脚本自身解析
@@ -76,6 +80,10 @@
 - A failed note read no longer resets the word-count baseline; later edits count only real additions.
 - Weekly review generation failures are surfaced; a shutdown that fails to stop the server still saves data.
 - Uninstalling the client no longer removes a parent directory when the path has no separator.
+- An unknown work mode falls back to least privilege instead of granting write access.
+- Folder normalization unifies backslashes and resolves `.`/`..` segments so settings cannot escape the vault root; addKnowledge still rejects out-of-bounds inputs explicitly.
+- Completing an agent task validates and normalizes resultPath, rejecting traversal paths and system folders.
+- A client config that is not valid JSON produces an actionable fix hint instead of a raw parse error.
 
 #### Engineering
 - Version sync only rewrites the root package version in package-lock instead of matching by indentation; sync scripts resolve paths relative to themselves.

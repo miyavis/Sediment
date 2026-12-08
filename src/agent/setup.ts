@@ -107,7 +107,12 @@ function readJson(raw: string): Record<string, unknown> {
   try {
     return JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    return JSON.parse(stripComments(raw)) as Record<string, unknown>;
+    try {
+      return JSON.parse(stripComments(raw)) as Record<string, unknown>;
+    } catch {
+      // 手写 JSONC 的尾逗号、截断写入等都会走到这里：给出可操作提示而不是裸 SyntaxError。
+      throw new Error("客户端配置不是有效 JSON，请先手动修复该文件（常见原因是注释、尾逗号或写入被截断）");
+    }
   }
 }
 

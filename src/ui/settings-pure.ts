@@ -8,7 +8,8 @@ export interface WorkModePermissions {
   delete: boolean;
 }
 
-/** 切换工作模式时同步重置的 5 个权限开关；删除始终关闭。 */
+/** 切换工作模式时同步重置的 5 个权限开关；删除始终关闭。
+ *  未知档位（旧数据或手改配置）按最小权限处理，宁可只读也不越权开放写入。 */
 export function permissionsForWorkMode(mode: WorkMode): WorkModePermissions {
   if (mode === "readonly") {
     return { read: true, create: false, patch: false, overwrite: false, delete: false };
@@ -16,7 +17,10 @@ export function permissionsForWorkMode(mode: WorkMode): WorkModePermissions {
   if (mode === "draft") {
     return { read: true, create: true, patch: false, overwrite: false, delete: false };
   }
-  return { read: true, create: true, patch: true, overwrite: true, delete: false };
+  if (mode === "confirm" || mode === "auto") {
+    return { read: true, create: true, patch: true, overwrite: true, delete: false };
+  }
+  return { read: true, create: false, patch: false, overwrite: false, delete: false };
 }
 
 /** 解析日记文件名格式：只接受 YYYY / MM / DD，空值回退默认格式。 */

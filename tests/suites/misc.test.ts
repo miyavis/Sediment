@@ -206,6 +206,21 @@ test("终审 1：claimAgentTask/completeAgentTask 日记路径过 patch 门禁�
   assert.equal(humanSync, 2, "人用面两次操作都正常同步日记标签");
 });
 
+test("completeAgentTask：resultPath 越界写法被拒，合法路径归一化后记录", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto" });
+  seedAgentMemo(ctx);
+  await assert.rejects(ctx.api.completeAgentTask("m1", "../../etc/passwd.md", true), (error) => {
+    const e = asApiError(error);
+    return e.code === "FORBIDDEN";
+  });
+  await assert.rejects(
+    ctx.api.completeAgentTask("m1", ".obsidian/x.md", true),
+    (error) => asApiError(error).code === "FORBIDDEN"
+  );
+  const done = (await ctx.api.completeAgentTask("m1", "/知识/产出.md", true)) as MemoRecord;
+  assert.equal(done.resultPath, "知识/产出.md", "前导斜杠归一化后记录");
+});
+
 test("claim/completeAgentTask：不存在或非任务速记返回带状态码的 ApiError", async () => {
   const ctx = fakeConfirmPlugin({ agentWorkMode: "auto" });
   await assert.rejects(ctx.api.claimAgentTask("missing"), (error) => {
