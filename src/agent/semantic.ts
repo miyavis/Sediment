@@ -186,6 +186,12 @@ export class SemanticIndex {
     return isPathAllowedByMode(path, this.plugin.store.settings);
   }
 
+  /** 查询期门禁：索引可能在建好后才收紧标签/目录，逐条按当前设置复核。 */
+  private pathAllowed(path: string): boolean {
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    return file != null && this.fileAllowed(file as TFile);
+  }
+
   private async buildOnce(): Promise<void> {
     const vault = this.plugin.app.vault;
     const files = vault.getMarkdownFiles().filter((file) => this.fileAllowed(file));
@@ -372,7 +378,7 @@ export class SemanticIndex {
       const [queryVector] = await client.embed([query.slice(0, 2000)]);
       const scored: Array<{ path: string; score: number }> = [];
       for (const [path, vector] of this.embeddingVectors) {
-        if (!this.isReachable(path)) continue;
+        if (!this.pathAllowed(path)) continue;
         const score = cosineSimilarity(vector, queryVector);
         if (score <= 0) continue;
         scored.push({ path, score });
@@ -408,8 +414,8 @@ export class SemanticIndex {
     // 先算分再截断，最后只为命中的几条读正文；与 embedding 路径口径一致。
     const scored: Array<{ path: string; score: number }> = [];
     for (const [path, documentVector] of this.vectors) {
-      // 索引可能在设置收紧前建成；逐条再过一次门禁，宁可少不可漏。
-      if (!this.isReachable(path)) continue;
+      // 索引可能在设置收紧前建成；逐条按当前门禁复核，宁可少不可漏。
+      if (!this.pathAllowed(path)) continue;
       const score = this.cosine(documentVector, queryVector);
       if (score > 0) scored.push({ path, score });
     }

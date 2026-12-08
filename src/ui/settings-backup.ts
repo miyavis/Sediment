@@ -79,8 +79,11 @@ function renderRecoveryList(ctx: SettingsSectionContext): void {
   const list = containerEl.createDiv({ cls: "sd-feed-list" });
   for (const backup of backups.slice(0, 20)) {
     const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit" });
+    // 备份时间来自文件 mtime（epoch ms）：脏数据不能直接 toISOString（会抛 RangeError）。
+    const savedAt = new Date(backup.savedAt);
+    const stamp = isNaN(savedAt.getTime()) ? "—" : localStamp(savedAt.toISOString());
     row.createSpan({
-      text: `${backup.name} · ${localStamp(new Date(backup.savedAt).toISOString())} · ${(backup.size / 1024).toFixed(1)} KB`,
+      text: `${backup.name} · ${stamp} · ${(backup.size / 1024).toFixed(1)} KB`,
       attr: { title: backup.name },
     });
     const actions = row.createDiv({ cls: "sd-audit-actions" });

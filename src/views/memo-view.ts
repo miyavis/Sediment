@@ -23,6 +23,9 @@ export class MemoView extends ItemView {
   private filterTimer: number | null = null;
   /** 知识区扫描缓存：避免每次 render() 都全库扫描 markdown 文件。key=数量+目录组合，值={files, ts}。 */
   private knowledgeScanCache = new Map<string, { files: TFile[]; ts: number }>();
+  /** 键盘切换页签后整页重建，焦点需回到新的活动页签。 */
+  private focusTabAfterRender = false;
+  private readonly panelId = "sd-memo-panel";
 
   constructor(leaf: WorkspaceLeaf, private plugin: SedimentPlugin) {
     super(leaf);
@@ -84,14 +87,43 @@ export class MemoView extends ItemView {
     root.setAttribute("data-density", this.plugin.store.settings.layoutDensity);
     root.toggleClass("is-reduced-motion", this.plugin.store.settings.reducedMotion);
 
-    const tabs = root.createDiv({ cls: "sd-memo-tabs" });
+    const tabs = root.createDiv({
+      cls: "sd-memo-tabs",
+      attr: { role: "tablist", "aria-label": t("速记页签") },
+    });
+    const tabButtons: HTMLButtonElement[] = [];
+    const tabAttrs = (key: MemoTab) => ({
+      role: "tab",
+      id: `sd-memo-tab-${key}`,
+      "aria-selected": key === this.tab ? "true" : "false",
+      "aria-controls": this.panelId,
+      // roving tabindex：只有当前页签可 Tab 聚焦，其余用方向键移动。
+      tabindex: key === this.tab ? "0" : "-1",
+    });
+    const bindTabKeys = (button: HTMLButtonElement): void => {
+      button.onkeydown = (event: KeyboardEvent) => {
+        const index = tabButtons.indexOf(button);
+        let next = -1;
+        if (event.key === "ArrowRight") next = (index + 1) % tabButtons.length;
+        else if (event.key === "ArrowLeft") next = (index - 1 + tabButtons.length) % tabButtons.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = tabButtons.length - 1;
+        if (next < 0) return;
+        event.preventDefault();
+        // 方向键只移动焦点；回车/空格由原生按钮 click 触发切换。
+        tabButtons[next]?.focus();
+      };
+    };
     const primary = tabs.createEl("button", {
       cls: `sd-memo-tab ${this.tab === "all" ? "is-active" : ""}`,
       text: t("全部"),
-      attr: { role: "tab", "aria-selected": this.tab === "all" ? "true" : "false" },
+      attr: tabAttrs("all"),
     });
+    tabButtons.push(primary);
+    bindTabKeys(primary);
     primary.onclick = () => {
       this.tab = "all";
+      this.focusTabAfterRender = true;
       this.render();
     };
     const more = tabs.createEl("button", {
@@ -116,21 +148,32 @@ export class MemoView extends ItemView {
         const button = secondary.createEl("button", {
           cls: `sd-memo-tab ${key === this.tab ? "is-active" : ""}`,
           text: label,
-          attr: { role: "tab", "aria-selected": key === this.tab ? "true" : "false" },
+          attr: tabAttrs(key),
         });
+        tabButtons.push(button);
+        bindTabKeys(button);
         button.onclick = () => {
           this.tab = key;
           this.showMoreTabs = true;
+          this.focusTabAfterRender = true;
           this.render();
         };
       }
     }
 
-    if (this.tab === "all") this.renderAll(root);
-    else if (this.tab === "review") this.renderReview(root);
-    else if (this.tab === "walk") this.renderWalk(root);
-    else if (this.tab === "tags") this.renderTags(root);
-    else this.renderKnowledge(root);
+    const panel = root.createDiv({
+      cls: "sd-memo-panel",
+      attr: { id: this.panelId, role: "tabpanel", "aria-labelledby": `sd-memo-tab-${this.tab}` },
+    });
+    if (this.tab === "all") this.renderAll(panel);
+    else if (this.tab === "review") this.renderReview(panel);
+    else if (this.tab === "walk") this.renderWalk(panel);
+    else if (this.tab === "tags") this.renderTags(panel);
+    else this.renderKnowledge(panel);
+    if (this.focusTabAfterRender) {
+      this.focusTabAfterRender = false;
+      root.querySelector<HTMLButtonElement>(`[role="tab"][aria-selected="true"]`)?.focus();
+    }
 
     if (scroller) {
       window.requestAnimationFrame(() => {

@@ -252,7 +252,8 @@ export class Tracker {
   /**
    * 抑制窗口结束：按实际 diff 补计窗口内人的编辑。
    * 基准优先取 Agent 写入事件的快照（Agent 的词不计入人类统计）；
-   * Agent 事件未到达（如写入前抛错）时回退冻结的人类基线，人的编辑照常补计。
+   * 窗口内始终没有 modify 事件时，无法区分 Agent 写入与人的编辑，
+   * 以最终内容自比为基准，宁可少计也不把 Agent 内容记到人头上。
    */
   private async settleAgentWindow(path: string): Promise<void> {
     const pending = this.pendingAgent.get(path);
@@ -271,7 +272,8 @@ export class Tracker {
       this.baseline.delete(path);
       return;
     }
-    const base = pending.agentSnap ?? pending.frozen ?? final;
+    // 窗口内没等到任何 modify 事件：Agent 写入与人的编辑无法区分，按最终内容自比，不计分。
+    const base = pending.expectEvent ? final : pending.agentSnap ?? pending.frozen ?? final;
     this.baseline.set(path, final);
     if (!file.path.endsWith(".md") || this.isExcluded(file.path)) return;
     const added = Math.max(0, final.words - base.words);

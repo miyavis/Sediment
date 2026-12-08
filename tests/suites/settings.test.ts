@@ -9,6 +9,17 @@ import {
   validateFolderInput,
 } from "../../src/ui/settings-pure";
 import { WORK_MODES } from "../../src/agent/work-mode";
+import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS } from "../../src/ui/settings-sections";
+
+test("SIMPLE_SECTION_IDS：简洁模式必须包含基础与备份，排除统计口径与检索增强", () => {
+  assert.deepEqual(
+    SETTINGS_SECTIONS.filter((section) => SIMPLE_SECTION_IDS.has(section.id)).map((section) => section.id),
+    ["basics", "agent", "backup", "connection", "clients"],
+    "首屏按声明顺序保留基础、备份与 Agent 接入"
+  );
+  assert.ok(!SIMPLE_SECTION_IDS.has("stats"), "统计权重留在「全部」");
+  assert.ok(!SIMPLE_SECTION_IDS.has("search"), "检索增强留在「全部」");
+});
 
 test("permissionsForWorkMode：只读档只开读取", () => {
   assert.deepEqual(permissionsForWorkMode("readonly"), {

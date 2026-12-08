@@ -2987,6 +2987,12 @@ button.sd-task-open:not(.clickable-icon):hover {
 .sd-hidden-setting { display: none; }
 .sd-settings-container.is-simple .sd-settings-section:not(.is-simple) { display: none; }
 .sd-settings-container.is-simple .setting-item.sd-advanced-setting { display: none; }
+/* 搜索时临时展开所有分区（含高级项），零命中分区整块隐藏，末尾给无结果提示 */
+.sd-settings-container.is-searching .sd-settings-section:not(.is-simple) { display: block; }
+.sd-settings-container.is-searching .setting-item.sd-advanced-setting { display: flex; }
+.sd-hidden-section { display: none !important; }
+.sd-settings-empty { display: none; color: var(--text-muted); padding: 12px 0; }
+.sd-settings-container.has-no-match .sd-settings-empty { display: block; }
 
 /* 地层页的专注采集控件 */
 .sd-strata-focus { display: flex; align-items: center; gap: var(--sd-space-md); flex-wrap: wrap; margin: var(--sd-space-xs) 0 var(--sd-space-md); }

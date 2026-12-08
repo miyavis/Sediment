@@ -13,7 +13,7 @@ import { confirmAction } from "./confirm-modal";
 import type { SedimentPlugin } from "../main";
 import { METRICS, type MetricKey, type SedimentSettings } from "../types";
 import { resolveLocale, setLocale, t, tf } from "../i18n";
-import { SETTINGS_SECTIONS } from "./settings-sections";
+import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS } from "./settings-sections";
 import type { SettingsSectionContext } from "./settings-context";
 import { parseDailyNoteFormat, validateFolderInput } from "./settings-pure";
 import { renderAgentSections } from "./settings-agent";
@@ -133,10 +133,9 @@ export class SedimentSettingTab extends PluginSettingTab {
 
     // 分区 IA 的单一事实源在 settings-sections.ts；这里按声明顺序渲染标题与内容。
     // 简洁模式下非核心分区只隐藏不卸载，切换「全部」时无需重建整页。
-    const SIMPLE_SECTIONS = new Set(["agent", "connection", "clients"]);
     for (const section of SETTINGS_SECTIONS) {
       const sectionEl = containerEl.createDiv({
-        cls: `sd-settings-section${SIMPLE_SECTIONS.has(section.id) ? " is-simple" : ""}`,
+        cls: `sd-settings-section${SIMPLE_SECTION_IDS.has(section.id) ? " is-simple" : ""}`,
       });
       sectionEl.setAttribute("data-section", section.id);
       new Setting(sectionEl).setName(t(section.title)).setHeading();
@@ -162,18 +161,37 @@ export class SedimentSettingTab extends PluginSettingTab {
     if (scrollTop > 0) containerEl.scrollTop = scrollTop;
   }
 
-  /** 按关键词过滤设置项：匹配名称与说明，标题行与搜索框自身不参与过滤。 */
+  /** 按关键词过滤设置项：匹配名称与说明；搜索时临时展开所有分区，零命中分区整块隐藏。 */
   private applySettingsFilter(containerEl: HTMLElement): void {
     const query = this.settingsQuery.trim().toLowerCase();
+    const searching = query.length > 0;
+    containerEl.toggleClass("is-searching", searching);
     for (const el of Array.from(containerEl.querySelectorAll<HTMLElement>(".setting-item"))) {
       if (el.classList.contains("sd-settings-search") || el.classList.contains("setting-item-heading")) continue;
-      if (!query) {
+      if (!searching) {
         el.removeClass("sd-hidden-setting");
         continue;
       }
       const text = el.textContent?.toLowerCase() ?? "";
       el.toggleClass("sd-hidden-setting", !text.includes(query));
     }
+    let matchedSections = 0;
+    for (const section of Array.from(containerEl.querySelectorAll<HTMLElement>(".sd-settings-section"))) {
+      if (!searching) {
+        section.removeClass("sd-hidden-section");
+        continue;
+      }
+      const visible = Array.from(section.querySelectorAll<HTMLElement>(".setting-item")).some(
+        (el) => !el.classList.contains("sd-hidden-setting") && !el.classList.contains("setting-item-heading")
+      );
+      section.toggleClass("sd-hidden-section", !visible);
+      if (visible) matchedSections += 1;
+    }
+    let empty = containerEl.querySelector<HTMLElement>(".sd-settings-empty");
+    if (!empty) {
+      empty = containerEl.createDiv({ cls: "sd-settings-empty", text: t("没有匹配的设置项，换个关键词试试。") });
+    }
+    containerEl.toggleClass("has-no-match", searching && matchedSections === 0);
   }
 
   /** 分区模块的公共上下文：显式传参替代原先的 this 依赖。 */

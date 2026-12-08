@@ -1,27 +1,5 @@
-import type { WorkMode } from "../agent/work-mode";
-
-export interface WorkModePermissions {
-  read: boolean;
-  create: boolean;
-  patch: boolean;
-  overwrite: boolean;
-  delete: boolean;
-}
-
-/** 切换工作模式时同步重置的 5 个权限开关；删除始终关闭。
- *  未知档位（旧数据或手改配置）按最小权限处理，宁可只读也不越权开放写入。 */
-export function permissionsForWorkMode(mode: WorkMode): WorkModePermissions {
-  if (mode === "readonly") {
-    return { read: true, create: false, patch: false, overwrite: false, delete: false };
-  }
-  if (mode === "draft") {
-    return { read: true, create: true, patch: false, overwrite: false, delete: false };
-  }
-  if (mode === "confirm" || mode === "auto") {
-    return { read: true, create: true, patch: true, overwrite: true, delete: false };
-  }
-  return { read: true, create: false, patch: false, overwrite: false, delete: false };
-}
+// 权限档案的单一事实源在 agent/work-mode（访问判定与设置页共用）；这里保留原导入路径。
+export { permissionsForWorkMode, type WorkModePermissions } from "../agent/work-mode";
 
 /** 解析日记文件名格式：只接受 YYYY / MM / DD，空值回退默认格式。 */
 export function parseDailyNoteFormat(value: string): { format: string; unsupported: string[] } {

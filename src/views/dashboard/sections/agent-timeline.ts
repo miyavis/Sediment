@@ -18,6 +18,9 @@ import { toolDisplayName } from "../review-queue";
 
 /** 数据快照恢复已挪至设置页备份分区（低频维护操作不占审核页），见 ui/settings-backup.ts。 */
 
+/** 时间线写入链的展开状态，按视图实例存续（视图销毁即回收）。 */
+const expandedByView = new WeakMap<DashboardView, Set<string>>();
+
 export function renderWorkLogs(view: DashboardView, root: HTMLElement): void {
   const logs = view.plugin.store.data.workLogs.slice(0, 10);
   // 空状态用紧凑卡样式，与工坊审核卡保持一致；有日志时走正常卡片。
@@ -86,8 +89,9 @@ export function renderChangeTimeline(view: DashboardView, root: HTMLElement): vo
 
   const PAGE = 20;
   let shown = PAGE;
-  // 展开状态跨过滤/分页保留，避免每次重绘都收回用户正在看的写入链。
-  const expanded = new Set<string>();
+  // 展开状态挂在视图实例上：过滤/分页甚至整页重绘后都保留用户正在看的写入链。
+  const expanded = expandedByView.get(view) ?? new Set<string>();
+  expandedByView.set(view, expanded);
   const paint = (): void => {
     list.empty();
     const now = new Date();

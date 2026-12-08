@@ -119,6 +119,7 @@ export const EN: Record<string, string> = {
 
   // 速记面板
   "速记": "Memos",
+  "速记页签": "Memo tabs",
   "回顾": "Review",
   "漫步": "Walk",
   "标签": "Tags",
@@ -608,6 +609,7 @@ export const EN: Record<string, string> = {
   "复制失败，请手动选择文本": "Copy failed. Please select the text manually.",
   "搜索设置": "Search settings",
   "按名称或说明过滤，输入即生效。": "Filter by name or description; applies as you type.",
+  "没有匹配的设置项，换个关键词试试。": "No matching settings. Try another keyword.",
   "例如：端口、备份、权重": "e.g. port, backup, weight",
   "Agent 任务": "Agent task",
   "连接与调用状态": "Connection & call status",

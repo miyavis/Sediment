@@ -105,10 +105,15 @@ export function renderClientsSection(ctx: SettingsSectionContext): void {
     })
     .addButton((button) =>
       button.setButtonText(t("复制")).onClick(() => {
-        void navigator.clipboard
-          .writeText(configSnippet(ctx.plugin, selectedSnippetId))
-          .then(() => new Notice(t("配置已复制")))
-          .catch(() => new Notice(t("复制失败，请手动选择文本")));
+        // 生成配置或写剪贴板都可能同步抛错：包住整体，失败时给出可操作的提示。
+        try {
+          void navigator.clipboard
+            .writeText(configSnippet(ctx.plugin, selectedSnippetId))
+            .then(() => new Notice(t("配置已复制")))
+            .catch(() => new Notice(t("复制失败，请手动选择文本")));
+        } catch {
+          new Notice(t("复制失败，请手动选择文本"));
+        }
       })
     );
 }

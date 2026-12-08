@@ -247,6 +247,22 @@ test("H6：revertAgentChange 恢复前按快照路径过 overwrite 门禁", asyn
   });
 });
 
+test("P1-3：回滚空笔记的挂起项目标必须存在，不能按空 before 推成「新建」", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": "" });
+  const held = ctx.api.holdForConfirm(
+    "revert_agent_change",
+    "notes/a.md",
+    "revert_agent_change",
+    { id: "snap-1" },
+    "",
+    "备份正文"
+  ) as HoldResult;
+  pendingIdOf(held);
+  const record = ctx.pendingWrites[0];
+  assert.equal(record.expectAbsent, false, "回滚目标文件已存在，不能要求目标不存在");
+  await ctx.api.assertPendingUnchanged(record);
+});
+
 test("H7：语义检索遵守白名单模式，越权文档不出现在结果与摘要里", async () => {
   const files = [new TFileStub("知识/甲.md"), new TFileStub("私有/乙.md")];
   const texts: Record<string, string> = {

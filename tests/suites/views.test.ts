@@ -159,6 +159,18 @@ test("tracker：Agent 抑制期内人的编辑不被吞，窗口结束按实际 
   assert.equal(h.days[key].edits, 1);
 });
 
+test("P1-5：Agent 写入未收到 modify 事件时，结算不得把 Agent 内容计成人的新增", async () => {
+  const h = trackerHarness({ "notes/a.md": "hello world" }); // 基线 2 词
+  await h.tracker.start();
+  const key = dateKey(new Date(h.clock.now()));
+
+  h.tracker.markAgentWrite("notes/a.md");
+  h.contents.set("notes/a.md", "hello world agent added three"); // Agent 写到 5 词，但事件未到达
+  await h.advance(10_000); // 窗口结束直接结算
+  assert.equal(h.days[key]?.wordsAdded ?? 0, 0, "Agent 的 3 词不得记到人头上");
+  assert.equal(h.days[key]?.edits ?? 0, 0);
+});
+
 test("tracker：窗口过期后的 modify 走 settle 即返回，不回退基线不重复计分", async () => {
   const clock = fakeClock(new Date(2026, 10, 20, 9, 0, 0).getTime());
   const h = trackerHarness({ "notes/a.md": "hello world" }, clock); // 基线 2 词

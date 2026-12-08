@@ -92,3 +92,12 @@ export function settingsSection(id: string): SettingsSection {
   if (!section) throw new Error(`未知设置分区：${id}`);
   return section;
 }
+
+/** 简洁模式展示的分区：首屏保留基础、备份与 Agent 审计核心；统计权重与检索增强留在「全部」。 */
+export const SIMPLE_SECTION_IDS: ReadonlySet<string> = new Set([
+  "basics",
+  "agent",
+  "backup",
+  "connection",
+  "clients",
+]);

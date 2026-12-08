@@ -49,7 +49,7 @@ export class McpUninstallModal extends Modal {
     }
 
     if (state.clients.every((client) => !client.configured) && !state.bridgeExists) {
-      list.createDiv({ cls: "kp-empty", text: t("没有发现已接入的 MCP 配置或桥接脚本。") });
+      list.createDiv({ cls: "sd-empty", text: t("没有发现已接入的 MCP 配置或桥接脚本。") });
     }
 
     const actions = contentEl.createDiv({ cls: "sd-uninstall-actions" });

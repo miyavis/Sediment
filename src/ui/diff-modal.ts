@@ -24,8 +24,10 @@ const MAX_RENDER_LINES = 2_000;
 
 export interface DiffResult {
   lines: DiffLine[];
-  /** 内容过大，已降级为「整段删除 + 整段新增」 */
+  /** 是否做了显示裁剪（省略未变更行）；仅影响渲染行数，不代表差异算错。 */
   truncated: boolean;
+  /** 差异过大，已降级为「整段删除 + 整段新增」；与纯裁剪区分，避免误报整段变更。 */
+  degraded: boolean;
 }
 
 /** 基于 LCS 的逐行差异；先裁掉公共前后缀，超大内容再线性降级。 */
@@ -54,9 +56,11 @@ export function computeDiffResult(before: string, after: string): DiffResult {
   const n = oldMid.length;
   const m = newMid.length;
   let truncated = false;
+  let degraded = false;
 
   if (n * m > MAX_DIFF_CELLS || n > MAX_DIFF_DIMENSION || m > MAX_DIFF_DIMENSION) {
     truncated = true;
+    degraded = true;
     for (let i = 0; i < n; i += 1) {
       lines.push({ type: "remove", oldLine: oldMid[i], oldIndex: prefix + i + 1 });
     }
@@ -130,7 +134,7 @@ export function computeDiffResult(before: string, after: string): DiffResult {
       if (keepEnd < lines.length) {
         clipped.push({ type: "omit", text: tf("省略后 {n} 行未变更内容", { n: lines.length - keepEnd }) });
       }
-      return { lines: clipped, truncated: true };
+      return { lines: clipped, truncated: true, degraded };
     }
   }
   // 没有变更行但内容极长（理论上 prefix 覆盖全文件）：只保留首末各 CONTEXT_LINES 行。
@@ -138,9 +142,9 @@ export function computeDiffResult(before: string, after: string): DiffResult {
     const clipped = lines.slice(0, CONTEXT_LINES);
     clipped.push({ type: "omit", text: tf("省略中间 {n} 行", { n: lines.length - CONTEXT_LINES * 2 }) });
     clipped.push(...lines.slice(lines.length - CONTEXT_LINES));
-    return { lines: clipped, truncated: true };
+    return { lines: clipped, truncated: true, degraded };
   }
-  return { lines, truncated };
+  return { lines, truncated, degraded };
 }
 
 export function computeDiff(before: string, after: string): DiffLine[] {
@@ -196,7 +200,7 @@ export class DiffModal extends Modal {
     const removed = this.diff.lines.filter((line) => line.type === "remove").length;
     meta.createSpan({ text: tf("+{n} 行", { n: added }) });
     meta.createSpan({ text: tf("-{n} 行", { n: removed }) });
-    if (this.diff.truncated) {
+    if (this.diff.degraded) {
       meta.createSpan({ cls: "sd-diff-truncated", text: t("差异过大，已按整段变更展示") });
     }
     this.renderProvenance(contentEl);

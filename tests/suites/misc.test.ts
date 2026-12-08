@@ -843,6 +843,35 @@ test("SemanticIndex：禁止标签的笔记不进语义索引（F7）", async ()
   void fileStore;
 });
 
+test("P1-4：索引建好后新增禁止标签，查询结果立即排除该笔记", async () => {
+  const files: Record<string, string> = { "secret.md": "apple secret", "ok.md": "apple normal" };
+  const fileTags: Record<string, string[]> = {};
+  const vault = {
+    getMarkdownFiles: () => Object.keys(files).map((p) => ({ path: p, basename: p })),
+    getAbstractFileByPath: (p: string) => (files[p] !== undefined ? { path: p, basename: p } : null),
+    cachedRead: async (f: { path: string }) => files[f.path] ?? "",
+  };
+  const plugin = {
+    store: { settings: settings({ deniedTags: "" }), logDiagnostic: () => {} },
+    app: {
+      vault,
+      metadataCache: {
+        getFileCache: (f: { path: string }) =>
+          fileTags[f.path] ? { tags: fileTags[f.path].map((tag) => ({ tag })), frontmatter: {} } : undefined,
+      },
+    },
+  } as never;
+  const index = new SemanticIndex(plugin, fakeEmbed);
+  const open = await index.search("apple");
+  assert.equal(open.some((h) => h.path === "secret.md"), true, "建索引时未设禁止标签");
+
+  fileTags["secret.md"] = ["#secret"];
+  (plugin as any).store.settings.deniedTags = "secret";
+  const results = await index.search("apple");
+  assert.equal(results.some((h) => h.path === "secret.md"), false, "新增禁止标签后查询必须排除");
+  assert.equal(results.some((h) => h.path === "ok.md"), true);
+});
+
 test("默认目录：日记 / 复盘 / 工作日志 / 知识 / 备份全部位于 Sediment/ 下", () => {
   assert.deepEqual(
     {

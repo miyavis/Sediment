@@ -70,7 +70,8 @@ import { reconcilePendingWrites, markStaleByPaths } from "../../src/agent/reconc
 import { SemanticIndex, tokenizeSemanticText } from "../../src/agent/semantic";
 import { AgentServer, sanitizeServerError, tokensMatch } from "../../src/agent/server";
 import { idempotencyKey, redactAuditPath, redactSecrets } from "../../src/agent/security";
-import { computeDiff } from "../../src/ui/diff-modal";
+import { computeDiff, computeDiffResult } from "../../src/ui/diff-modal";
+import { corruptFields, normalizeSettings } from "../../src/data/store-sanitize";
 import { barChart, escapeAttr, goalRing, mean, multiLine, referenceLines, ring, sparkline } from "../../src/utils/charts";
 import { aggregateStrata, listMonths, recentStrataRange } from "../../src/utils/strata";
 import { logError } from "../../src/utils/log-error";
@@ -288,6 +289,26 @@ test("access：大小写不敏感（Windows NTFS 与校验口径一致）", () =
 test("access：isOperationAllowed 按设置判定", () => {
   assert.equal(isOperationAllowed("read", accessSettings), true);
   assert.equal(isOperationAllowed("patch", accessSettings), false);
+});
+
+test("access：未知 work mode 即使写入开关为 true 也按只读执行", () => {
+  const s = {
+    ...accessSettings,
+    agentWorkMode: "yolo" as never,
+    agentAllowCreate: true,
+    agentAllowPatch: true,
+    agentAllowOverwrite: true,
+  };
+  assert.equal(isOperationAllowed("read", s), true, "未知模式至少保留读取");
+  assert.equal(isOperationAllowed("create", s), false);
+  assert.equal(isOperationAllowed("patch", s), false);
+  assert.equal(isOperationAllowed("overwrite", s), false);
+});
+
+test("normalizeSettings：未知工作模式回落只读，加载后不能越权写入", () => {
+  const normalized = normalizeSettings({ agentWorkMode: "yolo", agentAllowPatch: true });
+  assert.equal(normalized.agentWorkMode, "readonly");
+  assert.equal(isOperationAllowed("patch", normalized), false);
 });
 
 test("access：allowlist 模式只放行白名单目录", () => {
@@ -1320,6 +1341,28 @@ test("Store.load：结构性损坏保留恢复副本并阻塞写入", async () =
   assert.deepEqual(store.data.memos, []);
 });
 
+test("corruptFields：writeDecisions 类型损坏必须被识别", () => {
+  assert.deepEqual(corruptFields({ writeDecisions: "x" as never }), ["writeDecisions"]);
+});
+
+test("Store.load：writeDecisions 损坏同样阻塞写入并保留恢复副本", async () => {
+  const raw = { version: 1, writeDecisions: "x" };
+  const { vault, written } = fakeVault();
+  const { plugin, saved } = fakePluginWith(vault, raw);
+  const store = new Store(plugin);
+
+  await store.load();
+  await store.save();
+
+  assert.match(store.migrationWarning ?? "", /数据结构损坏/);
+  assert.match(store.migrationWarning ?? "", /writeDecisions/);
+  assert.equal(store.isPersistenceBlocked, true);
+  assert.equal(saved.length, 0);
+  const copy = written.find(([p]) => p === store.recoveryCopyPath);
+  assert.ok(copy);
+  assert.deepEqual(JSON.parse(copy[1]), raw);
+});
+
 test("Store.load：pendingWrites 损坏同样阻塞写入并保留恢复副本", async () => {
   const raw = { version: 1, pendingWrites: "x" };
   const { vault, written } = fakeVault();
@@ -1761,6 +1804,23 @@ test("computeDiff：逐行标记新增与删除，未变化行保留", () => {
   assert.equal(lines.filter((line) => line.type === "add").length, 2);
   assert.equal(lines.find((line) => line.type === "remove")?.oldLine, "b");
   assert.ok(lines.some((line) => line.type === "add" && line.newLine === "d"));
+});
+
+test("computeDiffResult：仅裁剪未变更行时不应标记为差异降级", () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `line${i}`);
+  const after = [...lines];
+  after[99] = "changed";
+  const result = computeDiffResult(lines.join("\n"), after.join("\n"));
+  assert.ok(result.lines.some((line) => line.type === "omit"), "应折叠未变更的长前缀");
+  assert.equal(result.degraded, false, "裁剪只是显示优化，不应误报整段变更");
+});
+
+test("computeDiffResult：超大差异降级为整段替换并标记 degraded", () => {
+  const huge = Array.from({ length: 20_001 }, (_, i) => `a${i}`).join("\n");
+  const result = computeDiffResult(huge, "tiny");
+  assert.equal(result.degraded, true);
+  assert.ok(result.lines.some((line) => line.type === "remove"));
+  assert.ok(result.lines.some((line) => line.type === "add"));
 });
 
 test("新客户端：agentCandidates 包含 Claude Code / Codex / Hermes / VS Code 四种格式", () => {

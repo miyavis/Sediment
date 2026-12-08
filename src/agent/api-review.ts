@@ -53,8 +53,10 @@ export const reviewMethods: ReviewMethods = {
       "claim_agent_task", "complete_agent_task", "agent_task_claim", "agent_task_complete",
     ]);
     const isEntry = ENTRY_KINDS.has(kind);
-    // 条目式写入没有全文 before，不能拿空串哈希冒充「内容校验」。
-    const expectAbsent = meta.expectAbsent ?? (before === "" && !isEntry);
+    // 条目式写入没有全文 before，不能拿空串哈希冒充「内容校验」；
+    // 回滚类写入的目标是已存在的笔记（哪怕当前内容为空），不能推成「要求目标不存在」。
+    const isRevert = kind === "revert_agent_change";
+    const expectAbsent = meta.expectAbsent ?? (before === "" && !isEntry && !isRevert);
     const beforeHash = isEntry ? undefined : contentHash(before);
     // 先把调用标记为挂起，再加待审项：addPendingWrite 会触发界面软刷新，
     // 顺序反了会让尚未 held 的调用短暂出现在「变更审查」。

@@ -1,5 +1,7 @@
 /** Agent 访问策略的纯规则：判定路径/操作是否允许，不依赖 Obsidian 或插件状态。 */
 
+import { permissionsForWorkMode, type WorkMode } from "./work-mode";
+
 export type AgentOperation = "read" | "create" | "patch" | "overwrite" | "delete";
 
 /** 访问判定所需的最小设置子集（便于单测构造）。 */
@@ -13,6 +15,8 @@ export interface AccessSettings {
   agentAllowPatch: boolean;
   agentAllowOverwrite: boolean;
   agentAllowDelete: boolean;
+  /** 工作模式（可选）：存在时权限开关还要与该模式档案取交集；未知档位按只读。 */
+  agentWorkMode?: string;
 }
 
 export function splitList(value: string): string[] {
@@ -39,20 +43,24 @@ export function isPathDenied(path: string, deniedFolders: string): boolean {
   return splitList(deniedFolders).some((folder) => matchesFolder(path, folder));
 }
 
-/** 操作是否被工作模式允许。 */
+/** 操作是否被允许：权限开关与工作模式档案取交集；未声明模式时只看开关。 */
 export function isOperationAllowed(operation: AgentOperation, settings: AccessSettings): boolean {
-  switch (operation) {
-    case "read":
-      return settings.agentAllowRead;
-    case "create":
-      return settings.agentAllowCreate;
-    case "patch":
-      return settings.agentAllowPatch;
-    case "overwrite":
-      return settings.agentAllowOverwrite;
-    case "delete":
-      return settings.agentAllowDelete;
-  }
+  const explicit = (() => {
+    switch (operation) {
+      case "read":
+        return settings.agentAllowRead;
+      case "create":
+        return settings.agentAllowCreate;
+      case "patch":
+        return settings.agentAllowPatch;
+      case "overwrite":
+        return settings.agentAllowOverwrite;
+      case "delete":
+        return settings.agentAllowDelete;
+    }
+  })();
+  if (settings.agentWorkMode === undefined) return explicit;
+  return explicit && permissionsForWorkMode(settings.agentWorkMode as WorkMode)[operation];
 }
 
 /**

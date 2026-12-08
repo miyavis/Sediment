@@ -17,6 +17,7 @@ import {
   type WriteDecisionRecord,
 } from "../types";
 import { rebuildAgentUsage, sanitizeAgentUsage } from "./agent-usage";
+import { WORK_MODES } from "../agent/work-mode";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -135,7 +136,7 @@ export function trimDiagnostics(records: DiagnosticRecord[], cap = DIAGNOSTICS_C
 /** 字段存在但类型/形状异常视为结构损坏；缺失或 null 走默认值补齐，不算损坏。 */
 export function corruptFields(loaded: Partial<SedimentData>): string[] {
   const recordKeys = ["days", "reviewedChanges", "editSessions", "settings", "pomodoro"] as const;
-  const arrayKeys = ["memos", "workLogs", "toolCalls", "snapshots", "diagnostics", "focusSessions", "pendingWrites"] as const;
+  const arrayKeys = ["memos", "workLogs", "toolCalls", "snapshots", "diagnostics", "focusSessions", "pendingWrites", "writeDecisions"] as const;
   const corrupt: string[] = [];
   for (const key of recordKeys) {
     const value = loaded[key];
@@ -177,6 +178,10 @@ export function normalizeSettings(raw: unknown): SedimentSettings {
     } else if (typeof fallback === "boolean") {
       if (typeof value === "boolean") (next[key] as boolean) = value;
     }
+  }
+  // 工作模式决定权限下限：未知档位一律回落只读，避免手改配置越权写入。
+  if (!(WORK_MODES as readonly string[]).includes(next.agentWorkMode)) {
+    next.agentWorkMode = "readonly";
   }
   return next;
 }

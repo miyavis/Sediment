@@ -224,6 +224,8 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
         .onChange((value) => {
           settings.deniedTags = value;
           save();
+          // 索引在收紧标签前可能已建好：失效重建，避免禁访笔记残留在向量里。
+          ctx.plugin.semantic.invalidate();
         })
     );
 }
