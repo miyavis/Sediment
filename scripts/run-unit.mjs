@@ -28,5 +28,13 @@ Module._load = function (request, parent, isMain) {
 };
 
 // 加载打包后的测试文件，node:test 会自动执行注册的用例并输出结果。
+// 束加载失败要给出清晰诊断；加载器用完即还原，避免影响后续 require。
 const require = Module.createRequire(import.meta.url);
-require(outfile);
+try {
+  require(outfile);
+} catch (error) {
+  console.error("单测束加载失败：", error);
+  process.exitCode = 1;
+} finally {
+  Module._load = origLoad;
+}

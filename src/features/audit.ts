@@ -23,6 +23,7 @@ export function listBackupsMap(plugin: SedimentPlugin, paths: string[]): Map<str
   const wanted = new Set(paths);
   for (const snapshot of plugin.store.data.snapshots ?? []) {
     if (!wanted.has(snapshot.path)) continue;
+    if (!isValidBackupName(snapshot.id)) continue;
     const file = `${directory}/${snapshot.id}`;
     if (!fileExists(file)) continue;
     map.get(snapshot.path)?.push({ name: snapshot.id, mtimeMs: fileMtimeMs(file).mtimeMs });
@@ -91,12 +92,17 @@ export async function restoreBackup(
   if (!isValidBackupName(name)) {
     throw new Error(`非法快照文件名：${name}`);
   }
-  const directory = backupDirectory(plugin.app.vault);
-  // 快照文件可能已被保留策略清理；此时绝不能把笔记覆盖成空内容。
-  if (!directory || !fileExists(`${directory}/${name}`)) {
-    throw new Error(`快照文件不存在或已被清理：${name}`);
+  // 快照文件可能已被保留策略清理，或列举后到读取之间被删除；
+  // 此时绝不能把笔记覆盖成空内容，必须按读取结果失败中止。
+  const snapshot = readBackupResult(plugin, name);
+  if (!snapshot.ok) {
+    throw new Error(
+      snapshot.reason === "read-failed"
+        ? `快照文件读取失败，已中止恢复：${name}`
+        : `快照文件不存在或已被清理：${name}`
+    );
   }
-  const content = readBackup(plugin, name);
+  const content = snapshot.content;
   const before = await plugin.app.vault.read(file);
   // 恢复本身也必须可再撤销：先保存当前内容，且清理时不得删掉正在恢复的源快照。
   const api = (plugin as SedimentPlugin & {
@@ -107,7 +113,8 @@ export async function restoreBackup(
     agent: meta.agent ?? "user",
   }, name);
   await plugin.app.vault.process(file, () => content);
-  plugin.store?.recordWriteDecision?.(
+  // 不可逆恢复必须留下审批决定：审计记录不可静默缺失。
+  plugin.store.recordWriteDecision(
     {
       id: `restore:${name}:${Date.now()}`,
       tool: meta.tool ?? "restore_snapshot",

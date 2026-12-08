@@ -164,7 +164,7 @@ async function applyPlan(
       .filter((file) => file.path.startsWith(`${item.from}/`))
       .sort((a, b) => a.path.localeCompare(b.path));
     if (files.length === 0) {
-      (settings as unknown as Record<string, string>)[item.key] = item.to;
+      settings[item.key] = item.to;
       outcome.migrated.push(item);
       await cleanupEmptySource(vault, item.from);
       continue;
@@ -212,24 +212,30 @@ async function applyPlan(
       }
     }
     if (failure) {
-      let rollbackFailed = false;
+      const stranded: string[] = [];
       for (const move of [...done].reverse()) {
         try {
           await fileManager.renameFile(move.file, move.fromPath);
         } catch {
-          rollbackFailed = true;
+          // 回滚失败的文件滞留在新目录：记下路径，随失败原因一起告知用户。
+          stranded.push(move.toPath);
         }
       }
       outcome.failed.push({
         ...item,
-        reason: rollbackFailed
-          ? tf("移动失败：{error}；部分文件回滚失败，请手动检查", { error: failure })
-          : tf("移动失败：{error}", { error: failure }),
+        reason:
+          stranded.length > 0
+            ? tf("移动失败：{error}；{n} 个文件未能回滚，请手动检查：{files}", {
+                error: failure,
+                n: stranded.length,
+                files: stranded.join(", "),
+              })
+            : tf("移动失败：{error}", { error: failure }),
       });
       continue;
     }
 
-    (settings as unknown as Record<string, string>)[item.key] = item.to;
+    settings[item.key] = item.to;
     outcome.migrated.push(item);
     outcome.movedFiles += done.length;
     await cleanupEmptySource(vault, item.from);

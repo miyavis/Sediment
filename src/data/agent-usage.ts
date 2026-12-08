@@ -103,10 +103,10 @@ function pruneAgentKeys(usage: AgentUsageMap, keepAgent: string): void {
     });
   while (keys.length > MAX_AGENT_KEYS && removable.length > 0) {
     const victim = removable.shift();
-    if (victim !== undefined) {
-      delete usage[victim];
-      keys.pop();
-    }
+    if (victim === undefined) break;
+    delete usage[victim];
+    const index = keys.indexOf(victim);
+    if (index >= 0) keys.splice(index, 1);
   }
 }
 

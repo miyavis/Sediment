@@ -117,7 +117,7 @@ function openSedimentSettings(view: DashboardView): void {
   const setting = (view.plugin.app as unknown as {
     setting?: { open(): void; openTabById(id: string): void };
   }).setting;
-  if (!setting) {
+  if (!setting || typeof setting.open !== "function" || typeof setting.openTabById !== "function") {
     new Notice(t("请打开 设置 → 第三方插件 → Sediment"));
     return;
   }
@@ -190,19 +190,23 @@ export function renderTodayCard(view: DashboardView, root: HTMLElement): void {
   const head = card.createDiv({ cls: "sd-today-head" });
   head.createDiv({ cls: "sd-today-title", text: t("今天") });
   head.createDiv({ cls: "sd-pill", text: tf("今日 Agent {n} 次", { n: calls }) });
-  const goalLabel = t("闭环进度：采纳 {ok} / 待处理 {total}").replace("{ok}", String(handled)).replace("{total}", String(total));
+  const goalLabel = tf("闭环进度：采纳 {ok} / 待处理 {total}", { ok: handled, total });
   const goalRing = head.createDiv({ cls: "sd-goal-ring", attr: { title: goalLabel, "aria-label": goalLabel } });
   appendSvg(goalRing, goalRingSvg(handled, Math.max(1, total), goalLabel));
   head.createEl("button", { cls: "sd-share-today", text: t("战报图片") }).onclick = () => {
-    exportTodayReport({
-      date: today,
-      contribution: day.contribution,
-      words: day.wordsAdded,
-      streak,
-      longest: view.longestStreak(),
-      memos: (data.memos ?? []).filter((memo) => memo.date === today).length,
-      agentCalls: calls,
-    });
+    try {
+      exportTodayReport({
+        date: today,
+        contribution: day.contribution,
+        words: day.wordsAdded,
+        streak,
+        longest: view.longestStreak(),
+        memos: (data.memos ?? []).filter((memo) => memo.date === today).length,
+        agentCalls: calls,
+      });
+    } catch (error) {
+      new Notice(`${t("导出失败")}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
   const row = card.createDiv({ cls: "sd-today-row" });
   row.createSpan({
@@ -273,7 +277,7 @@ export function renderTodayAgent(view: DashboardView, root: HTMLElement): void {
   card.createDiv({ cls: "sd-card-title", text: t("今日 Agent 动态") });
   const today = dateKey(new Date());
   const calls = view.plugin.store.data.toolCalls.filter((call) => isSameLocalDay(call.time, today));
-  const logs = view.plugin.store.data.workLogs.filter((log) => log.date === today);
+  const logs = (view.plugin.store.data.workLogs ?? []).filter((log) => log.date === today);
   if (calls.length === 0 && logs.length === 0) {
     card.createDiv({ cls: "sd-empty", text: t("今天还没有智能体活动。") });
     return;

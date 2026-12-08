@@ -128,6 +128,9 @@ export class FileBridge {
     if (this.timer !== null) window.clearInterval(this.timer);
     this.timer = null;
     this.stopped = true;
+    // 停止前把已产生的决策再冲一次：卸载/关闭窗口时轮询不会再来，
+    // 未落盘的决策文件会丢失（审计记录仍在 writeDecisions，但提案方收不到回执）。
+    void this.flushNow();
     this.failedIds.clear();
   }
 

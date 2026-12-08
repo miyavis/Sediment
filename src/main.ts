@@ -228,6 +228,9 @@ export class SedimentPlugin extends Plugin {
               ? `${base} · ${tf("跳过 {n} 篇读取失败的笔记", { n: result.skipped })}`
               : base
           );
+        }).catch((error) => {
+          console.error("Sediment: 重建历史失败", error);
+          new Notice(tf("重建历史失败：{error}", { error: error instanceof Error ? error.message : String(error) }));
         }),
     });
     this.addCommand({
@@ -284,7 +287,8 @@ export class SedimentPlugin extends Plugin {
     this.pomodoro?.shutdown();
     this.fileBridge?.stop();
     // Plugin.onunload 约定 void；异步收尾放到独立方法，按顺序关 HTTP 再冲刷保存。
-    void this.shutdown();
+    // 显式接住拒绝：卸载阶段没有调用方，未处理的 rejection 既查不到也救不回数据。
+    void this.shutdown().catch((error) => console.error("Sediment: 卸载收尾失败", error));
   }
 
   private async shutdown(): Promise<void> {

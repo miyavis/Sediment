@@ -238,7 +238,9 @@ export function configSnippet(plugin: SedimentPlugin, id = "opencode"): string {
 export function configureAgent(plugin: SedimentPlugin, target: AgentTarget): void {
   const bridge = resolveBridgePath(plugin, target);
   if (!bridge) throw new Error("找不到 mcp-server/index.mjs，无法配置");
-  const raw = readTextFile(target.configPath, "utf8");
+  // 客户端刚安装/从未写过配置时文件不存在：按空配置处理，而不是把 ENOENT 抛给用户。
+  const configExists = fileExists(target.configPath);
+  const raw = configExists ? readTextFile(target.configPath, "utf8") : "";
 
   // TOML / YAML：走格式适配层，只替换目标条目。
   if (target.format === "toml" || target.format === "yaml") {
@@ -248,8 +250,10 @@ export function configureAgent(plugin: SedimentPlugin, target: AgentTarget): voi
     const updated = target.format === "toml"
       ? upsertTomlServer(raw, "sediment", mcpEntry)
       : upsertYamlServer(raw, "sediment", mcpEntry);
-    writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
-    restrictFilePermissions(`${target.configPath}.bak`);
+    if (configExists) {
+      writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
+      restrictFilePermissions(`${target.configPath}.bak`);
+    }
     writeTextFileAtomic(target.configPath, updated, "utf8");
     restrictFilePermissions(target.configPath);
     // 回读校验：确认 sediment 条目确实写入（3.5）。
@@ -259,7 +263,7 @@ export function configureAgent(plugin: SedimentPlugin, target: AgentTarget): voi
     return;
   }
 
-  const data = readJson(raw);
+  const data = raw.trim() ? readJson(raw) : {};
   if (target.rootKey === "mcp") {
     const layout = detectOpenCodeLayout(data);
     const mcp = (data.mcp ?? {}) as Record<string, unknown>;
@@ -283,12 +287,19 @@ export function configureAgent(plugin: SedimentPlugin, target: AgentTarget): voi
     root.sediment = buildEntry(plugin, target, bridge);
     data[target.rootKey] = root;
   }
-  writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
-  restrictFilePermissions(`${target.configPath}.bak`);
+  if (configExists) {
+    writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
+    restrictFilePermissions(`${target.configPath}.bak`);
+  }
   writeTextFileAtomic(target.configPath, JSON.stringify(data, null, 2), "utf8");
   restrictFilePermissions(target.configPath);
   // 回读校验：JSON 可解析且 sediment 条目存在（3.5）。
-  const written = JSON.parse(readTextFile(target.configPath, "utf8")) as Record<string, unknown>;
+  let written: Record<string, unknown>;
+  try {
+    written = JSON.parse(readTextFile(target.configPath, "utf8")) as Record<string, unknown>;
+  } catch {
+    throw new Error("配置写入校验失败：回读内容不是有效 JSON");
+  }
   const root = (written[target.rootKey] ?? {}) as Record<string, unknown>;
   if (!root.sediment && !(root.servers && (root.servers as Record<string, unknown>).sediment)) {
     throw new Error("配置写入校验失败：未找到 sediment 条目");

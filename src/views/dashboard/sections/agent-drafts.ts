@@ -57,7 +57,11 @@ export function renderDrafts(view: DashboardView, root: HTMLElement): void {
           .catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
       });
     };
-    actions.createEl("button", { text: t("合并到关联笔记") }).onclick = () => void mergeDraft(view, file);
+    actions.createEl("button", { text: t("合并到关联笔记") }).onclick = () => {
+      void mergeDraft(view, file).catch((error) =>
+        new Notice(error instanceof Error ? error.message : t("操作失败"))
+      );
+    };
     actions.createEl("button", { text: t("驳回删除") }).onclick = () => {
       void confirmAction(
         view.plugin.app,
@@ -92,7 +96,15 @@ export async function mergeDraft(view: DashboardView, file: TFile): Promise<void
   const source = await view.plugin.app.vault.read(file);
   const body = source.replace(/^---[\s\S]*?---\s*/, "");
   await view.plugin.app.vault.process(target, (data) => `${data.trimEnd()}\n\n${body.trim()}\n`);
-  await view.plugin.app.fileManager.trashFile(file);
+  try {
+    await view.plugin.app.fileManager.trashFile(file);
+  } catch (error) {
+    // 正文已追加成功；草稿没删掉只提示手动处理，不重试追加（否则内容会重复）。
+    console.error("[sediment] 合并草稿后移入回收站失败", error);
+    new Notice(tf("已合并到 {name}，但草稿未能移入回收站，请手动删除以免重复合并", { name: target.basename }));
+    view.render();
+    return;
+  }
   new Notice(tf("已合并到 {name}", { name: target.basename }));
   view.render();
 }

@@ -13,6 +13,8 @@ interface DiffLine {
 
 /** DP 单元格上限：超过后改用线性降级结果，避免审批弹窗冻结或 OOM。 */
 const MAX_DIFF_CELLS = 2_000_000;
+/** 单边行数上限：n×m 合法但一边极长（如 200 万行 vs 1 行）时 DP 仍会吃满内存。 */
+const MAX_DIFF_DIMENSION = 20_000;
 
 export interface DiffResult {
   lines: DiffLine[];
@@ -47,7 +49,7 @@ export function computeDiffResult(before: string, after: string): DiffResult {
   const m = newMid.length;
   let truncated = false;
 
-  if (n * m > MAX_DIFF_CELLS) {
+  if (n * m > MAX_DIFF_CELLS || n > MAX_DIFF_DIMENSION || m > MAX_DIFF_DIMENSION) {
     truncated = true;
     for (let i = 0; i < n; i += 1) {
       lines.push({ type: "remove", oldLine: oldMid[i], oldIndex: prefix + i + 1 });

@@ -302,5 +302,11 @@ export function renderReview(view: DashboardView, root: HTMLElement): void {
       .catch(() => new Notice(t("复制失败，请手动选择文本")));
   };
   const preview = card.createDiv({ cls: "sd-review-preview" });
-  void MarkdownRenderer.render(view.plugin.app, markdown, preview, "", view);
+  void MarkdownRenderer.render(view.plugin.app, markdown, preview, "", view).catch((error) => {
+    // 渲染失败时留白会让人以为没有复盘：给出可见错误。
+    preview.createDiv({
+      cls: "sd-empty",
+      text: `${t("复盘渲染失败")}：${error instanceof Error ? error.message : String(error)}`,
+    });
+  });
 }

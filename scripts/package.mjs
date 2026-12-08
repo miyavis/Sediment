@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +14,13 @@ const files = [
   ["styles.css", "styles.css"],
   ["mcp-server/index.mjs", "mcp-server/index.mjs"],
 ];
+// 打包只搬运构建产物：单独运行 npm run package 时必须先有 main.js，否则给出可操作的提示。
+for (const [from] of files) {
+  if (!existsSync(path.join(root, from))) {
+    console.error(`缺少 ${from}：请先运行 npm run build（打包只是搬运构建产物）`);
+    process.exit(1);
+  }
+}
 for (const [from, to] of files) {
   copyFileSync(path.join(root, from), path.join(out, to));
 }

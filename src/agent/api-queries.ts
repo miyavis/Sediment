@@ -134,8 +134,10 @@ export const queryMethods: QueryMethods = {
     const base = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
     for (const file of this.vault.getMarkdownFiles()) {
       if (!base || !file.path.startsWith(`${base}/`)) continue;
-      const parts = file.path.split("/");
-      const category = parts.length > 1 ? parts[1] : "未分类";
+      // 分类 = 知识目录下的第一层子目录；knowledgeFolder 可能本身是多级路径，不能取 parts[1]。
+      const relative = file.path.slice(base.length + 1);
+      const slash = relative.indexOf("/");
+      const category = slash > 0 ? relative.slice(0, slash) : "未分类";
       counts[category] = (counts[category] ?? 0) + 1;
     }
     const all = [...new Set([...this.categories(), ...Object.keys(counts)])];

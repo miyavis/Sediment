@@ -40,3 +40,36 @@ export function parsePort(value: string): number | null {
   const port = Number(value);
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
 }
+
+export interface FolderInputResult {
+  ok: boolean;
+  /** 校验通过后的归一化值（列表按 ", " 连接，去掉空项与结尾斜杠）。 */
+  value: string;
+  /** 首个不合法片段，供提示使用。 */
+  invalid?: string;
+}
+
+/** 校验目录输入：拒绝绝对路径、反斜杠、控制字符与 "."/".." 段。
+ *  目录会进入路径匹配与建目录逻辑，输入层先挡掉越界写法；列表按逗号拆分。 */
+export function validateFolderInput(value: string, list: boolean): FolderInputResult {
+  const parts = list ? value.split(/[,，]/) : [value];
+  const items: string[] = [];
+  for (const part of parts) {
+    const item = part.trim().replace(/\/+$/, "");
+    if (!item) continue;
+    // 控制字符逐码点判断，避免 no-control-regex 规则与晦涩的转义写法。
+    const hasControl = [...item].some((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code < 0x20 || code === 0x7f;
+    });
+    const invalid =
+      hasControl ||
+      item.includes("\\") ||
+      item.startsWith("/") ||
+      /^[A-Za-z]:/.test(item) ||
+      item.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
+    if (invalid) return { ok: false, value, invalid: item };
+    items.push(item);
+  }
+  return { ok: true, value: list ? items.join(", ") : (items[0] ?? "") };
+}

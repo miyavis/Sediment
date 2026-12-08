@@ -98,7 +98,10 @@ export class DashboardView extends ItemView {
     if ((this.plugin.store.data.pendingWrites ?? []).length > 0) this.tab = "agent";
     this.render();
     // 元数据/文件变化时失效扫描缓存：徽章与工坊卡片仍在下次渲染拿到最新草稿。
-    const invalidateScan = (): void => { this.agentScanCache = null; };
+    const invalidateScan = (): void => {
+      this.agentScanCache = null;
+      this.heatNotesCache = null;
+    };
     this.registerEvent(this.app.metadataCache.on("changed", invalidateScan));
     this.registerEvent(this.app.vault.on("delete", invalidateScan));
     this.registerEvent(this.app.vault.on("rename", invalidateScan));
@@ -278,7 +281,8 @@ export class DashboardView extends ItemView {
     if (!this.heatNotesCache || now - this.heatNotesCache.at > 60_000) {
       const byDate = new Map<string, string[]>();
       for (const file of this.plugin.app.vault.getMarkdownFiles()) {
-        const match = file.path.match(/\d{4}-\d{2}-\d{2}/);
+        // 只看文件名：放在日期目录里的笔记不应被算成那一天的产出。
+        const match = file.basename.match(/\d{4}-\d{2}-\d{2}/);
         if (!match) continue;
         const list = byDate.get(match[0]) ?? [];
         if (list.length < 4) list.push(file.basename);
@@ -585,6 +589,14 @@ export class DashboardView extends ItemView {
           this.render();
         };
       }
+    }).catch((error) => {
+      // 加载失败不能停在「加载中…」：清空列表并给出可见错误，刷新可重试。
+      list.empty();
+      card.addClass("sd-card-empty");
+      list.createDiv({
+        cls: "sd-empty",
+        text: `${t("任务加载失败")}：${error instanceof Error ? error.message : String(error)}`,
+      });
     });
   }
 

@@ -187,10 +187,19 @@ export class SemanticIndex {
     this.vectors.clear();
     this.tokenCounts.clear();
     this.documentFrequency.clear();
-    this.documents = files.length;
     const rawCounts = new Map<string, Map<string, number>>();
+    let unreadable = 0;
+    let lastError = "";
     for (const file of files) {
-      const text = await vault.cachedRead(file);
+      let text: string;
+      try {
+        text = await vault.cachedRead(file);
+      } catch (error) {
+        // 单个文件读失败不能拖垮整库索引：跳过并留诊断，其余笔记照常可用。
+        unreadable += 1;
+        lastError = error instanceof Error ? error.message : String(error);
+        continue;
+      }
       const tokens = tokenizeSemanticText(text);
       const counts = new Map<string, number>();
       for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
@@ -199,6 +208,16 @@ export class SemanticIndex {
       for (const token of counts.keys()) {
         this.documentFrequency.set(token, (this.documentFrequency.get(token) ?? 0) + 1);
       }
+    }
+    // DF/IDF 只按成功索引的笔记计数，避免跳过文件后 idf 整体偏大。
+    this.documents = rawCounts.size;
+    if (unreadable > 0) {
+      this.plugin.store.logDiagnostic(
+        "storage",
+        tf("语义索引跳过 {count} 个读取失败的笔记：{error}", { count: unreadable, error: lastError }),
+        undefined,
+        false
+      );
     }
     for (const [path, counts] of rawCounts) {
       const total = [...counts.values()].reduce((sum, count) => sum + count, 0) || 1;

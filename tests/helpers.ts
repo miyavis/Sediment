@@ -1,11 +1,7 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Notice, TFile, type Plugin } from "obsidian";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { spawnSync } from "node:child_process";
 /** obsidian 类型里的 TFile 构造函数无参；测试假实现接受路径，做显式类型桥接。 */
 export const TFileWithPath = TFile as unknown as new (path: string) => TFile;
 

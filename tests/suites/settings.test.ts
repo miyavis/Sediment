@@ -6,6 +6,7 @@ import {
   parseDailyNoteFormat,
   parseBackupKeep,
   parsePort,
+  validateFolderInput,
 } from "../../src/ui/settings-pure";
 import { WORK_MODES } from "../../src/agent/work-mode";
 
@@ -79,4 +80,22 @@ test("parsePort：只接受 1–65535 的整数", () => {
   for (const value of ["0", "65536", "-1", "1.5", "abc", ""]) {
     assert.equal(parsePort(value), null, `输入 ${value}`);
   }
+});
+
+test("validateFolderInput：列表拆分归一化，拒绝越界与非法写法", () => {
+  assert.deepEqual(validateFolderInput("knowledge, projects，agent-logs ", true), {
+    ok: true,
+    value: "knowledge, projects, agent-logs",
+  });
+  assert.deepEqual(validateFolderInput("", true), { ok: true, value: "" });
+  assert.deepEqual(validateFolderInput("Sediment/knowledge/", false), {
+    ok: true,
+    value: "Sediment/knowledge",
+  });
+  for (const value of ["../secret", "a/../b", "/etc", "C:/x", "a\\b", "a//b", "."]) {
+    const result = validateFolderInput(value, false);
+    assert.equal(result.ok, false, `应拒绝 ${value}`);
+    assert.ok(result.invalid, "应给出首个不合法片段");
+  }
+  assert.equal(validateFolderInput("知识/项目", false).ok, true, "CJK 与子路径合法");
 });

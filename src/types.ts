@@ -439,7 +439,7 @@ export function createEmptyDay(): DayRecord {
  * 新建笔记×wN + 编辑会话×wE + 完成任务×wT + floor(新增词数/每分词数) + floor(专注分钟/每分时长)，
  * 再按单日封顶截断。默认权重下分项之和严格等于总分。
  */
-export function computeContribution(d: DayRecord, settings: SedimentSettings = DEFAULT_SETTINGS): number {
+export function computeContribution(d: DayRecord, settings: SedimentSettings): number {
   const wordsPer = Math.max(1, settings.wordsPerPoint || 100);
   const focusPer = Math.max(1, settings.focusMinutesPerPoint || 25);
   const raw =

@@ -475,6 +475,7 @@ test("parseTodoPrefix：非法时间忽略，晚上 12 点按 00:00", () => {
   assert.equal(bad?.time, "");
   assert.equal(bad?.content, "开会");
   assert.equal(parseTodoPrefix("#todo 晚上12点 休息")?.time, "00:00");
+  assert.equal(parseTodoPrefix("#todo 下午12点 午饭")?.time, "12:00", "下午12点是正午，不是午夜");
   assert.equal(parseTodoPrefix("#todo 15:30 开会")?.time, "15:30");
 });
 
@@ -1241,7 +1242,7 @@ test("A2：delegateTask 目标行不存在返回 404 NOT_FOUND；load 过滤 arg
   assert.deepEqual(store.data.pendingWrites.map((item) => item.id), ["ok-1"]);
 });
 
-test("A3：restoreDataBackup 三态语义——此前无数据 none / 副本写失败 failed 不静默", async () => {
+test("A3：restoreDataBackup 三态语义——此前无数据 none / 副本写失败中止恢复", async () => {
   const backupName = "data-2026-11-19-0800.json";
   const backupContent = JSON.stringify({ version: 1, days: { "2026-11-19": { wordsAdded: 42 } }, memos: [] });
 
@@ -1255,14 +1256,13 @@ test("A3：restoreDataBackup 三态语义——此前无数据 none / 副本写�
   assert.deepEqual(none, { recoveryPath: "", recovery: "none" });
   assert.equal(freshStore.getDay("2026-11-19").wordsAdded, 42, "none 分支仍须完成恢复");
 
-  // 副本写失败：恢复继续，但必须显式标记 failed 并留下诊断（不静默吞错）。
+  // 副本写失败：没有回退保险就不能覆盖当前数据，恢复必须中止并抛错（不静默）。
   const failing = fakeVault([{ path: `Sediment/backups/${backupName}`, mtime: 200, size: backupContent.length }]);
   failing.written.push([`Sediment/backups/${backupName}`, backupContent]);
   const failCtx = fakePluginWith(failing.vault, { version: 1, days: {} });
   const failStore = new Store(failCtx.plugin);
   await failStore.load();
   failing.vault.adapter.write = async () => { throw new Error("permission denied"); };
-  // 恢复完成后 load() 会以备份内容重建 diagnostics，故用 spy 断言失败当时已记录。
   const diagnosticCalls: string[] = [];
   const originalLog = failStore.logDiagnostic.bind(failStore);
   failStore.logDiagnostic = (category: string, message: string, detail?: string, schedule?: boolean) => {
@@ -1272,17 +1272,17 @@ test("A3：restoreDataBackup 三态语义——此前无数据 none / 副本写�
   const originalError = console.error;
   let logged = 0;
   console.error = () => { logged += 1; };
-  let failed: Awaited<ReturnType<Store["restoreDataBackup"]>>;
   try {
-    failed = await failStore.restoreDataBackup(backupName);
+    await assert.rejects(
+      () => failStore.restoreDataBackup(backupName),
+      /恢复副本创建失败，已中止恢复/
+    );
   } finally {
     console.error = originalError;
   }
-  assert.equal(failed!.recovery, "failed");
-  assert.equal(failed!.recoveryPath, "");
   assert.ok(logged > 0, "副本失败必须 console.error");
   assert.ok(diagnosticCalls.some((m) => m.includes("恢复副本创建失败")), "副本失败必须进诊断列表");
-  assert.equal(failStore.getDay("2026-11-19").wordsAdded, 42, "failed 分支仍须完成恢复");
+  assert.equal(failStore.getDay("2026-11-19").wordsAdded, 0, "failed 分支不得覆盖当前数据");
 });
 
 test("A4：保存持续失败时 Notice 60 秒节流，console 与诊断每次都记", async () => {

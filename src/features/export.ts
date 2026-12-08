@@ -32,9 +32,12 @@ function csvEscape(value: string | number): string {
   return /[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
 }
 
-/** 单次导出随机盐：路径短哈希不能被公开字典直接反推。 */
+/** 单次导出随机盐：路径短哈希不能被公开字典直接反推。
+ *  用 crypto 而非 Math.random——后者可预测，盐一旦猜中短哈希就能被字典还原。 */
 function exportSalt(): string {
-  return Math.random().toString(36).slice(2, 10);
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** 每日指标 CSV：只含聚合数字，天然脱敏。 */
@@ -161,7 +164,7 @@ export function buildAuditExport(store: Store, options: ExportOptions): string {
       kind: "audit-bundle",
       sanitization: {
         paths: options.includePaths ? "included" : "hashed",
-        pathSalt: salt,
+        // 盐不随包导出：否则拿到包的人可用它字典反推目录名，混淆形同虚设。
         secrets: "never-exported",
       },
       events: rows,

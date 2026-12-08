@@ -23,6 +23,11 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "trackEdits",
       "reviewFolder",
       "artStyle",
+      "multiArtStyle",
+      "showPoster",
+      "showMoonPhase",
+      "showMemoWander",
+      "focusTrackingEnabled",
       "dailyWordGoal",
       "layoutDensity",
       "reducedMotion",
@@ -73,7 +78,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     id: "connection",
     title: "Agent 接入（本地 HTTP / MCP）",
-    keys: ["agentServerEnabled", "agentServerPort", "agentServerToken"],
+    keys: ["agentServerEnabled", "agentServerPort", "agentServerToken", "fileBridgeEnabled", "enableProtocolMemo"],
   },
   {
     id: "clients",

@@ -30,12 +30,19 @@ export function simpleDiff(before: string, after: string): string {
 }
 
 export function lineChanges(before: string, after: string): { addedLines: number; removedLines: number } {
-  const oldLines = before.split("\n");
-  const newLines = after.split("\n");
-  return {
-    addedLines: newLines.filter((line) => !oldLines.includes(line)).length,
-    removedLines: oldLines.filter((line) => !newLines.includes(line)).length,
-  };
+  // 按行做多重集差：同一行出现多次时逐次抵扣，避免 includes() 把重复行都当「未变化」
+  // 而少算增删（会影响 aiWordsAdded 统计与待审预览的行数摘要）。
+  const remaining = new Map<string, number>();
+  for (const line of before.split("\n")) remaining.set(line, (remaining.get(line) ?? 0) + 1);
+  let addedLines = 0;
+  for (const line of after.split("\n")) {
+    const left = remaining.get(line) ?? 0;
+    if (left > 0) remaining.set(line, left - 1);
+    else addedLines += 1;
+  }
+  let removedLines = 0;
+  for (const left of remaining.values()) removedLines += left;
+  return { addedLines, removedLines };
 }
 
 export function findSection(

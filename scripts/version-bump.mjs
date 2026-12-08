@@ -25,10 +25,12 @@ if (pkg.version !== version) {
 }
 
 // 2. package-lock.json：只改顶层与根包两处版本，保留依赖版本与格式。
+// 根包条目以 `"": {` 开头（lockfile v2/v3 的第一个 packages 项），不能按缩进盲替换，
+// 否则会改到 6 空格缩进的依赖版本。
 const lockPath = "package-lock.json";
 let lock = readFileSync(lockPath, "utf8");
 lock = lock.replace(/^ {2}"version": "[^"]+"/m, `  "version": "${version}"`);
-lock = lock.replace(/^( {6}"version": )"[^"]+"/m, `$1"${version}"`);
+lock = lock.replace(/("": \{[\s\S]*?"version": )"[^"]+"/, `$1"${version}"`);
 writeIfChanged(lockPath, lock);
 
 // 3. manifest.json
@@ -46,13 +48,15 @@ writeIfChanged(versionsPath, JSON.stringify(versions, null, "\t") + "\n");
 // 5. MCP 桥接 serverInfo
 const bridgePath = "mcp-server/index.mjs";
 const bridge = readFileSync(bridgePath, "utf8");
-writeIfChanged(
-  bridgePath,
-  bridge.replace(
-    /serverInfo: \{ name: "sediment", version: "[^"]+" \}/,
-    `serverInfo: { name: "sediment", version: "${version}" }`
-  )
+const nextBridge = bridge.replace(
+  /serverInfo: \{ name: "sediment", version: "[^"]+" \}/,
+  `serverInfo: { name: "sediment", version: "${version}" }`
 );
+if (!nextBridge.includes(`serverInfo: { name: "sediment", version: "${version}" }`)) {
+  console.error("version sync failed: mcp-server/index.mjs serverInfo not updated");
+  process.exit(1);
+}
+writeIfChanged(bridgePath, nextBridge);
 
 // 6. README 版本徽章（英文主文档 + 中文翻译各一份）
 for (const readmePath of ["README.md", "README.zh-CN.md"]) {

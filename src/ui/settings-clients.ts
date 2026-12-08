@@ -27,14 +27,19 @@ export function renderClientsSection(ctx: SettingsSectionContext): void {
       .setName(`${agent.name}${configured ? ` · ${t("已配置")}` : ""}`)
       .setDesc(agent.configPath)
       .addButton((button) =>
-        button.setButtonText(configured ? t("重新写入") : t("一键配置")).onClick(() => {
+        button.setButtonText(configured ? t("重新写入") : t("一键配置")).onClick(async () => {
           try {
             configureAgent(ctx.plugin, agent);
             new Notice(agentConfiguredMessage(agent.name));
             // 一键配置后若本地 API 未启用，自动打开并保存——避免 MCP 客户端连不上（C3）。
             if (!ctx.plugin.store.settings.agentServerEnabled) {
               ctx.plugin.store.settings.agentServerEnabled = true;
-              void ctx.plugin.saveSettings();
+              try {
+                await ctx.plugin.saveSettings();
+              } catch (error) {
+                // 内存已置位但落盘失败：提示用户，避免重启后静默回退。
+                new Notice(`${t("保存设置失败")}: ${error instanceof Error ? error.message : String(error)}`);
+              }
               new Notice(t("已自动启用本地 API，MCP 客户端现在可以连接"));
             }
             ctx.rerender();

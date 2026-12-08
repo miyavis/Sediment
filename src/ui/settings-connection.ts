@@ -48,6 +48,13 @@ export function renderConnectionSection(ctx: SettingsSectionContext): void {
           settings.agentServerPort = port;
           save();
         });
+      // 失焦时把非法输入恢复为当前生效端口，避免输入框显示的值与实际配置不一致。
+      text.inputEl.addEventListener("blur", () => {
+        if (parsePort(text.inputEl.value) === null) {
+          text.setValue(String(settings.agentServerPort));
+          clearInvalid();
+        }
+      });
     });
 
   let tokenRevealed = false;
@@ -62,7 +69,7 @@ export function renderConnectionSection(ctx: SettingsSectionContext): void {
       .onChange((value) => {
         const token = value.trim();
         if (!token) {
-          // 空令牌等于关闭鉴权，不落盘；失焦时恢复为当前有效令牌。
+          // 插件启动时会把空令牌自动重新生成（main.ts），清空并不能关闭鉴权，所以这里不落盘。
           text.inputEl.addClass("is-invalid");
           text.inputEl.setAttribute("aria-invalid", "true");
           return;

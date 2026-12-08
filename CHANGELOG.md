@@ -2,6 +2,50 @@
 
 本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
 
+## [Unreleased]
+
+### 修复
+- MCP 桥接对声明中的枚举与隐式必填参数做运行时校验（search_notes.mode、write_note.action、patch_note.mode/operation、manage_tasks、manage_changes），非法值明确报错，不再静默回退
+- MCP 桥接拦截 path/folder/snapshotId 等参数中的 `..`、绝对路径、盘符与 NUL；get_workspace_state 单段失败只标记该段，其余状态照常返回
+- 快照恢复按实际读取结果判定，快照缺失或读取失败一律中止，绝不清空笔记；恢复副本创建失败时中止恢复并保留当前数据，不再在没有回退保险时覆盖
+- 恢复操作必须写入审批决策，不再因可选调用而静默缺失审计记录
+- 采纳写入后同步同源待审项失败时记录诊断，不再中断审批决定与调用结案
+- 语义索引跳过单篇读取失败的笔记并记录诊断，IDF 只按成功索引的笔记计算
+- 一键配置支持客户端配置文件尚不存在的情况；回读内容无法解析时给出明确错误
+- 知识分类按相对知识目录的首层子目录统计；任务逾期与写作热度只认文件名中的日期，日期目录不再造成误判
+- 待办写入、草稿合并后移入回收站、复盘渲染、任务加载、战报导出失败均给出可见提示，不再静默失败或停在加载中
+- 设置页目录输入统一校验（拒绝绝对路径、反斜杠、`.`/`..` 段与控制字符），非法端口在失焦时恢复为当前值
+- 贡献分计算必须显式传入设置；CJK 字数统计覆盖扩展区与兼容区；Diff 增加单边行数上限，避免超长文件冻结审批弹窗
+- 导出盐改用 CSPRNG，且不再随审计包导出；Agent 用量淘汰按键名删除，不再误删最新键
+- MCP 冒烟新增非法枚举、隐式必填与路径穿越断言
+
+### 工程
+- 版本同步只替换 package-lock 根包版本，不再按缩进误改依赖版本；同步脚本路径改为相对脚本自身解析
+- 单测束加载失败给出明确诊断并还原模块加载器；打包脚本缺少 main.js 时提示先构建；benchmark 启用 `--expose-gc`
+- CI 与发布工作流增加并发控制与作业超时，发布 tag 经环境变量传递而不是直接拼入命令
+
+### English
+
+#### Fixes
+- The MCP bridge now validates declared enums and implicit required arguments at runtime (search_notes.mode, write_note.action, patch_note.mode/operation, manage_tasks, manage_changes) and reports invalid values instead of silently falling back.
+- The MCP bridge rejects `..`, absolute paths, drive letters, and NUL bytes in path-like arguments; a failing get_workspace_state section is marked individually while other sections still return.
+- Snapshot restore now aborts when the snapshot is missing or unreadable, never clearing the note; restore also aborts if the recovery copy cannot be written, leaving current data untouched.
+- Restores always record an approval decision instead of silently skipping the audit entry.
+- A failed post-accept sync of related pending writes is logged as a diagnostic without interrupting the decision record or call settlement.
+- The semantic index skips unreadable notes with a diagnostic and computes IDF only from successfully indexed notes.
+- One-click setup now works when the client config file does not exist yet; an unparsable read-back produces a clear error.
+- Knowledge categories are derived from the first subfolder below the knowledge folder; task overdue and writing-heat detection only use the filename date.
+- Todo writes, trashing a merged draft, review rendering, task loading, and report export all surface visible errors instead of failing silently or hanging on "loading".
+- Folder inputs in settings share one validator (absolute paths, backslashes, `.`/`..` segments, and control characters are rejected); an invalid port is restored to the current value on blur.
+- Contribution scoring now requires explicit settings; CJK counting covers extension blocks; diff gains a per-side line cap to avoid freezing the approval dialog.
+- Export salts use a CSPRNG and are no longer shipped inside audit bundles; agent-usage pruning removes the evicted key by name.
+- The MCP smoke test adds assertions for invalid enums, implicit required arguments, and path traversal.
+
+#### Engineering
+- Version sync only rewrites the root package version in package-lock instead of matching by indentation; sync scripts resolve paths relative to themselves.
+- Unit-bundle load failures produce a clear diagnostic and restore the module loader; packaging hints to build first when main.js is missing; benchmark enables `--expose-gc`.
+- CI and release workflows gain concurrency control and job timeouts; the release tag is passed through an environment variable.
+
 ## [1.6.0] - 2026-12-04
 
 ### 修复

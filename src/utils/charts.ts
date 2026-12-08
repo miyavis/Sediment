@@ -18,6 +18,9 @@ export function escapeAttr(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/** 同一页面可能并排多张迷你趋势图：渐变 id 必须唯一，否则 duplicate-id 且互相引用错 defs。 */
+let sparkIdCounter = 0;
+
 function a11y(label: string): string {
   return ` role="img" aria-label="${escapeAttr(label)}"`;
 }
@@ -37,7 +40,7 @@ export function referenceLines(
       const stroke = ref.color ?? "var(--text-muted)";
       return (
         `<line x1="${pad}" y1="${y.toFixed(1)}" x2="${width - pad}" y2="${y.toFixed(1)}" stroke="${stroke}" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" opacity="0.75"/>` +
-        `<text x="${width - pad - 2}" y="${Math.max(9, y - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="${stroke}">${ref.label}</text>`
+        `<text x="${width - pad - 2}" y="${Math.max(9, y - 3).toFixed(1)}" text-anchor="end" font-size="9" fill="${stroke}">${escapeAttr(ref.label)}</text>`
       );
     })
     .join("");
@@ -104,6 +107,7 @@ export function multiLine(
 }
 
 export function sparkline(values: number[], refs: ChartRef[] = [], ariaLabel?: string): string {
+  const fillId = `sd-spark-fill-${sparkIdCounter += 1}`;
   const width = 620;
   const height = 96;
   const pad = 10;
@@ -130,11 +134,11 @@ export function sparkline(values: number[], refs: ChartRef[] = [], ariaLabel?: s
   const label =
     ariaLabel ?? tf("趋势图：{n} 个数据点，峰值 {max}", { n: values.length, max: Math.max(0, ...values) });
   return `<svg class="sd-spark"${a11y(label)} viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
-<defs><linearGradient id="sd-spark-fill" x1="0" y1="0" x2="0" y2="1">
+<defs><linearGradient id="${fillId}" x1="0" y1="0" x2="0" y2="1">
 <stop offset="0%" stop-color="var(--interactive-accent)" stop-opacity="0.28"/>
 <stop offset="100%" stop-color="var(--interactive-accent)" stop-opacity="0"/>
 </linearGradient></defs>
-<polygon points="${pad},${height - pad} ${points} ${width - pad},${height - pad}" fill="url(#sd-spark-fill)"/>
+<polygon points="${pad},${height - pad} ${points} ${width - pad},${height - pad}" fill="url(#${fillId})"/>
 <polyline points="${points}" fill="none" stroke="var(--interactive-accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>
 ${referenceLines(refs, max, width, height, pad)}${dots}${peakLabel}</svg>`;
 }

@@ -85,10 +85,7 @@ function renderRecoveryList(ctx: SettingsSectionContext): void {
       ).then((ok) => {
         if (!ok) return;
         void ctx.plugin.store.restoreDataBackup(backup.name).then((result) => {
-          if (result.recovery === "failed") {
-            // 恢复副本创建失败：备份已写回但失去回退保险，必须显著告警。
-            new Notice(t("恢复副本创建失败：备份已恢复，但当前数据未能另存副本。请立即手动备份 data.json，避免再次恢复时无法回退。"), 15_000);
-          } else if (result.recovery === "none") {
+          if (result.recovery === "none") {
             // 全新安装没有当前数据可备份：无需恢复副本，不是失败。
             new Notice(tf("已从 {name} 恢复（此前无数据，无需恢复副本）", { name: backup.name }));
           } else {

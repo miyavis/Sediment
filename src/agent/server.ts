@@ -381,7 +381,16 @@ export class AgentServer {
         case "POST /tasks/snapshot":
           this.json(response, 200, await api.snapshotTasks(false, writeMeta));
           return;
-        case "POST /patch-note":
+        case "POST /patch-note": {
+          // 空串/未知值一律按「未指定」处理，不能把 "" 断言成合法枚举往下游传。
+          const rawOperation = str(body.operation as string);
+          const operation =
+            rawOperation === "append_under_heading" ||
+            rawOperation === "prepend_under_heading" ||
+            rawOperation === "replace_block" ||
+            rawOperation === "update_frontmatter"
+              ? rawOperation
+              : undefined;
           this.json(
             response,
             200,
@@ -391,12 +400,7 @@ export class AgentServer {
               find: str(body.find as string) || undefined,
               content: str(body.content as string),
               mode: str(body.mode as string, "replace") as "replace" | "append" | "prepend",
-              operation: str(body.operation as string) as
-                | "append_under_heading"
-                | "prepend_under_heading"
-                | "replace_block"
-                | "update_frontmatter"
-                | undefined,
+              operation,
               index: typeof body.index === "number" ? body.index : undefined,
               ifMatch: str(body.ifMatch as string) || undefined,
               expectedMtime: typeof body.expectedMtime === "number" ? body.expectedMtime : undefined,
@@ -404,19 +408,26 @@ export class AgentServer {
             }, false, writeMeta)
           );
           return;
-        case "POST /frontmatter":
+        }
+        case "POST /frontmatter": {
+          const updates = body.updates;
+          if (!updates || typeof updates !== "object" || Array.isArray(updates)) {
+            this.json(response, 400, { error: "updates 必须是 JSON 对象", code: "INVALID_JSON" });
+            return;
+          }
           this.json(
             response,
             200,
             await api.updateFrontmatter(
               str(body.path as string),
-              (body.updates ?? {}) as Record<string, unknown>,
+              updates as Record<string, unknown>,
               str(body.ifMatch as string) || undefined,
               false,
               writeMeta
             )
           );
           return;
+        }
         case "POST /agent-task/claim":
           this.json(response, 200, await api.claimAgentTask(str(body.id as string), false, writeMeta));
           return;

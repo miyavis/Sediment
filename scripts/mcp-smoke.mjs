@@ -26,6 +26,24 @@ const messages = [
     method: "tools/call",
     params: { name: "get_daily_context", arguments: { days: 7 } },
   },
+  {
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/call",
+    params: { name: "search_notes", arguments: { query: "x", mode: "fuzzy" } },
+  },
+  {
+    jsonrpc: "2.0",
+    id: 8,
+    method: "tools/call",
+    params: { name: "manage_changes", arguments: { action: "revert" } },
+  },
+  {
+    jsonrpc: "2.0",
+    id: 9,
+    method: "tools/call",
+    params: { name: "read_note", arguments: { path: "../escape.md" } },
+  },
 ];
 
 const child = spawn(process.execPath, ["mcp-server/index.mjs"], {
@@ -40,8 +58,20 @@ child.stdout.on("data", (chunk) => { stdout += chunk; });
 child.stderr.on("data", (chunk) => { stderr += chunk; });
 child.stdin.end(`${messages.map((message) => JSON.stringify(message)).join("\n")}\n`);
 
+// 子进程卡死时不能让整个 check 无限挂起：超时后强杀并按失败退出。
+const WATCHDOG_MS = 60_000;
+let timedOut = false;
+const watchdog = setTimeout(() => {
+  timedOut = true;
+  child.kill("SIGKILL");
+}, WATCHDOG_MS);
 const status = await new Promise((resolve) => child.on("close", resolve));
+clearTimeout(watchdog);
 await new Promise((resolve) => server.close(resolve));
+if (timedOut) {
+  console.error(`mcp bridge timed out after ${WATCHDOG_MS / 1000}s`);
+  process.exit(1);
+}
 if (status !== 0) {
   console.error(stderr || "mcp bridge failed");
   process.exit(1);
@@ -56,6 +86,9 @@ const ping = byId(3);
 const unknown = byId(4);
 const missingArgument = byId(5);
 const liveCall = byId(6);
+const badEnum = byId(7);
+const missingSnapshot = byId(8);
+const traversalPath = byId(9);
 if (!init?.result || !list?.result?.tools) {
   console.error("MCP handshake failed:", stdout);
   process.exit(1);
@@ -110,6 +143,18 @@ if (!missingArgument?.result?.isError || !missingArgument.result.content?.[0]?.t
 }
 if (!liveCall?.result?.content?.[0]?.text?.includes('"ok": true')) {
   console.error("MCP tools/call did not reach the HTTP endpoint:", stdout);
+  process.exit(1);
+}
+if (!badEnum?.result?.isError || !badEnum.result.content?.[0]?.text?.includes("不支持")) {
+  console.error("MCP enum validation failed:", stdout);
+  process.exit(1);
+}
+if (!missingSnapshot?.result?.isError || !missingSnapshot.result.content?.[0]?.text?.includes("snapshotId")) {
+  console.error("MCP implicit required-argument validation failed:", stdout);
+  process.exit(1);
+}
+if (!traversalPath?.result?.isError || !traversalPath.result.content?.[0]?.text?.includes("非法路径参数")) {
+  console.error("MCP path traversal guard failed:", stdout);
   process.exit(1);
 }
 

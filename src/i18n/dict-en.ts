@@ -458,6 +458,8 @@ export const EN: Record<string, string> = {
   "采纳写入": "Accept & write",
   "当前内容（未采纳）": "Current content (not accepted)",
   "采纳后内容（未落盘）": "Content if accepted (not on disk)",
+  "采纳后同步同源待审项失败：{error}":
+    "Post-accept sync of related pending writes failed: {error}",
   "已采纳，写入已落盘": "Accepted; write applied to disk",
   "已驳回，未写入任何内容": "Rejected; nothing was written",
   "变更时间线": "Change timeline",
@@ -622,6 +624,10 @@ export const EN: Record<string, string> = {
   "这张草稿没有关联笔记，无法合并": "This draft has no linked note to merge into",
   "找不到关联笔记：{name}": "Linked note not found: {name}",
   "已合并到 {name}": "Merged into {name}",
+  "已合并到 {name}，但草稿未能移入回收站，请手动删除以免重复合并":
+    "Merged into {name}, but the draft could not be moved to trash. Delete it manually to avoid merging twice.",
+  "恢复副本创建失败，已中止恢复：当前数据未被覆盖":
+    "Failed to create a recovery copy; restore aborted and current data left untouched",
   "智能体工作日志": "Agent work logs",
   "还没有工作日志。": "No work logs yet.",
   "文件若在挂起后被修改，采纳会因版本冲突失败；可驳回后让 Agent 重发。":
@@ -919,6 +925,8 @@ export const EN: Record<string, string> = {
 
   // 阶段三 Task 15：embedding 回退诊断
   "Embedding 不可用，已回退 TF-IDF：{error}": "Embedding unavailable; fell back to TF-IDF: {error}",
+  "语义索引跳过 {count} 个读取失败的笔记：{error}":
+    "Semantic index skipped {count} unreadable note(s): {error}",
 
   // 评审补齐：此前漏译的键
   "写入被拒绝：{path} 带有禁止访问的标签": "Write denied: {path} has a denied tag",
@@ -1047,4 +1055,15 @@ export const EN: Record<string, string> = {
     "No changes to confirm. Agent writes will appear here.",
   "非 MCP 智能体可把 write_note / patch_note / add_knowledge 提案放进插件目录 bridge/proposals/，在「审核」页预览后采纳或驳回；结果写到 bridge/decisions/。默认关闭，提案不会自动落盘。":
     "Agents that cannot use MCP can drop write_note / patch_note / add_knowledge proposals into bridge/proposals/ in the plugin folder, preview them on the Review tab, and approve or reject. Decisions are written to bridge/decisions/. Off by default; proposals are never applied automatically.",
+  // 全量审查修复新增文案
+  "任务加载失败": "Failed to load tasks",
+  "复盘渲染失败": "Failed to render the review",
+  "待办写入失败：{error}": "Failed to save tasks: {error}",
+  "重建历史失败：{error}": "Failed to rebuild history: {error}",
+  "移动失败：{error}；{n} 个文件未能回滚，请手动检查：{files}":
+    "Move failed: {error}; {n} file(s) could not be rolled back, please check manually: {files}",
+  "文件夹名不合法：{name}": "Invalid folder name: {name}",
+  "保存设置失败": "Failed to save settings",
+  "配置文件无法解析，请手动移除 sediment 条目":
+    "Cannot parse the config file; remove the sediment entry manually",
 };

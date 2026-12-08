@@ -267,6 +267,59 @@ async function call(path, params = {}, method = "GET") {
   return request(url, method, undefined, headers);
 }
 
+/** 运行时再校验声明里的枚举与隐式必填：MCP 客户端不一定遵守 inputSchema。 */
+function validateArgs(tool, args) {
+  for (const [key, schema] of Object.entries(tool.inputSchema.properties ?? {})) {
+    const value = args[key];
+    if (value === undefined || value === null) continue;
+    if (schema.enum && !schema.enum.includes(value)) {
+      throw new Error(`参数 ${key} 不支持：${String(value)}（可选：${schema.enum.join(", ")}）`);
+    }
+    if (schema.items?.enum && Array.isArray(value)) {
+      const unsupported = value.filter((item) => !schema.items.enum.includes(item));
+      if (unsupported.length > 0) {
+        throw new Error(
+          `参数 ${key} 含不支持的值：${unsupported.join(", ")}（可选：${schema.items.enum.join(", ")}）`
+        );
+      }
+    }
+  }
+  // 动作型工具的部分参数组合是隐式必填，inputSchema 无法表达。
+  if (tool.name === "manage_tasks") {
+    if (
+      (args.action === "complete" || args.action === "delegate") &&
+      (typeof args.path !== "string" || args.path === "" || typeof args.line !== "number")
+    ) {
+      throw new Error(`manage_tasks.${args.action} 需要 path 与 line`);
+    }
+    if ((args.action === "claim" || args.action === "complete_agent") && typeof args.id !== "string") {
+      throw new Error(`manage_tasks.${args.action} 需要 id`);
+    }
+  }
+  if (tool.name === "manage_changes" && args.action === "revert" && typeof args.snapshotId !== "string") {
+    throw new Error("manage_changes.revert 需要 snapshotId");
+  }
+  assertSafePathArgs(args);
+}
+
+/** 路径类参数在桥接侧先挡明显越界写法（后端仍做权威校验，这里是纵深防御）。 */
+function assertSafePathArgs(args) {
+  for (const key of ["path", "folder", "snapshotId", "sourcePath", "resultPath"]) {
+    const value = args[key];
+    if (typeof value !== "string" || value === "") continue;
+    const segments = value.split(/[\\/]/);
+    if (
+      value.includes("\0") ||
+      value.startsWith("/") ||
+      value.startsWith("\\") ||
+      /^[A-Za-z]:/.test(value) ||
+      segments.includes("..")
+    ) {
+      throw new Error(`非法路径参数 ${key}：${value}`);
+    }
+  }
+}
+
 async function dispatch(name, args) {
   const tool = TOOLS.find((candidate) => candidate.name === name);
   if (!tool) throw new Error(`未知工具：${name}`);
@@ -274,6 +327,7 @@ async function dispatch(name, args) {
     (key) => args[key] === undefined || args[key] === null || args[key] === ""
   );
   if (missing.length > 0) throw new Error(`缺少必填参数：${missing.join(", ")}`);
+  validateArgs(tool, args);
 
   switch (name) {
     case "get_daily_context":
@@ -301,7 +355,7 @@ async function dispatch(name, args) {
         find: args.find ?? "",
         content: args.content,
         mode: args.mode ?? "replace",
-        operation: args.operation ?? "",
+        operation: args.operation,
         index: args.index,
         ifMatch: args.ifMatch ?? "",
         expectedMtime: args.expectedMtime,
@@ -356,34 +410,39 @@ async function dispatch(name, args) {
         const sections = [...new Set(requested)];
         const state = {};
         const reads = [];
+        // 单段失败不拖垮整个聚合：把错误留在该段，其余正常返回。
+        const collect = (key, promise) => {
+          reads.push(
+            promise
+              .then((value) => { state[key] = value; })
+              .catch((error) => { state[key] = { error: error.message }; })
+          );
+        };
 
         if (sections.includes("stats")) {
-          reads.push(call("/stats", { days: args.days ?? 30 }).then((value) => { state.stats = value; }));
+          collect("stats", call("/stats", { days: args.days ?? 30 }));
         }
         if (sections.includes("graph")) {
           if (!args.path) {
             state.graph = { skipped: true, reason: "graph 需要 path 参数" };
           } else {
-            reads.push(call("/graph", { path: args.path, types: args.types ?? "outgoing,backlinks,tags" })
-              .then((value) => { state.graph = value; }));
+            collect("graph", call("/graph", { path: args.path, types: args.types ?? "outgoing,backlinks,tags" }));
           }
         }
         if (sections.includes("pomodoro")) {
-          reads.push(call("/pomodoro").then((value) => { state.pomodoro = value; }));
+          collect("pomodoro", call("/pomodoro"));
         }
         if (sections.includes("weekly_review")) {
-          reads.push(call("/review", { date: args.date ?? "" })
-            .then((value) => { state.weeklyReview = value; }));
+          collect("weeklyReview", call("/review", { date: args.date ?? "" }));
         }
         if (sections.includes("tool_activity")) {
-          reads.push(call("/activity").then((value) => { state.toolActivity = value; }));
+          collect("toolActivity", call("/activity"));
         }
         if (sections.includes("work_logs")) {
-          reads.push(call("/worklogs", { days: args.days ?? 7 })
-            .then((value) => { state.workLogs = value; }));
+          collect("workLogs", call("/worklogs", { days: args.days ?? 7 }));
         }
         if (sections.includes("categories")) {
-          reads.push(call("/categories").then((value) => { state.categories = value; }));
+          collect("categories", call("/categories"));
         }
 
         await Promise.all(reads);
@@ -471,6 +530,9 @@ process.stdin.on("data", (chunk) => {
       process.stderr.write(`sediment-mcp: 畸形 JSON 输入，断开连接：${error.message}\n`);
       process.exit(1);
     }
-    void handle(message);
+    void handle(message).catch((error) => {
+      // stdout 已关闭（EPIPE）等极端情况：记 stderr，避免 unhandled rejection 直接杀掉桥接。
+      process.stderr.write(`sediment-mcp: 处理消息失败：${error?.message ?? error}\n`);
+    });
   }
 });

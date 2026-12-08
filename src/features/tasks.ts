@@ -119,7 +119,9 @@ export class TaskManager {
   }
 
   private dateOf(file: TFile): { date: string; undated: boolean } {
-    const match = file.path.match(/(\d{4}-\d{2}-\d{2})/);
+    // 只认文件名里的日期：文件夹名带日期（如「2026-11-01 项目」）不代表笔记属于那天，
+    // 否则目录里的 #task 会被误判成逾期。
+    const match = file.basename.match(/(\d{4}-\d{2}-\d{2})/);
     if (match) return { date: match[1], undated: false };
     // 没有日期的笔记（项目笔记里的 #task）不按创建时间算「逾期」，进入「未安排」组。
     return { date: dateKey(new Date(file.stat.ctime)), undated: true };

@@ -1,7 +1,7 @@
 import { Notice, TFile } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import type { MemoRecord } from "../types";
-import { t } from "../i18n";
+import { t, tf } from "../i18n";
 import { dailyNotePath, dateKey, hhmm, isValidDateKey, parseKey } from "../utils/dates";
 import { ensureFolder, ensureParentFolder, normalizeFolder } from "../utils/vault";
 import { logError } from "../utils/log-error";
@@ -145,9 +145,12 @@ export function parseTodoPrefix(text: string): {
   } else if (cnTime) {
     let hour = Number(cnTime[2]);
     const period = cnTime[1] ?? "";
-    if (period === "下午" || period === "晚上") {
+    if (period === "晚上") {
       if (hour < 12) hour += 12;
       else if (hour === 12) hour = 0; // 「晚上12点」= 00:00，不是正午
+    } else if (period === "下午") {
+      // 「下午12点」= 12:00 正午；只有「晚上12点」才是 00:00。
+      if (hour < 12) hour += 12;
     }
     if (period === "凌晨" && hour === 12) hour = 0;
     // 「中午12点」保持 12；「上午/早上」不变；无时段时按原样（用户可自行改）。
@@ -253,30 +256,36 @@ export class MemoManager {
     const vault = this.plugin.app.vault;
     const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
     const path = this.dailyNotePath(date);
-    await ensureFolder(vault, folder);
-    await ensureParentFolder(vault, path);
-    const existing = vault.getAbstractFileByPath(path);
-    const file: TFile =
-      existing instanceof TFile ? existing : await vault.create(path, `# ${date}\n\n`);
-    await vault.process(file, (content) => {
-      const stamp = time ? `${time} · ` : "";
-      const lines = group.parent
-        ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `\t- [ ] ${stamp}${s}`)]
-        : items.map((s) => `- [ ] ${stamp}${s}`);
-      const block = lines.join("\n");
-      const heading = "## 待办";
-      const index = headingIndex(content, heading);
-      let next: string;
-      if (index >= 0) {
-        // 插到「## 待办」标题下一行（新的在前），与速记段落一致。
-        const lineEnd = content.indexOf("\n", index);
-        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-        next = `${content.slice(0, insertAt)}${block}\n${content.slice(insertAt)}`;
-      } else {
-        next = `${content.trimEnd()}\n\n${heading}\n\n${block}\n`;
-      }
-      return next;
-    });
+    try {
+      await ensureFolder(vault, folder);
+      await ensureParentFolder(vault, path);
+      const existing = vault.getAbstractFileByPath(path);
+      const file: TFile =
+        existing instanceof TFile ? existing : await vault.create(path, `# ${date}\n\n`);
+      await vault.process(file, (content) => {
+        const stamp = time ? `${time} · ` : "";
+        const lines = group.parent
+          ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `\t- [ ] ${stamp}${s}`)]
+          : items.map((s) => `- [ ] ${stamp}${s}`);
+        const block = lines.join("\n");
+        const heading = "## 待办";
+        const index = headingIndex(content, heading);
+        let next: string;
+        if (index >= 0) {
+          // 插到「## 待办」标题下一行（新的在前），与速记段落一致。
+          const lineEnd = content.indexOf("\n", index);
+          const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+          next = `${content.slice(0, insertAt)}${block}\n${content.slice(insertAt)}`;
+        } else {
+          next = `${content.trimEnd()}\n\n${heading}\n\n${block}\n`;
+        }
+        return next;
+      });
+    } catch (error) {
+      // 文件系统写入失败（权限/锁定）不能静默：入口据此保留输入并提示。
+      new Notice(tf("待办写入失败：{error}", { error: error instanceof Error ? error.message : String(error) }));
+      return false;
+    }
     new Notice(t("待办已加入日记"));
     return true;
   }

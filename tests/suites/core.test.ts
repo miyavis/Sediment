@@ -843,7 +843,10 @@ test("audit：restoreBackup 成功恢复内容；快照缺失不得清空笔记�
       read: async () => "当前内容",
       process: async (_f: { path: string }, cb: (data: string) => string) => { written = cb("当前内容"); },
     } as never;
-    const plugin = { app: { vault } } as never;
+    const plugin = {
+      app: { vault },
+      store: { recordWriteDecision() {} },
+    } as never;
 
     const file = new (TFile as unknown as new (path: string) => TFile)("notes/a.md");
     await restoreBackup(plugin, file, "1700000000000-notes_a.md");
@@ -1069,7 +1072,10 @@ test("audit：中文/空格路径的快照可正常读取与恢复（差异对�
       read: async () => "当前内容",
       process: async (_f: unknown, cb: (data: string) => string) => { written = cb("当前内容"); },
     } as never;
-    const plugin = { app: { vault } } as never;
+    const plugin = {
+      app: { vault },
+      store: { recordWriteDecision() {} },
+    } as never;
 
     // 差异对比：必须读到原文，而不是被白名单挡掉返回空串。
     assert.equal(readBackup(plugin, name), original);
@@ -1797,7 +1803,7 @@ test("uninstall：删除桥接脚本及其目录，保留插件目录", () => {
 test("streak：活跃天按任一指标判定，不被贡献取整断签", () => {
   const day = createEmptyDay();
   day.wordsAdded = 90; // 不足 100 词 → contribution 为 0
-  assert.equal(computeContribution(day), 0);
+  assert.equal(computeContribution(day, DEFAULT_SETTINGS), 0);
   assert.equal(isActiveDay(day), true, "写了 90 字仍算活跃天");
   const idle = createEmptyDay();
   assert.equal(isActiveDay(idle), false);

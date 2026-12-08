@@ -68,7 +68,8 @@ export class QuickMemoModal extends Modal {
     }
     try {
       const result = await this.onSubmit(text, tags);
-      if (result === null) {
+      // null 明确表示未写入；undefined 多半是回调漏了 return，同样不能当成功关弹窗。
+      if (result === null || result === undefined) {
         new Notice(t("未写入任何内容，请检查输入"));
         return;
       }

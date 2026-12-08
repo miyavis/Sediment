@@ -1,9 +1,9 @@
 /** 设置页「智能体」分区：工作模式与访问权限。 */
-import { Setting } from "obsidian";
+import { Notice, Setting } from "obsidian";
 import { WORK_MODE_LABELS, WORK_MODES, type WorkMode } from "../agent/work-mode";
 import { confirmAction } from "./confirm-modal";
 import { t, tf } from "../i18n";
-import { permissionsForWorkMode } from "./settings-pure";
+import { permissionsForWorkMode, validateFolderInput } from "./settings-pure";
 import type { SettingsSectionContext } from "./settings-context";
 
 export function renderAgentSections(ctx: SettingsSectionContext): void {
@@ -76,7 +76,13 @@ function renderPermissionSection(ctx: SettingsSectionContext): void {
         .setPlaceholder("knowledge,projects")
         .setValue(settings.agentAllowedFolders)
         .onChange((value) => {
-          settings.agentAllowedFolders = value;
+          const result = validateFolderInput(value, true);
+          if (!result.ok) {
+            new Notice(tf("文件夹名不合法：{name}", { name: result.invalid ?? value }));
+            text.setValue(settings.agentAllowedFolders);
+            return;
+          }
+          settings.agentAllowedFolders = result.value;
           save();
         })
     );
@@ -139,7 +145,13 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
         .setPlaceholder("Sediment/agent-logs")
         .setValue(settings.workLogFolder)
         .onChange((value) => {
-          settings.workLogFolder = value;
+          const result = validateFolderInput(value, false);
+          if (!result.ok) {
+            new Notice(tf("文件夹名不合法：{name}", { name: result.invalid ?? value }));
+            text.setValue(settings.workLogFolder);
+            return;
+          }
+          settings.workLogFolder = result.value;
           save();
         })
     );
@@ -152,7 +164,13 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
         .setPlaceholder("Sediment/knowledge")
         .setValue(settings.knowledgeFolder)
         .onChange((value) => {
-          settings.knowledgeFolder = value;
+          const result = validateFolderInput(value, false);
+          if (!result.ok) {
+            new Notice(tf("文件夹名不合法：{name}", { name: result.invalid ?? value }));
+            text.setValue(settings.knowledgeFolder);
+            return;
+          }
+          settings.knowledgeFolder = result.value;
           save();
         })
     );
@@ -165,7 +183,13 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
         .setPlaceholder(t("技术,项目,方法,灵感,复盘"))
         .setValue(settings.knowledgeCategories)
         .onChange((value) => {
-          settings.knowledgeCategories = value;
+          const result = validateFolderInput(value, true);
+          if (!result.ok) {
+            new Notice(tf("文件夹名不合法：{name}", { name: result.invalid ?? value }));
+            text.setValue(settings.knowledgeCategories);
+            return;
+          }
+          settings.knowledgeCategories = result.value;
           save();
           ctx.plugin.refreshViews();
         })
@@ -179,7 +203,13 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
         .setPlaceholder(t("例如：财务,私人日记"))
         .setValue(settings.deniedFolders)
         .onChange((value) => {
-          settings.deniedFolders = value;
+          const result = validateFolderInput(value, true);
+          if (!result.ok) {
+            new Notice(tf("文件夹名不合法：{name}", { name: result.invalid ?? value }));
+            text.setValue(settings.deniedFolders);
+            return;
+          }
+          settings.deniedFolders = result.value;
           save();
         })
     );

@@ -212,6 +212,16 @@ export const reviewMethods: ReviewMethods = {
             return preview.ok ? preview.result : null;
           });
         }
+      } catch (error) {
+        // 落盘已经成功；rebase 只影响其余同源待审项的预览基线。
+        // 这里不能中断，否则会漏记 approved 决定、调用记录也停在 held。
+        this.plugin.store.logDiagnostic(
+          "storage",
+          tf("采纳后同步同源待审项失败：{error}", {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+          id
+        );
       } finally {
         // rebase 无论成功与否，都必须清理豁免，否则兄弟项永久豁免失效检测。
         this.plugin.store.clearStaleExempt(siblings);

@@ -3,7 +3,7 @@ import { fileExists, readTextFile, removePath, restrictFilePermissions, writeTex
 import { vaultGetFullPath } from "../utils/vault";
 import { detectAgents, isAgentConfigured, redactConfigBackup, type AgentTarget } from "../agent/setup";
 import { removeTomlServer, removeYamlServer } from "../agent/config-formats";
-import { tf } from "../i18n";
+import { t, tf } from "../i18n";
 
 function readJson(raw: string): Record<string, unknown> | null {
   try {
@@ -71,7 +71,7 @@ function removeFromClient(target: AgentTarget): boolean {
   }
   const data = readJson(raw);
   // 配置存在且标记为已配置、却无法解析时不能静默跳过，否则用户以为已卸载。
-  if (!data) throw new Error("配置文件无法解析，请手动移除 sediment 条目");
+  if (!data) throw new Error(t("配置文件无法解析，请手动移除 sediment 条目"));
   const root = (data[target.rootKey] ?? {}) as Record<string, unknown>;
   const servers = (root.servers ?? {}) as Record<string, unknown>;
   if (!root.sediment && !servers.sediment) return false;

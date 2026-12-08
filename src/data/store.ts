@@ -65,12 +65,13 @@ export interface DataBackupInfo {
   size: number;
 }
 
-/** restoreDataBackup 的结果：区分「副本已保存 / 无当前数据 / 副本写入失败」。 */
+/** restoreDataBackup 的结果：区分「副本已保存 / 无当前数据可备份」。 */
 export interface RestoreBackupResult {
   /** 恢复副本路径；未创建副本时为空串。 */
   recoveryPath: string;
-  /** saved=副本已写入；none=全新安装无当前数据可备份；failed=副本写入失败。 */
-  recovery: "saved" | "none" | "failed";
+  /** saved=副本已写入；none=全新安装无当前数据可备份。
+   *  副本写入失败不会出现在结果里：此时恢复会在覆盖前中止并抛错。 */
+  recovery: "saved" | "none";
 }
 
 /** 包装 Obsidian 的 loadData/saveData，提供按天读写与防抖保存。 */
@@ -409,12 +410,16 @@ export class Store {
       throw new Error(tf("备份内容损坏，无法恢复：{name}", { name }));
     }
     // 恢复前保留当前 data.json，恢复错了也能回退。
+    // 当前数据存在但副本写不出去时中止恢复：没有回退保险就覆盖，等于不可逆地丢数据。
     const currentRaw = (await this.plugin.loadData()) as unknown;
     let recoveryPath = "";
     let recovery: RestoreBackupResult["recovery"] = "none";
     if (currentRaw != null) {
       recoveryPath = await this.preserveRecoveryCopy(currentRaw);
-      recovery = recoveryPath ? "saved" : "failed";
+      if (!recoveryPath) {
+        throw new Error(t("恢复副本创建失败，已中止恢复：当前数据未被覆盖"));
+      }
+      recovery = "saved";
     }
     // 只恢复数据域：settings（权限、白名单、目录、端口、令牌）保留当前值，
     // 否则修统计会把旧权限/旧令牌一起回滚，令牌也会被备份里的空值覆盖成 401。

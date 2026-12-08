@@ -21,8 +21,8 @@ export class MemoView extends ItemView {
   private showArchived = false;
   /** 搜索输入防抖：逐键全量重建最多 2000 条卡片会明显卡顿。 */
   private filterTimer: number | null = null;
-  /** 知识区扫描缓存：避免每次 render() 都全库扫描 markdown 文件。key=limit，值={files, ts}。 */
-  private knowledgeScanCache = new Map<number, { files: TFile[]; ts: number }>();
+  /** 知识区扫描缓存：避免每次 render() 都全库扫描 markdown 文件。key=数量+目录组合，值={files, ts}。 */
+  private knowledgeScanCache = new Map<string, { files: TFile[]; ts: number }>();
 
   constructor(leaf: WorkspaceLeaf, private plugin: SedimentPlugin) {
     super(leaf);
@@ -172,14 +172,14 @@ export class MemoView extends ItemView {
     }
 
     area.addEventListener("paste", (event) => {
-      const items = event.clipboardData?.items;
-      if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith("image/")) {
-          event.preventDefault();
-          void this.attachImage(item.getAsFile());
-        }
-      }
+      const data = event.clipboardData;
+      if (!data) return;
+      const images = Array.from(data.items).filter((item) => item.type.startsWith("image/"));
+      if (images.length === 0) return;
+      // 图文混排剪贴板（Word/Excel/网页复制）优先保留文本粘贴，不吞用户想贴的文字。
+      if (data.getData("text/plain").trim().length > 0) return;
+      event.preventDefault();
+      for (const item of images) void this.attachImage(item.getAsFile());
     });
 
     const doSubmit = (): void => {
@@ -343,19 +343,20 @@ export class MemoView extends ItemView {
     }
   }
 
+  private memoStatusLabel(memo: MemoRecord): string {
+    if (memo.archived) return t("已归档");
+    if (memo.converted) return t("已沉淀");
+    if (memo.tags.includes("to-agent")) return t("已委派 Agent");
+    return t("未处理");
+  }
+
   private memoCard(memo: MemoRecord): HTMLElement {
     const card = createDiv({ cls: "sd-memo-card" });
     if (memo.archived) card.addClass("is-archived");
     card.createDiv({ cls: "sd-memo-time", text: memo.archived ? `${memo.time} · ${t("已归档")}` : memo.time });
     card.createDiv({
       cls: "sd-memo-status",
-      text: memo.archived
-        ? t("已归档")
-        : memo.converted
-          ? t("已沉淀")
-          : memo.tags.includes("to-agent")
-            ? t("已委派 Agent")
-            : t("未处理"),
+      text: this.memoStatusLabel(memo),
     });
     const textEl = card.createDiv({ cls: "sd-memo-text", text: memo.text });
     // 长文本按行数钳制（CSS line-clamp），提供展开/收起，避免长速记撑爆列表。
@@ -546,8 +547,10 @@ export class MemoView extends ItemView {
     const folders = [normalizeFolder(settings.knowledgeFolder), normalizeFolder(settings.workLogFolder)]
       .filter((folder) => folder.length > 0);
     // 缓存扫描结果：compact 模式下（renderAll 路径）每 5 秒复用一次，避免每次 render() 都全库扫描。
+    // 目录组合进 key：设置改目录后不会继续命中旧目录的缓存。
     const now = Date.now();
-    const cached = this.knowledgeScanCache.get(limit);
+    const cacheKey = `${limit}|${folders.join("|")}`;
+    const cached = this.knowledgeScanCache.get(cacheKey);
     let files: TFile[];
     if (cached && now - cached.ts < 5_000) {
       files = cached.files;
@@ -557,7 +560,7 @@ export class MemoView extends ItemView {
         .filter((file) => folders.some((folder) => file.path.startsWith(`${folder}/`)))
         .sort((a, b) => b.stat.mtime - a.stat.mtime)
         .slice(0, limit);
-      this.knowledgeScanCache.set(limit, { files, ts: now });
+      this.knowledgeScanCache.set(cacheKey, { files, ts: now });
     }
 
     if (files.length === 0) {
