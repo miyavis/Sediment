@@ -36,11 +36,12 @@ export function renderClientsSection(ctx: SettingsSectionContext): void {
               ctx.plugin.store.settings.agentServerEnabled = true;
               try {
                 await ctx.plugin.saveSettings();
+                new Notice(t("已自动启用本地 API，MCP 客户端现在可以连接"));
               } catch (error) {
-                // 内存已置位但落盘失败：提示用户，避免重启后静默回退。
+                // 保存失败时服务不会被 applySettings 启动：不能提示"现在可以连接"。
+                ctx.plugin.store.settings.agentServerEnabled = false;
                 new Notice(`${t("保存设置失败")}: ${error instanceof Error ? error.message : String(error)}`);
               }
-              new Notice(t("已自动启用本地 API，MCP 客户端现在可以连接"));
             }
             ctx.rerender();
           } catch (error) {

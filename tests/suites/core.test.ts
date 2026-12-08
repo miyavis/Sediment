@@ -875,6 +875,7 @@ test("audit：restoreBackup 成功恢复内容；快照缺失不得清空笔记�
     const plugin = {
       app: { vault },
       store: { recordWriteDecision() {} },
+      agentApi: { backupNote: () => "rollback-1" },
     } as never;
 
     const file = new (TFile as unknown as new (path: string) => TFile)("notes/a.md");
@@ -884,6 +885,23 @@ test("audit：restoreBackup 成功恢复内容；快照缺失不得清空笔记�
     // 快照不存在（已被清理）→ 抛错，笔记内容不变。
     const before = written;
     await assert.rejects(() => restoreBackup(plugin, file, "nonexistent-snap"));
+    assert.equal(written, before);
+
+    // 快照被截断为空文件 → 按损坏中止，绝不清空笔记。
+    fs.writeFileSync(path.join(backupDir, "1700000000001-notes_a.md"), "", "utf8");
+    await assert.rejects(() => restoreBackup(plugin, file, "1700000000001-notes_a.md"), /内容为空或已损坏/);
+    assert.equal(written, before);
+
+    // 回退副本创建失败（backupNote 返回空串）→ 中止恢复，当前笔记不变。
+    const noRollback = {
+      app: { vault },
+      store: { recordWriteDecision() {} },
+      agentApi: { backupNote: () => "" },
+    } as never;
+    await assert.rejects(
+      () => restoreBackup(noRollback, file, "1700000000000-notes_a.md"),
+      /恢复副本创建失败/
+    );
     assert.equal(written, before);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -1104,6 +1122,7 @@ test("audit：中文/空格路径的快照可正常读取与恢复（差异对�
     const plugin = {
       app: { vault },
       store: { recordWriteDecision() {} },
+      agentApi: { backupNote: () => "rollback-1" },
     } as never;
 
     // 差异对比：必须读到原文，而不是被白名单挡掉返回空串。

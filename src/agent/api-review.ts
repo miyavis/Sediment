@@ -51,7 +51,6 @@ export const reviewMethods: ReviewMethods = {
     const ENTRY_KINDS = new Set([
       "memo", "task_snapshot", "task_complete", "delegate_task", "snapshot_tasks",
       "claim_agent_task", "complete_agent_task", "agent_task_claim", "agent_task_complete",
-      "revert_agent_change",
     ]);
     const isEntry = ENTRY_KINDS.has(kind);
     // 条目式写入没有全文 before，不能拿空串哈希冒充「内容校验」。

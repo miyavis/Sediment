@@ -92,7 +92,7 @@ test("validateFolderInput：列表拆分归一化，拒绝越界与非法写法"
     ok: true,
     value: "Sediment/knowledge",
   });
-  for (const value of ["../secret", "a/../b", "/etc", "C:/x", "a\\b", "a//b", "."]) {
+  for (const value of ["../secret", "a/../b", "/etc", "C:/x", "a\\b", "a//b", ".", "财务.", "a/项目."]) {
     const result = validateFolderInput(value, false);
     assert.equal(result.ok, false, `应拒绝 ${value}`);
     assert.ok(result.invalid, "应给出首个不合法片段");

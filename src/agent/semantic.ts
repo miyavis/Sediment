@@ -154,7 +154,13 @@ export class SemanticIndex {
       }
       this.vectors.set(path, vector);
     } catch {
-      // 读取失败时保留已删除的旧向量，下次全量重建会纠正。
+      // 旧 token/DF 已删除；读失败也必须回退文档数，否则分母计入幽灵文档，
+      // IDF 会持续偏差到下次全量重建。
+      if (had) this.documents = Math.max(0, this.documents - 1);
+      this.plugin.store.logDiagnostic(
+        "performance",
+        tf("语义索引增量更新失败，已跳过：{path}", { path })
+      );
     }
   }
 

@@ -5,22 +5,21 @@ import { fileURLToPath } from "node:url";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const out = path.join(root, "dist", "sediment");
 
-rmSync(out, { recursive: true, force: true });
-mkdirSync(path.join(out, "mcp-server"), { recursive: true });
-
 const files = [
   ["main.js", "main.js"],
   ["manifest.json", "manifest.json"],
   ["styles.css", "styles.css"],
   ["mcp-server/index.mjs", "mcp-server/index.mjs"],
 ];
-// 打包只搬运构建产物：单独运行 npm run package 时必须先有 main.js，否则给出可操作的提示。
+// 先校验再清理：单独运行 npm run package 缺产物时，不应先清空已有 dist。
 for (const [from] of files) {
   if (!existsSync(path.join(root, from))) {
     console.error(`缺少 ${from}：请先运行 npm run build（打包只是搬运构建产物）`);
     process.exit(1);
   }
 }
+rmSync(out, { recursive: true, force: true });
+mkdirSync(path.join(out, "mcp-server"), { recursive: true });
 for (const [from, to] of files) {
   copyFileSync(path.join(root, from), path.join(out, to));
 }

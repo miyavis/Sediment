@@ -1,7 +1,7 @@
 import { App, Component, MarkdownRenderer, Modal, Notice } from "obsidian";
 import { t, tf } from "../i18n";
 
-type DiffType = "same" | "add" | "remove";
+type DiffType = "same" | "add" | "remove" | "omit";
 
 interface DiffLine {
   type: DiffType;
@@ -9,12 +9,18 @@ interface DiffLine {
   newLine?: string;
   oldIndex?: number;
   newIndex?: number;
+  /** omit 行的提示文案 */
+  text?: string;
 }
 
 /** DP 单元格上限：超过后改用线性降级结果，避免审批弹窗冻结或 OOM。 */
 const MAX_DIFF_CELLS = 2_000_000;
 /** 单边行数上限：n×m 合法但一边极长（如 200 万行 vs 1 行）时 DP 仍会吃满内存。 */
 const MAX_DIFF_DIMENSION = 20_000;
+/** 渲染行数上限：变更点前后各保留这些行，其余折叠为省略提示，避免 DOM 逐行创建冻结弹窗。 */
+const CONTEXT_LINES = 40;
+/** 单侧压入 DiffLine 的硬上限（降级分支）：超出后同样折叠。 */
+const MAX_RENDER_LINES = 2_000;
 
 export interface DiffResult {
   lines: DiffLine[];
@@ -108,6 +114,31 @@ export function computeDiffResult(before: string, after: string): DiffResult {
       oldIndex: suffixOld + k + 1,
       newIndex: suffixNew + k + 1,
     });
+  }
+
+  // 统一裁剪：前后缀不随内容长度无限增长，降到 DOM 可承受的行数。
+  // 只保留第一个/最后一个变更行前后各 CONTEXT_LINES 行，其余折叠为 omit 提示。
+  const firstChange = lines.findIndex((line) => line.type !== "same" && line.type !== "omit");
+  if (firstChange >= 0) {
+    const lastChange = lines.findLastIndex((line) => line.type !== "same" && line.type !== "omit");
+    const keepStart = Math.max(0, firstChange - CONTEXT_LINES);
+    const keepEnd = Math.min(lines.length, lastChange + CONTEXT_LINES + 1);
+    if (keepStart > 0 || keepEnd < lines.length) {
+      const clipped: DiffLine[] = [];
+      if (keepStart > 0) clipped.push({ type: "omit", text: tf("省略前 {n} 行未变更内容", { n: keepStart }) });
+      clipped.push(...lines.slice(keepStart, keepEnd));
+      if (keepEnd < lines.length) {
+        clipped.push({ type: "omit", text: tf("省略后 {n} 行未变更内容", { n: lines.length - keepEnd }) });
+      }
+      return { lines: clipped, truncated: true };
+    }
+  }
+  // 没有变更行但内容极长（理论上 prefix 覆盖全文件）：只保留首末各 CONTEXT_LINES 行。
+  if (lines.length > MAX_RENDER_LINES) {
+    const clipped = lines.slice(0, CONTEXT_LINES);
+    clipped.push({ type: "omit", text: tf("省略中间 {n} 行", { n: lines.length - CONTEXT_LINES * 2 }) });
+    clipped.push(...lines.slice(lines.length - CONTEXT_LINES));
+    return { lines: clipped, truncated: true };
   }
   return { lines, truncated };
 }
@@ -307,6 +338,14 @@ export class DiffModal extends Modal {
 
   private renderLines(lines: DiffLine[]): void {
     for (const line of lines) {
+      if (line.type === "omit") {
+        for (const body of [this.left, this.right]) {
+          const row = body?.createDiv({ cls: "sd-diff-line is-omit" });
+          row?.createSpan({ cls: "sd-diff-ln", text: "…" });
+          row?.createSpan({ cls: "sd-diff-text", text: line.text ?? "…" });
+        }
+        continue;
+      }
       const side: Array<"old" | "new"> = line.type === "same" ? ["old", "new"] : [line.type === "remove" ? "old" : "new"];
       for (const target of side) {
         const body = target === "old" ? this.left : this.right;

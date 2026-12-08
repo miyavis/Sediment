@@ -22,8 +22,8 @@ const defaultClock: TrackerClock = {
 };
 
 /** 中文按字、英文按词计数。 */
-/** CJK 表意文字（含扩展 A/B/C/D/E 与兼容区），按字计数；其余按 ASCII 词计数。 */
-const CJK_CHAR = /[\u3400-\u4dbf\u4e00-\u9fff\u{20000}-\u{2a6df}\u{2a700}-\u{2b73f}\u{2b740}-\u{2b81f}\u{2b820}-\u{2ceaf}\uf900-\ufaff]/gu;
+/** CJK 表意文字：用 Unicode 脚本属性覆盖全部扩展区（A~I）、兼容区与 U+3007，按字计数。 */
+const CJK_CHAR = /\p{Script=Han}/gu;
 
 export function countWords(text: string): number {
   const cjk = (text.match(CJK_CHAR) ?? []).length;

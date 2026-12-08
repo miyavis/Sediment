@@ -271,7 +271,11 @@ async function call(path, params = {}, method = "GET") {
 function validateArgs(tool, args) {
   for (const [key, schema] of Object.entries(tool.inputSchema.properties ?? {})) {
     const value = args[key];
-    if (value === undefined || value === null) continue;
+    if (value === undefined) continue;
+    // 显式传 null 属于非法值（如 search_notes.mode=null），不能静默回退到默认行为。
+    if (value === null) {
+      throw new Error(`参数 ${key} 不支持：null`);
+    }
     if (schema.enum && !schema.enum.includes(value)) {
       throw new Error(`参数 ${key} 不支持：${String(value)}（可选：${schema.enum.join(", ")}）`);
     }
@@ -292,28 +296,31 @@ function validateArgs(tool, args) {
     ) {
       throw new Error(`manage_tasks.${args.action} 需要 path 与 line`);
     }
-    if ((args.action === "claim" || args.action === "complete_agent") && typeof args.id !== "string") {
+    if ((args.action === "claim" || args.action === "complete_agent") && (typeof args.id !== "string" || args.id === "")) {
       throw new Error(`manage_tasks.${args.action} 需要 id`);
     }
   }
-  if (tool.name === "manage_changes" && args.action === "revert" && typeof args.snapshotId !== "string") {
+  if (tool.name === "manage_changes" && args.action === "revert" && (typeof args.snapshotId !== "string" || args.snapshotId === "")) {
     throw new Error("manage_changes.revert 需要 snapshotId");
   }
-  assertSafePathArgs(args);
+  assertSafePathArgs(tool.name, args);
 }
 
-/** 路径类参数在桥接侧先挡明显越界写法（后端仍做权威校验，这里是纵深防御）。 */
-function assertSafePathArgs(args) {
-  for (const key of ["path", "folder", "snapshotId", "sourcePath", "resultPath"]) {
+/** 路径类参数在桥接侧先挡明显越界写法（后端仍做权威校验，这里是纵深防御）。
+ *  与后端 safeAgentPath 同口径：先归一化（反斜杠转正斜杠、剥前导斜杠、合并重复斜杠）再校验；
+ *  get_change_timeline 的 path 是子串过滤条件而非真实路径，不参与路径校验。 */
+function assertSafePathArgs(toolName, args) {
+  const keys = toolName === "get_change_timeline"
+    ? ["sourcePath", "resultPath"]
+    : ["path", "folder", "snapshotId", "sourcePath", "resultPath"];
+  for (const key of keys) {
     const value = args[key];
     if (typeof value !== "string" || value === "") continue;
-    const segments = value.split(/[\\/]/);
+    const normalized = value.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+/g, "/");
     if (
       value.includes("\0") ||
-      value.startsWith("/") ||
-      value.startsWith("\\") ||
-      /^[A-Za-z]:/.test(value) ||
-      segments.includes("..")
+      /^[A-Za-z]:/.test(normalized) ||
+      normalized.split("/").includes("..")
     ) {
       throw new Error(`非法路径参数 ${key}：${value}`);
     }

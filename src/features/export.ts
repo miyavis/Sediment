@@ -27,8 +27,9 @@ export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
 
 function csvEscape(value: string | number): string {
   const text = String(value);
-  // 公式注入：以 = + - @ 或制表/回车开头的文本先加单引号，Excel 不会当公式执行。
-  const guarded = typeof value === "string" && /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  // 公式注入：以空白（含前导空格/制表/回车）或 = + - @ 开头的文本先加单引号，
+  // Excel 打开时会跳过前导空格再解析公式，必须一并挡掉。
+  const guarded = typeof value === "string" && /^[\s=+\-@]/.test(text) ? `'${text}` : text;
   return /[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
 }
 

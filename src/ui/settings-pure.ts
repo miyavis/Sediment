@@ -37,7 +37,9 @@ export function parseBackupKeep(value: string): { count: number; valid: boolean 
 
 /** 解析本地 API 端口：1–65535 的整数，否则返回 null 表示忽略输入。 */
 export function parsePort(value: string): number | null {
-  const port = Number(value);
+  // 必须严格是十进制数字串：Number("0x20")=32、Number("1e2")=100 会让输入框与生效端口不一致。
+  if (!/^\d+$/.test(value.trim())) return null;
+  const port = Number(value.trim());
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
 }
 
@@ -67,7 +69,8 @@ export function validateFolderInput(value: string, list: boolean): FolderInputRe
       item.includes("\\") ||
       item.startsWith("/") ||
       /^[A-Za-z]:/.test(item) ||
-      item.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
+      // Windows 下尾部点与无后缀名等价，会导致黑白名单匹配漂移。
+      item.split("/").some((segment) => segment === "" || segment === "." || segment === ".." || /\.$/.test(segment));
     if (invalid) return { ok: false, value, invalid: item };
     items.push(item);
   }

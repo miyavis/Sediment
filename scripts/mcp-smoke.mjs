@@ -1,5 +1,10 @@
 import { spawn } from "node:child_process";
 import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// 路径相对脚本自身解析，从仓库外执行也能找到桥接脚本。
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 /** 本地假 HTTP 端点：验证 tools/call 真的经由桥接脚本打到 HTTP，而不只是本地参数校验。 */
 const server = http.createServer((req, res) => {
@@ -46,7 +51,8 @@ const messages = [
   },
 ];
 
-const child = spawn(process.execPath, ["mcp-server/index.mjs"], {
+const child = spawn(process.execPath, [path.join(root, "mcp-server/index.mjs")], {
+  cwd: root,
   env: { ...process.env, SEDIMENT_URL: `http://127.0.0.1:${port}`, SEDIMENT_TOKEN: "smoke-token" },
   stdio: ["pipe", "pipe", "pipe"],
 });
@@ -65,7 +71,13 @@ const watchdog = setTimeout(() => {
   timedOut = true;
   child.kill("SIGKILL");
 }, WATCHDOG_MS);
-const status = await new Promise((resolve) => child.on("close", resolve));
+const status = await new Promise((resolve) => {
+  child.on("error", (error) => {
+    console.error(`mcp bridge failed to start: ${error.message}`);
+    resolve(1);
+  });
+  child.on("close", resolve);
+});
 clearTimeout(watchdog);
 await new Promise((resolve) => server.close(resolve));
 if (timedOut) {

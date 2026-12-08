@@ -2459,6 +2459,12 @@ button.sd-knowledge-open:not(.clickable-icon):hover,
   opacity: 0.3;
 }
 
+.sd-diff-line.is-omit {
+  color: var(--text-faint);
+  font-style: italic;
+  background: var(--background-secondary);
+}
+
 .sd-diff-actions {
   display: flex;
   justify-content: flex-end;

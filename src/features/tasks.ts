@@ -243,8 +243,9 @@ export class TaskManager {
     if (scope === "agent") return this.agentTasks();
     const all = await this.scanFileTasks(opts);
     const today = dateKey(opts.date ?? new Date());
-    if (scope === "today") return all.filter((task) => !task.checked && task.date === today);
-    if (scope === "overdue") return all.filter((task) => !task.checked && task.date < today);
+    // 与 listGrouped 同口径：无日期笔记（#task 项目笔记）不算今日/逾期。
+    if (scope === "today") return all.filter((task) => !task.checked && !task.undated && task.date === today);
+    if (scope === "overdue") return all.filter((task) => !task.checked && !task.undated && task.date < today);
     return all;
   }
 

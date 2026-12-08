@@ -3,7 +3,7 @@ import { Notice, Setting } from "obsidian";
 import { localStamp } from "../utils/dates";
 import { t, tf } from "../i18n";
 import { confirmAction } from "./confirm-modal";
-import { parseBackupKeep } from "./settings-pure";
+import { parseBackupKeep, validateFolderInput } from "./settings-pure";
 import type { SettingsSectionContext } from "./settings-context";
 
 export function renderBackupSection(ctx: SettingsSectionContext): void {
@@ -26,7 +26,13 @@ export function renderBackupSection(ctx: SettingsSectionContext): void {
         .setPlaceholder("Sediment/backups")
         .setValue(settings.backupFolder)
         .onChange((value) => {
-          settings.backupFolder = value;
+          const result = validateFolderInput(value, false);
+          if (!result.ok) {
+            new Notice(tf("文件夹名不合法：{name}", { name: result.invalid ?? value }));
+            text.setValue(settings.backupFolder);
+            return;
+          }
+          settings.backupFolder = result.value;
           save();
         })
     );

@@ -1,4 +1,5 @@
 import { TFile, type Vault } from "obsidian";
+import { t } from "../i18n";
 import { contentHash } from "../utils/hash";
 import { fileExists, fileMtimeMs, readTextFile } from "../utils/node";
 import { vaultGetFullPath } from "../utils/vault";
@@ -53,7 +54,7 @@ function isValidBackupName(name: string): boolean {
 
 export type BackupRead =
   | { ok: true; content: string }
-  | { ok: false; reason: "invalid-name" | "missing" | "read-failed" };
+  | { ok: false; reason: "invalid-name" | "missing" | "read-failed" | "corrupt" };
 
 /** 类型化读取：调用方可以区分「名字非法/文件被清理/读失败」，不再把空串当成空笔记。 */
 export function readBackupResult(plugin: SedimentPlugin, name: string): BackupRead {
@@ -63,7 +64,10 @@ export function readBackupResult(plugin: SedimentPlugin, name: string): BackupRe
   const file = `${directory}/${name}`;
   if (!fileExists(file)) return { ok: false, reason: "missing" };
   try {
-    return { ok: true, content: readTextFile(file, "utf8") };
+    const content = readTextFile(file, "utf8");
+    // 空文件通常是被截断/写坏的快照；把它当成空笔记恢复会清空整篇笔记。
+    if (content === "") return { ok: false, reason: "corrupt" };
+    return { ok: true, content };
   } catch {
     return { ok: false, reason: "read-failed" };
   }
@@ -96,11 +100,13 @@ export async function restoreBackup(
   // 此时绝不能把笔记覆盖成空内容，必须按读取结果失败中止。
   const snapshot = readBackupResult(plugin, name);
   if (!snapshot.ok) {
-    throw new Error(
+    const reason =
       snapshot.reason === "read-failed"
         ? `快照文件读取失败，已中止恢复：${name}`
-        : `快照文件不存在或已被清理：${name}`
-    );
+        : snapshot.reason === "corrupt"
+          ? `快照文件内容为空或已损坏，已中止恢复：${name}`
+          : `快照文件不存在或已被清理：${name}`;
+    throw new Error(reason);
   }
   const content = snapshot.content;
   const before = await plugin.app.vault.read(file);
@@ -108,10 +114,14 @@ export async function restoreBackup(
   const api = (plugin as SedimentPlugin & {
     agentApi?: { backupNote?: (path: string, content: string, meta?: RestoreBackupMeta, preserveId?: string) => string };
   }).agentApi;
-  api?.backupNote?.(file.path, before, {
+  const rollbackId = api?.backupNote?.(file.path, before, {
     tool: meta.tool ?? "restore_snapshot",
     agent: meta.agent ?? "user",
   }, name);
+  // 没有回退保险就不覆盖：审计快照关闭或备份写入失败时 backupNote 返回空串。
+  if (!rollbackId) {
+    throw new Error(`${t("恢复副本创建失败")}，已中止恢复以保护当前笔记`);
+  }
   await plugin.app.vault.process(file, () => content);
   // 不可逆恢复必须留下审批决定：审计记录不可静默缺失。
   plugin.store.recordWriteDecision(

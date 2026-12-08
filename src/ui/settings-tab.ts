@@ -15,7 +15,7 @@ import { METRICS, type MetricKey, type SedimentSettings } from "../types";
 import { resolveLocale, setLocale, t, tf } from "../i18n";
 import { SETTINGS_SECTIONS } from "./settings-sections";
 import type { SettingsSectionContext } from "./settings-context";
-import { parseDailyNoteFormat } from "./settings-pure";
+import { parseDailyNoteFormat, validateFolderInput } from "./settings-pure";
 import { renderAgentSections } from "./settings-agent";
 import { renderBackupSection } from "./settings-backup";
 import { renderStatsSection } from "./settings-stats";
@@ -220,7 +220,13 @@ export class SedimentSettingTab extends PluginSettingTab {
           .setPlaceholder("Sediment/daily")
           .setValue(settings.dailyNoteFolder)
           .onChange((value) => {
-            settings.dailyNoteFolder = value;
+            const result = validateFolderInput(value, false);
+            if (!result.ok) {
+              new Notice(tf("文件夹名不合法：{name}", { name: result.invalid ?? value }));
+              text.setValue(settings.dailyNoteFolder);
+              return;
+            }
+            settings.dailyNoteFolder = result.value;
             save();
           })
       );
@@ -297,7 +303,13 @@ export class SedimentSettingTab extends PluginSettingTab {
           .setPlaceholder("Sediment/reviews")
           .setValue(settings.reviewFolder)
           .onChange((value) => {
-            settings.reviewFolder = value;
+            const result = validateFolderInput(value, false);
+            if (!result.ok) {
+              new Notice(tf("文件夹名不合法：{name}", { name: result.invalid ?? value }));
+              text.setValue(settings.reviewFolder);
+              return;
+            }
+            settings.reviewFolder = result.value;
             save();
           })
       );
