@@ -33,8 +33,8 @@ import { redactSecrets } from "../agent/security";
 import { allocateReviewKey, migrateReviewKeys } from "../features/review-keys";
 import { dateKey } from "../utils/dates";
 import { contentHash } from "../utils/hash";
-import { ensureFolder, normalizeFolder } from "../utils/vault";
-import { realPath } from "../utils/node";
+import { ensureFolder, normalizeFolder, vaultGetFullPath } from "../utils/vault";
+import { fileExists, realPath, renameFileSync } from "../utils/node";
 import { logError } from "../utils/log-error";
 
 /** 诊断日志保留上限：超出后按分类保留底线淘汰最旧记录。诊断弹窗按此上限提示「还有更多」。 */
@@ -74,12 +74,28 @@ export interface RestoreBackupResult {
   recovery: "saved" | "none";
 }
 
+/** 只用到 data.json 探测/改名所需的最小 adapter 面：测试桩与移动端适配器可能缺项，调用前逐个判空。 */
+interface DataFileAdapter {
+  exists?: (path: string) => Promise<boolean>;
+  rename?: (from: string, to: string) => Promise<void>;
+  getFullPath?: (path: string) => string;
+}
+
 /** 包装 Obsidian 的 loadData/saveData，提供按天读写与防抖保存。 */
 export class Store {
-  data: SedimentData = DEFAULT_DATA;
+  /**
+   * 每个实例独立一份默认值。字段初始化直接写 `= DEFAULT_DATA` 会让「还没 load 的实例」
+   * 与模块级默认对象共享同一批数组/对象：此时任何一次 logDiagnostic、设置改动都会写进
+   * 全局默认（后续实例与单测都会读到被污染的默认值）。深拷贝一次即可彻底隔离。
+   */
+  data: SedimentData = structuredClone(DEFAULT_DATA);
   migrationWarning: string | null = null;
   /** 最近一次 load/restore 保留的恢复副本路径（阻塞写入时供 Notice 展示）。 */
   recoveryCopyPath: string | null = null;
+  /** data.json 本身读不出来（解析失败 / 文件在但读回 null）：已改名保留坏文件并阻塞写入。 */
+  dataCorrupted = false;
+  /** 给人看的损坏原因；未损坏时为空串（设置页据此展示「重置为新库 / 从备份恢复」）。 */
+  corruptionReason = "";
   private persistenceBlocked = false;
   private saveTimer: number | null = null;
   /** 保存与备份串行链：避免并发 save/backup/restore 互相覆盖。 */
@@ -106,6 +122,8 @@ export class Store {
     detail?: string,
     schedule = true
   ): void {
+    // 诊断开关是唯一闸门：关闭时既不写记录、也不占 DIAGNOSTICS_CAP 配额、更不触发保存。
+    // logError 同样走这里，所以关闭后连错误类诊断也不会落库。
     if (!this.data.settings?.diagnosticsEnabled) return;
     this.data.diagnostics ??= [];
     this.data.diagnostics.unshift({
@@ -137,8 +155,111 @@ export class Store {
     }
   }
 
+  /**
+   * data.json 在库内的路径：优先用 manifest.dir（Obsidian 官方给插件目录），否则按 vault.configDir 拼。
+   * 两者都拿不到时返回空串——调用方必须把「定位不到 data.json」当作「文件存在」处理：
+   * 宁可误判成损坏并阻塞写入，也不能把读不出来的库当成全新安装，让下一次保存用空库覆盖原始数据。
+   */
+  private dataFilePath(): string {
+    const manifest = this.plugin.manifest as { dir?: string; id?: string } | undefined;
+    if (manifest?.dir) return `${manifest.dir}/data.json`;
+    const configDir = this.plugin.app?.vault?.configDir;
+    if (!configDir) return "";
+    return `${configDir}/plugins/${manifest?.id ?? "sediment"}/data.json`;
+  }
+
+  private dataFileAdapter(): DataFileAdapter | undefined {
+    // 官方 adapter 结构上已满足这个最小面（成员全可选），不需要再断言一次。
+    return this.plugin.app?.vault?.adapter;
+  }
+
+  /**
+   * 磁盘上是否真的存在 data.json：优先官方 adapter.exists，其次用绝对路径探测。
+   * 探测本身出错时按「存在」处理——宁可误判成损坏并阻塞写入，也不能把读不出来的库
+   * 当成全新安装，让下一次 save 用空库覆盖磁盘上的原始数据。
+   */
+  private async dataFileExists(): Promise<boolean> {
+    // 路径都定位不到：按「存在」保守处理（见 dataFilePath 的说明），不做任何磁盘探测。
+    const target = this.dataFilePath();
+    if (!target) return true;
+    const adapter = this.dataFileAdapter();
+    if (!adapter) return false;
+    try {
+      if (typeof adapter.exists === "function") return await adapter.exists(target);
+      const absolute = adapter.getFullPath?.(target);
+      return absolute ? fileExists(absolute) : false;
+    } catch (error) {
+      logError(this, "探测 data.json 是否存在失败", error);
+      return true;
+    }
+  }
+
+  /**
+   * 把磁盘上的坏 data.json 改名为恢复副本（data.json.corrupt-<时间戳>）。
+   * 只改名不重写：坏内容解析不出来，preserveRecoveryCopy 那条「解析后另存」的路走不通，
+   * 改名才能原样保住字节。失败时原文件保持原样（写入已被阻塞，不会被覆盖）。
+   */
+  private async quarantineDataFile(): Promise<string> {
+    const from = this.dataFilePath();
+    // 定位不到路径就没有可改名的目标：原文件保持原样（写入已被阻塞，不会被覆盖）。
+    if (!from) return "";
+    const adapter = this.dataFileAdapter();
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const to = `${from}.corrupt-${stamp}`;
+    try {
+      if (typeof adapter?.rename === "function") {
+        await adapter.rename(from, to);
+        return to;
+      }
+      const absolute = adapter?.getFullPath?.(from);
+      if (absolute) {
+        renameFileSync(absolute, `${absolute}.corrupt-${stamp}`);
+        return to;
+      }
+    } catch (error) {
+      logError(this, "坏 data.json 改名保留失败", error);
+    }
+    return "";
+  }
+
+  /**
+   * data.json 本身读不出来时的保守保护：改名保留坏文件、阻塞一切写入、不初始化空库覆盖磁盘。
+   * 为什么不能当全新安装：后续任何一次 save 都会把空库写回 data.json，原始数据就此丢失。
+   */
+  private async enterCorruptedState(reason: string): Promise<void> {
+    this.persistenceBlocked = true;
+    this.dataCorrupted = true;
+    this.corruptionReason = reason;
+    this.cancelSaveTimer();
+    // 内存态给一份全新空库供只读展示：sanitizeLoadedData 会复制 settings，
+    // 直接复用 DEFAULT_DATA 会让后续对 settings 的改动污染全局默认值。
+    this.data = sanitizeLoadedData({});
+    const quarantined = await this.quarantineDataFile();
+    this.recoveryCopyPath = quarantined || null;
+    const detail = quarantined
+      ? tf("恢复副本：{path}", { path: quarantined })
+      : t("坏 data.json 未能改名保留，原文件保持原样");
+    this.logDiagnostic("storage", reason, detail, false);
+    new Notice(`${reason}\n${detail}`);
+  }
+
   async load(): Promise<void> {
-    const raw = (await this.plugin.loadData()) as unknown;
+    let raw: unknown;
+    try {
+      raw = (await this.plugin.loadData()) as unknown;
+    } catch (error) {
+      // 读都读不出来（JSON 解析失败等）：必须按损坏处理，否则下一步就是空库覆盖坏文件。
+      const message = error instanceof Error ? error.message : String(error);
+      await this.enterCorruptedState(
+        tf("data.json 读取失败（{error}），已暂停写入以保护原始数据", { error: message })
+      );
+      return;
+    }
+    if (raw == null && (await this.dataFileExists())) {
+      // loadData 回 null 但磁盘上文件还在：内容被清空/截断，同样不能当全新安装。
+      await this.enterCorruptedState(t("data.json 存在但内容无法解析，已暂停写入以保护原始数据"));
+      return;
+    }
     const loaded = isRecord(raw) ? (raw as Partial<SedimentData>) : {};
     let recoveryPath = "";
     let migratedVersion = false;
@@ -308,6 +429,11 @@ export class Store {
 
   /** 把 data.json 备份写入库内普通文件夹，按设置保留最近若干份。失败向调用方抛错。 */
   async backupData(force = false, snapshot?: SedimentData): Promise<number> {
+    // 写入被阻塞（数据保护）时拒绝备份：此时内存态是空库，备份会写出空快照，
+    // 更糟的是 performBackup 会按保留份数把磁盘上真正可用的旧备份清理掉。
+    if (this.persistenceBlocked) {
+      throw new Error(t("数据写入已暂停以保护原始数据，暂时无法备份"));
+    }
     const data = snapshot ?? this.data;
     const next = this.backupChain.then(() => this.performBackup(force, data));
     this.backupChain = next.catch(() => 0);
@@ -353,7 +479,11 @@ export class Store {
     return 1;
   }
 
-  /** 列出备份目录中的 data.json 备份，按时间倒序（供恢复 UI 使用）。 */
+  /**
+   * 列出备份目录中的 data.json 备份，按时间倒序（供恢复 UI 使用）。
+   * 复用既有实现、不另起一套：`await store.listDataBackups()` 同样可用（await 数组即数组本身），
+   * 条目上的 name 可直接喂给 restoreDataBackup，savedAt/size 供列表展示。
+   */
   listDataBackups(): DataBackupInfo[] {
     const folder = normalizeFolder(this.data.settings.backupFolder);
     return this.plugin.app.vault
@@ -411,10 +541,26 @@ export class Store {
     }
     // 恢复前保留当前 data.json，恢复错了也能回退。
     // 当前数据存在但副本写不出去时中止恢复：没有回退保险就覆盖，等于不可逆地丢数据。
-    const currentRaw = (await this.plugin.loadData()) as unknown;
+    // 当前 data.json 已损坏到读不出来时（保守保护期间）无法解析后另存，改用改名原样保留字节。
+    let currentRaw: unknown = null;
+    let readable = true;
+    try {
+      currentRaw = (await this.plugin.loadData()) as unknown;
+    } catch (error) {
+      readable = false;
+      logError(this, "当前 data.json 读取失败，改为改名保留", error);
+    }
     let recoveryPath = "";
     let recovery: RestoreBackupResult["recovery"] = "none";
-    if (currentRaw != null) {
+    if (!readable) {
+      recoveryPath = await this.quarantineDataFile();
+      if (recoveryPath) {
+        recovery = "saved";
+      } else {
+        // 改名也失败：用户已明确选择恢复，继续覆盖，但把「没有回退副本」记进诊断。
+        logError(this, "坏 data.json 改名保留失败，恢复将继续覆盖当前文件", "quarantine failed");
+      }
+    } else if (currentRaw != null) {
       recoveryPath = await this.preserveRecoveryCopy(currentRaw);
       if (!recoveryPath) {
         throw new Error(t("恢复副本创建失败，已中止恢复：当前数据未被覆盖"));
@@ -423,15 +569,31 @@ export class Store {
     }
     // 只恢复数据域：settings（权限、白名单、目录、端口、令牌）保留当前值，
     // 否则修统计会把旧权限/旧令牌一起回滚，令牌也会被备份里的空值覆盖成 401。
+    // 快照索引与待审队列不从备份回写：备份里的旧索引会「复活」磁盘上已不存在的快照，
+    // 旧待审项也会回到队列里变成点不动的死项。
+    const currentSnapshots = this.data.snapshots ?? [];
+    const snapshotDir = vaultGetFullPath(
+      this.plugin.app.vault,
+      `${this.plugin.app.vault.configDir}/plugins/sediment/backups`
+    );
+    // 拿不到绝对路径（adapter 不支持）时无法判断快照文件是否还在，保守保留当前索引全部条目。
+    const snapshots = snapshotDir
+      ? currentSnapshots.filter((snapshot) => fileExists(`${snapshotDir}/${snapshot.id}`))
+      : currentSnapshots;
     await this.plugin.saveData({
       ...candidate,
       version: 1,
+      snapshots,
+      pendingWrites: [],
       settings: { ...this.data.settings, agentServerToken: this.data.settings.agentServerToken },
     });
     this.persistenceBlocked = false;
     this.migrationWarning = null;
+    this.dataCorrupted = false;
+    this.corruptionReason = "";
     this.recoveryCopyPath = null;
     await this.load();
+    new Notice(t("已恢复数据备份：待审队列已清空，快照索引保留当前值（磁盘上已不存在的快照已剔除）"));
     return { recoveryPath, recovery };
     } finally {
       this.restoring = false;
@@ -443,8 +605,34 @@ export class Store {
     return this.persistenceBlocked;
   }
 
+  /**
+   * 用户确认「重置为新库」后调用：写入一份空库并解除写入阻塞。
+   * 之前改名的坏文件（data.json.corrupt-*）不会被删除或清理，recoveryCopyPath 继续指向它。
+   * 设置项沿用当前内存态（令牌/权限/目录）：重置只清统计数据，不该顺手把用户锁在门外。
+   */
+  async resetToFreshData(): Promise<void> {
+    await this.waitForIdleIO();
+    if (this.restoring) throw new Error(t("已有数据恢复正在进行"));
+    this.restoring = true;
+    try {
+      const fresh = sanitizeLoadedData({ version: 1, settings: { ...this.data.settings } });
+      // 先落盘再解除阻塞：写失败时保持保护状态，磁盘上的坏文件/恢复副本原样不动。
+      await this.plugin.saveData(fresh);
+      this.data = fresh;
+      this.cancelSaveTimer();
+      this.persistenceBlocked = false;
+      this.dataCorrupted = false;
+      this.corruptionReason = "";
+      this.migrationWarning = null;
+      new Notice(t("已重置为新库；原始数据保留在恢复副本中"));
+    } finally {
+      this.restoring = false;
+    }
+  }
+
   scheduleSave(delay = 800): void {
-    if (this.restoring) return;
+    // 阻塞期间连定时器都不排：save 本身也会 no-op，这里只是避免空库反复排队空转。
+    if (this.persistenceBlocked || this.restoring) return;
     if (this.saveTimer !== null) nodeClearTimeout(this.saveTimer);
     this.saveTimer = nodeSetTimeout(() => {
       this.saveTimer = null;
@@ -560,7 +748,7 @@ export class Store {
     this.scheduleSave();
   }
 
-  /** 永久记录一次待审写入的人工决定，供变更时间线审计（含驳回）。 */
+  /** 记录一次待审写入的人工决定，供变更时间线审计（含驳回）；只保留最近 500 条，更早的会被挤出。 */
   recordWriteDecision(
     record: {
       id: string;
@@ -570,6 +758,7 @@ export class Store {
       beforeHash?: string;
       afterHash?: string;
       snapshotId?: string;
+      previewTruncated?: boolean;
     },
     decision: WriteDecisionRecord["decision"],
     reason?: string
@@ -587,6 +776,7 @@ export class Store {
       ...(record.beforeHash ? { beforeHash: record.beforeHash } : {}),
       ...(record.afterHash ? { afterHash: record.afterHash } : {}),
       ...(record.snapshotId ? { snapshotId: record.snapshotId } : {}),
+      ...(record.previewTruncated ? { previewTruncated: true } : {}),
     });
     if (this.data.writeDecisions.length > 500) this.data.writeDecisions.length = 500;
     this.scheduleSave();

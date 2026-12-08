@@ -93,6 +93,10 @@ export class SemanticIndex {
   private documents = 0;
   private dirty = true;
   private buildPromise: Promise<void> | null = null;
+  /** 增量更新串行队列：DF/documents 是全局共享状态，两个路径的更新重叠会互相踩。 */
+  private updateQueue: Promise<void> = Promise.resolve();
+  /** 失效代数：await 读盘期间若发生 invalidate()/全量重建，迟到的回填必须丢弃。 */
+  private generation = 0;
   private embeddingVectors = new Map<string, number[]>();
   private embeddingCache = new Map<string, { hash: string; vector: number[] }>();
   private embeddingKey = "";
@@ -104,6 +108,8 @@ export class SemanticIndex {
 
   invalidate(): void {
     this.dirty = true;
+    // 正在 await 读盘的增量更新不能再回填：索引已整体失效，下次搜索会全量重建。
+    this.generation += 1;
     // 索引仍惰性重建（搜索时才做）；embedding 失败只允许每分钟重试一次。
     const now = Date.now();
     if (now - this.lastEmbeddingRetryAt > 60_000) {
@@ -116,12 +122,30 @@ export class SemanticIndex {
    * 单文件变更的增量更新：只重算该文件向量并调整 DF。
    * TF-IDF 的 idf 会随 DF 轻微漂移，这里接受近似，避免每次库事件全量重读；
    * embedding 模式已有按 hash 的增量缓存，仍走全量失效那条路径。
+   *
+   * 「同步改索引 → 读文件 → 回填」整段串行执行：DF 与 documents 是全局计数，
+   * 同路径（或跨路径）两次更新重叠会让同一份词频被累加两次。签名保持不变，
+   * 调用方仍可 fire-and-forget。
    */
-  async invalidatePath(path: string): Promise<void> {
-    if (this.dirty || this.plugin.store.settings.semanticEngine === "embedding") {
+  invalidatePath(path: string): Promise<void> {
+    const task = this.updateQueue
+      .then(() => this.updatePath(path))
+      .catch((error: unknown) => {
+        // 队列链上不能留未处理的 rejection：一次异常不能卡死后续所有增量更新。
+        console.error("Sediment: 语义索引增量更新异常", error);
+      });
+    this.updateQueue = task;
+    return task;
+  }
+
+  private async updatePath(path: string): Promise<void> {
+    // 全量重建进行中（buildPromise 未空）时 DF/documents 正被整体重写，
+    // 这时做增量会互相写花：改为整体失效，让 build 的 do-while 再跑一轮。
+    if (this.dirty || this.buildPromise !== null || this.plugin.store.settings.semanticEngine === "embedding") {
       this.invalidate();
       return;
     }
+    const generation = this.generation;
     const had = this.tokenCounts.has(path);
     const previous = this.tokenCounts.get(path);
     if (previous) {
@@ -142,6 +166,8 @@ export class SemanticIndex {
     }
     try {
       const text = await this.plugin.app.vault.cachedRead(file);
+      // 读盘期间索引已失效/重建：旧计数已被重建覆盖，迟到的回填只会把 DF 写花。
+      if (generation !== this.generation) return;
       const counts = new Map<string, number>();
       for (const token of tokenizeSemanticText(text)) counts.set(token, (counts.get(token) ?? 0) + 1);
       this.tokenCounts.set(path, counts);
@@ -157,6 +183,8 @@ export class SemanticIndex {
       }
       this.vectors.set(path, vector);
     } catch {
+      // 读盘期间索引已失效/重建：计数已由重建重写，这里再回退只会把 documents 减花。
+      if (generation !== this.generation) return;
       // 旧 token/DF 已删除；读失败也必须回退文档数，否则分母计入幽灵文档，
       // IDF 会持续偏差到下次全量重建。
       if (had) this.documents = Math.max(0, this.documents - 1);
@@ -198,6 +226,8 @@ export class SemanticIndex {
   private async buildOnce(): Promise<void> {
     const vault = this.plugin.app.vault;
     const files = vault.getMarkdownFiles().filter((file) => this.fileAllowed(file));
+    // 全量重建会清空并重写 DF/documents：此时仍在 await 读盘的增量回填必须作废。
+    this.generation += 1;
 
     this.vectors.clear();
     this.tokenCounts.clear();

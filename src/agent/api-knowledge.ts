@@ -4,7 +4,7 @@
 import { TFile } from "obsidian";
 import { t, tf } from "../i18n";
 import { countWords } from "../tracker";
-import { dateKey, hhmm } from "../utils/dates";
+import { dateKey, hhmm, isValidDateKey } from "../utils/dates";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
 import { isSafePathSegmentName } from "./access";
 import { ApiError, safeAgentPath } from "./api";
@@ -30,9 +30,11 @@ function fmScalar(value: string): string {
 export const knowledgeMethods: KnowledgeMethods = {
   async recordWorkLog(this: AgentApi, input: WorkLogInput, bypassConfirm = false, meta?: WriteMeta) {
     const now = new Date();
+    // 重放用挂起时固化的日期与路径：跨零点采纳必须写回挂起那天的日志。
+    const date = meta?.date && isValidDateKey(meta.date) ? meta.date : dateKey(now);
     const log: WorkLogRecord = {
       id: `${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      date: dateKey(now),
+      date,
       time: hhmm(now),
       agent: String(input.agent || "agent").slice(0, 40),
       task: String(input.task || "").trim(),
@@ -44,7 +46,7 @@ export const knowledgeMethods: KnowledgeMethods = {
       tags: Array.isArray(input.tags) ? input.tags.map((tag) => String(tag).replace(/^#/, "")) : [],
     };
     const folder = normalizeFolder(this.plugin.store.settings.workLogFolder);
-    const path = folder ? `${folder}/${log.date}.md` : `${log.date}.md`;
+    const path = meta?.path ?? (folder ? `${folder}/${log.date}.md` : `${log.date}.md`);
     const logExists = this.vault.getAbstractFileByPath(path) instanceof TFile;
     this.assertPathAllowed(path, logExists ? "patch" : "create");
 
@@ -70,14 +72,20 @@ export const knowledgeMethods: KnowledgeMethods = {
       const exists = abstract instanceof TFile;
       const previous = exists ? await this.vault.read(abstract) : "";
       const preview = exists ? previous : `# ${t("工作日志")} ${log.date}\n\n`;
-      return this.holdForConfirm("record_work_log", path, "worklog", { input }, previous, `${preview.trimEnd()}\n\n${block}`, meta);
+      return this.holdForConfirm(
+        "record_work_log", path, "worklog", { input, path, date: log.date }, previous,
+        `${preview.trimEnd()}\n\n${block}`, meta
+      );
     }
 
     await ensureFolder(this.vault, folder);
     const abstract = this.vault.getAbstractFileByPath(path);
-    const file: TFile = abstract instanceof TFile ? abstract : await this.vault.create(path, `# ${t("工作日志")} ${log.date}\n\n`);
+    const existed = abstract instanceof TFile;
+    const file: TFile = existed ? abstract : await this.vault.create(path, `# ${t("工作日志")} ${log.date}\n\n`);
     const previous = await this.vault.read(file);
     this.plugin.tracker.markAgentWrite(path);
+    // 条目式写入同样要可回退：落盘前给已存在的日志建快照；本次新建的文件没有可回退的原文。
+    if (existed) this.backupNote(path, previous, meta);
     await this.vault.modify(file, `${previous.trimEnd()}\n\n${block}`);
     this.plugin.store.updateDay(log.date, (day) => { day.aiWordsAdded += countWords(block); });
     this.plugin.store.addWorkLog(log);
@@ -118,14 +126,19 @@ export const knowledgeMethods: KnowledgeMethods = {
     const folder = [base, category, sub].filter(Boolean).join("/");
     this.assertPathAllowed(folder ? `${folder}/placeholder.md` : "placeholder.md", "create");
 
-    const today = dateKey(new Date());
+    const today = meta?.date && isValidDateKey(meta.date) ? meta.date : dateKey(new Date());
     let fileName = `${today}-${safeTitle}.md`;
     let path = folder ? `${folder}/${fileName}` : fileName;
     let counter = 2;
-    while (this.vault.getAbstractFileByPath(path)) {
-      fileName = `${today}-${safeTitle}-${counter}.md`;
-      path = folder ? `${folder}/${fileName}` : fileName;
-      counter += 1;
+    // 重放用挂起时固化的路径：跨零点采纳不能改成第二天的文件名，也不能撞上期间新建的同名笔记。
+    if (!meta?.path) {
+      while (this.vault.getAbstractFileByPath(path)) {
+        fileName = `${today}-${safeTitle}-${counter}.md`;
+        path = folder ? `${folder}/${fileName}` : fileName;
+        counter += 1;
+      }
+    } else {
+      path = meta.path;
     }
     const safePath = safeAgentPath(path, this.vault.configDir ?? "");
     if (safePath !== path) throw new ApiError("FORBIDDEN", t("知识笔记目标路径不合法"), 403);
@@ -157,7 +170,8 @@ export const knowledgeMethods: KnowledgeMethods = {
 
     this.assertPathAllowed(path, "create");
     if (!bypassConfirm && (meta?.hold || this.isConfirmMode())) {
-      return { ...this.holdForConfirm("add_knowledge", path, "knowledge", { input }, "", doc, meta), path };
+      // 固化路径与日期：跨零点采纳必须写回挂起时算好的文件名，不能按当前时间重算。
+      return { ...this.holdForConfirm("add_knowledge", path, "knowledge", { input, path, date: today }, "", doc, meta), path };
     }
     await ensureFolder(this.vault, folder);
     this.plugin.tracker.markAgentWrite(path);

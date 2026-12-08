@@ -72,6 +72,10 @@ const TOOLS = [
         path: { type: "string" },
         content: { type: "string" },
         action: { type: "string", enum: ["create", "append", "overwrite"], description: "默认 create" },
+        idempotencyKey: {
+          type: "string",
+          description: "可选幂等键；同键重放返回首次结果，不重复落盘",
+        },
       },
       required: ["path", "content"],
     },
@@ -95,6 +99,10 @@ const TOOLS = [
         ifMatch: { type: "string" },
         expectedMtime: { type: "number" },
         dryRun: { type: "boolean" },
+        idempotencyKey: {
+          type: "string",
+          description: "可选幂等键；同键重放返回首次结果，不重复落盘",
+        },
       },
       required: ["path", "content"],
     },
@@ -109,6 +117,10 @@ const TOOLS = [
         tags: { type: "array", items: { type: "string" } },
         sourcePath: { type: "string" },
         sourceLine: { type: "number" },
+        idempotencyKey: {
+          type: "string",
+          description: "可选幂等键；同键重放返回首次结果，不重复落盘",
+        },
       },
       required: ["text"],
     },
@@ -127,6 +139,10 @@ const TOOLS = [
         agent: { type: "string" },
         source: { type: "string" },
         links: { type: "array", items: { type: "string" } },
+        idempotencyKey: {
+          type: "string",
+          description: "可选幂等键；同键重放返回首次结果，不重复落盘",
+        },
       },
       required: ["title", "content"],
     },
@@ -145,6 +161,10 @@ const TOOLS = [
         openQuestions: { type: "string" },
         files: { type: "array", items: { type: "string" } },
         tags: { type: "array", items: { type: "string" } },
+        idempotencyKey: {
+          type: "string",
+          description: "可选幂等键；同键重放返回首次结果，不重复落盘",
+        },
       },
       required: ["task", "summary"],
     },
@@ -161,6 +181,10 @@ const TOOLS = [
         path: { type: "string" },
         line: { type: "number" },
         resultPath: { type: "string" },
+        idempotencyKey: {
+          type: "string",
+          description: "可选幂等键；同键重放返回首次结果，不重复落盘",
+        },
       },
       required: ["action"],
     },
@@ -196,6 +220,10 @@ const TOOLS = [
         action: { type: "string", enum: ["list", "revert"] },
         snapshotId: { type: "string" },
         limit: { type: "number" },
+        idempotencyKey: {
+          type: "string",
+          description: "可选幂等键；同键重放返回首次结果，不重复落盘",
+        },
       },
       required: ["action"],
     },
@@ -212,7 +240,35 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "get_pending_status",
+    description: "查询待审写入现在怎样了：pending / approved / rejected / stale；可按 id 查单条，省略则列出最近条目。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "待审写入 id；省略则返回最近条目" },
+        limit: { type: "number", description: "最多返回条数，默认 50" },
+      },
+    },
+  },
 ];
+
+/** 带 HTTP 语义（业务错误码 + 状态码）的错误，供 tools/call 的 isError 文本透出。 */
+function httpError(message, code, status) {
+  const error = new Error(message);
+  if (code !== undefined && code !== null) error.code = String(code);
+  if (status !== undefined && status !== null) error.status = Number(status);
+  return error;
+}
+
+/** 把错误格式化成 isError 文本；有 code/status 时追加，避免语义在桥接层丢失。 */
+function formatError(error) {
+  const parts = [];
+  if (error?.code !== undefined) parts.push(`code=${error.code}`);
+  if (error?.status !== undefined && !Number.isNaN(Number(error.status))) parts.push(`status=${error.status}`);
+  const message = error?.message ?? String(error);
+  return parts.length > 0 ? `Error: ${message} (${parts.join(", ")})` : `Error: ${message}`;
+}
 
 function request(url, method, payload, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
@@ -239,7 +295,8 @@ function request(url, method, payload, extraHeaders = {}) {
         let data;
         try { data = JSON.parse(raw); } catch { data = raw; }
         if (res.statusCode >= 200 && res.statusCode < 300) resolve(data);
-        else reject(new Error(data?.error || `HTTP ${res.statusCode}`));
+        // 保留 HTTP 状态码与业务错误码：只回一句文本会让 Agent 分不清 400/403/409。
+        else reject(httpError(data?.error || `HTTP ${res.statusCode}`, data?.code, res.statusCode));
       });
     });
     req.setTimeout(REQUEST_TIMEOUT_MS, () => {
@@ -251,7 +308,7 @@ function request(url, method, payload, extraHeaders = {}) {
   });
 }
 
-async function call(path, params = {}, method = "GET") {
+async function call(path, params = {}, method = "GET", extraHeaders = {}) {
   // 令牌缺失与令牌错误分开提示：缺失是配置问题，401 才是令牌不匹配。
   if (!TOKEN) {
     throw new Error("缺少令牌：请设置 SEDIMENT_TOKEN 环境变量（插件设置 → Agent 接入可复制）");
@@ -259,7 +316,7 @@ async function call(path, params = {}, method = "GET") {
   const url = new URL(path, BASE);
   url.searchParams.set("agent", process.env.AGENT_NAME || "");
   // 令牌只走 Authorization 头，不再放查询串（会落入日志/代理缓存）。
-  const headers = { Authorization: `Bearer ${TOKEN}` };
+  const headers = { Authorization: `Bearer ${TOKEN}`, ...extraHeaders };
   if (method === "POST") return request(url, method, params, headers);
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
@@ -336,6 +393,12 @@ async function dispatch(name, args) {
   if (missing.length > 0) throw new Error(`缺少必填参数：${missing.join(", ")}`);
   validateArgs(tool, args);
 
+  // 可选幂等键：只对写请求生效，透传为 Idempotency-Key 头，供插件侧去重重放。
+  const idemHeaders =
+    typeof args.idempotencyKey === "string" && args.idempotencyKey !== ""
+      ? { "Idempotency-Key": args.idempotencyKey }
+      : {};
+
   switch (name) {
     case "get_daily_context":
       return call("/context", { days: args.days ?? 7 });
@@ -354,7 +417,7 @@ async function dispatch(name, args) {
         ? call("/note-metadata", { path: args.path })
         : call("/note", { path: args.path });
     case "write_note":
-      return call("/note", { path: args.path, content: args.content, mode: args.action ?? "create" }, "POST");
+      return call("/note", { path: args.path, content: args.content, mode: args.action ?? "create" }, "POST", idemHeaders);
     case "patch_note":
       return call("/patch-note", {
         path: args.path,
@@ -367,14 +430,14 @@ async function dispatch(name, args) {
         ifMatch: args.ifMatch ?? "",
         expectedMtime: args.expectedMtime,
         dryRun: args.dryRun === true,
-      }, "POST");
+      }, "POST", idemHeaders);
     case "add_memo":
       return call("/memo", {
         text: args.text,
         tags: args.tags ?? [],
         sourcePath: args.sourcePath ?? "",
         sourceLine: args.sourceLine ?? 0,
-      }, "POST");
+      }, "POST", idemHeaders);
     case "add_knowledge":
       return call("/knowledge", {
         title: args.title,
@@ -385,7 +448,7 @@ async function dispatch(name, args) {
         agent: args.agent ?? "",
         source: args.source ?? "",
         links: args.links ?? [],
-      }, "POST");
+      }, "POST", idemHeaders);
     case "record_work_log":
       return call("/worklog", {
         agent: args.agent ?? "",
@@ -396,16 +459,16 @@ async function dispatch(name, args) {
         openQuestions: args.openQuestions ?? "",
         files: args.files ?? [],
         tags: args.tags ?? [],
-      }, "POST");
+      }, "POST", idemHeaders);
     case "manage_tasks":
       switch (args.action) {
         case "list": return call("/tasks", { scope: args.scope ?? "all" });
-        case "complete": return call("/tasks/complete", { path: args.path, line: args.line }, "POST");
-        case "delegate": return call("/tasks/delegate", { path: args.path, line: args.line }, "POST");
-        case "snapshot": return call("/tasks/snapshot", {}, "POST");
-        case "claim": return call("/agent-task/claim", { id: args.id }, "POST");
+        case "complete": return call("/tasks/complete", { path: args.path, line: args.line }, "POST", idemHeaders);
+        case "delegate": return call("/tasks/delegate", { path: args.path, line: args.line }, "POST", idemHeaders);
+        case "snapshot": return call("/tasks/snapshot", {}, "POST", idemHeaders);
+        case "claim": return call("/agent-task/claim", { id: args.id }, "POST", idemHeaders);
         case "complete_agent":
-          return call("/agent-task/complete", { id: args.id, resultPath: args.resultPath ?? "" }, "POST");
+          return call("/agent-task/complete", { id: args.id, resultPath: args.resultPath ?? "" }, "POST", idemHeaders);
       }
       throw new Error("manage_tasks.action 无效");
     case "get_workspace_state":
@@ -457,7 +520,7 @@ async function dispatch(name, args) {
       }
     case "manage_changes":
       if (args.action === "list") return call("/agent/audit", { limit: args.limit ?? 20 });
-      if (args.action === "revert") return call("/agent/revert", { snapshotId: args.snapshotId }, "POST");
+      if (args.action === "revert") return call("/agent/revert", { snapshotId: args.snapshotId }, "POST", idemHeaders);
       throw new Error("manage_changes.action 无效");
     case "get_change_timeline":
       return call("/change-timeline", {
@@ -465,6 +528,9 @@ async function dispatch(name, args) {
         agent: args.agent ?? "",
         path: args.path ?? "",
       });
+    case "get_pending_status":
+      // id 省略时由插件侧返回列表；单条越权/未知 id 由插件侧返回 403/404 并原样透出。
+      return call("/pending", { id: args.id, limit: args.limit ?? 50 });
   }
 }
 
@@ -504,7 +570,7 @@ async function handle(message) {
         send({
           jsonrpc: "2.0",
           id,
-          result: { content: [{ type: "text", text: `Error: ${error.message}` }], isError: true },
+          result: { content: [{ type: "text", text: formatError(error) }], isError: true },
         });
       }
       break;

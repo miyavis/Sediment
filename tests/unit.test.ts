@@ -5,3 +5,5 @@ import "./suites/views.test";
 import "./suites/misc.test";
 import "./suites/settings.test";
 import "./suites/timeline.test";
+import "./suites/pending-status.test";
+import "./suites/onload.test";

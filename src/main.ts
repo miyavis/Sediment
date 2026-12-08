@@ -1,4 +1,4 @@
-import { addIcon, Notice, Plugin, TFile, WorkspaceSidedock, type WorkspaceLeaf, type WorkspaceParent } from "obsidian";
+import { addIcon, Menu, Notice, Plugin, TFile, WorkspaceSidedock, type WorkspaceLeaf, type WorkspaceParent } from "obsidian";
 import { AgentApi, generateToken } from "./agent/api";
 import { AgentServer } from "./agent/server";
 import { SemanticIndex } from "./agent/semantic";
@@ -19,12 +19,37 @@ import { SedimentSettingTab } from "./ui/settings-tab";
 import { ChangelogModal } from "./ui/changelog-modal";
 import { SEDIMENT_ICON_ID, SEDIMENT_ICON_SVG, SEDIMENT_MEMO_ICON_ID, SEDIMENT_MEMO_ICON_SVG } from "./ui/logo";
 import { normalizeFolder, ensureFolder } from "./utils/vault";
-import { addDays, dateKey, isSameLocalDay, parseKey, startOfWeek } from "./utils/dates";
-import { DashboardView, DASHBOARD_VIEW_TYPE } from "./views/dashboard-view";
+import { dateKey, isSameLocalDay, startOfWeek } from "./utils/dates";
+import {
+  DashboardView,
+  DASHBOARD_VIEW_TYPE,
+  buildArtStyleMenu,
+  currentActiveStreak,
+  longestActiveStreak,
+} from "./views/dashboard-view";
 import { MemoView, MEMO_VIEW_TYPE } from "./views/memo-view";
 import { Tracker } from "./tracker";
 import { localeFromPersisted, resolveLocale, setLocale, t, tf } from "./i18n";
 import { appendSvg } from "./utils/dom";
+
+/**
+ * 把代码块围栏片段写进剪贴板：命令面板是这两个代码块唯一的界面入口。
+ * 不依赖插件实例状态，做成模块级函数——命令回调与单测都不必伪造 `this`。
+ */
+function copyEmbedCode(kind: "sediment-heatmap" | "sediment-today"): void {
+  // 参数写全默认值：粘贴后能直接看到可改的项（parseEmbedOptions 接受 metric / weeks）。
+  const snippet =
+    kind === "sediment-heatmap"
+      ? "```sediment-heatmap\nmetric: contribution\nweeks: 53\n```"
+      : "```sediment-today\n```";
+  void navigator.clipboard
+    .writeText(snippet)
+    .then(() => new Notice(tf("已复制 {block} 代码块，粘贴到笔记即可", { block: kind })))
+    .catch((error: unknown) => {
+      console.error("Sediment: 复制嵌入代码失败", error);
+      new Notice(t("复制失败，请手动选择文本"));
+    });
+}
 
 export class SedimentPlugin extends Plugin {
   store!: Store;
@@ -43,7 +68,7 @@ export class SedimentPlugin extends Plugin {
     this.store = new Store(this);
     // 启动 Notice 语言顺序：先从持久化数据预读语言，保证 store.load() 生成的
     // 迁移警告按用户语言输出（EN 用户不再看到默认中文提示）。
-    setLocale(localeFromPersisted(await this.loadData()));
+    await this.preloadLocale();
     await this.store.load();
     if (this.store.migrationWarning) {
       // 写入被阻塞时启动阶段提示一次，并告知恢复副本位置。
@@ -96,7 +121,7 @@ export class SedimentPlugin extends Plugin {
     // Agent 通过 MCP 写入笔记后，自动刷新看板与速记面板。
     const vault = this.app.vault;
     const onVaultChange = (path: string): void => {
-      // 单文件增量更新语义索引，避免大库每次改动全量重建。
+      // 单文件增量更新语义索引，避免大库每次改动全量重建（内部按队列串行，不阻塞事件）。
       void this.semantic.invalidatePath(path);
       this.tasks.invalidate(path);
       this.scheduleRefresh(path);
@@ -137,6 +162,20 @@ export class SedimentPlugin extends Plugin {
 
     this.registerCommands();
     this.addSettingTab(new SedimentSettingTab(this.app, this));
+  }
+
+  /**
+   * 预读持久化语言：data.json 读失败（损坏/权限/磁盘错误）不能阻断插件启动，
+   * 回退默认语言后继续走 store.load()——那里的数据错误路径照旧自己处理，
+   * 这里只负责不让「读一次语言」把整个 onload 炸掉。
+   */
+  private async preloadLocale(): Promise<void> {
+    try {
+      setLocale(localeFromPersisted(await this.loadData()));
+    } catch (error) {
+      console.error("Sediment: 预读语言失败，回退默认语言", error);
+      setLocale(localeFromPersisted(undefined));
+    }
   }
 
   /** 集中注册全部命令，避免 onload 过长。 */
@@ -190,12 +229,14 @@ export class SedimentPlugin extends Plugin {
       callback: () => {
         const today = dateKey(new Date());
         const day = this.store.getDay(today);
+        // 导出是用户自己的动作：数据全部直读 store，不走 agentApi，
+        // 否则关掉「允许读取」后用户点导出也会被 Agent 读门禁挡成 403。
         exportTodayReport({
           date: today,
           contribution: day.contribution,
           words: day.wordsAdded,
-          streak: this.agentApi.getToday().streak,
-          longest: this.longestDayStreak(),
+          streak: currentActiveStreak((key) => this.store.getDay(key)),
+          longest: longestActiveStreak(Object.keys(this.store.data.days), (key) => this.store.getDay(key)),
           memos: this.store.data.memos.filter((memo) => memo.date === today).length,
           agentCalls: this.store.data.toolCalls.filter((call) => isSameLocalDay(call.time, today)).length,
         });
@@ -270,11 +311,26 @@ export class SedimentPlugin extends Plugin {
           new Notice(t("多画风为实验性功能，请在设置中开启"));
           return;
         }
-        const styles = ["lake", "ink", "city"] as const;
-        const current = this.store.settings.artStyle;
-        this.store.settings.artStyle = styles[(styles.indexOf(current) + 1) % styles.length];
-        void this.saveSettings();
-        this.refreshViews();
+        // 与看板页脚共用同一套直选菜单：命令面板不再循环切换，交互与页脚保持一致。
+        buildArtStyleMenu(this, () => this.refreshViews()).showAtPosition({
+          x: window.innerWidth / 2,
+          y: window.innerHeight / 3,
+        });
+      },
+    });
+    this.addCommand({
+      id: "copy-embed-code",
+      name: t("复制嵌入代码"),
+      callback: () => {
+        // 两个代码块此前没有任何界面入口：命令面板里直接给出可粘贴的围栏片段。
+        const menu = new Menu();
+        menu.addItem((item) => {
+          item.setTitle(t("热力图嵌入代码")).onClick(() => copyEmbedCode("sediment-heatmap"));
+        });
+        menu.addItem((item) => {
+          item.setTitle(t("今日快照嵌入代码")).onClick(() => copyEmbedCode("sediment-today"));
+        });
+        menu.showAtPosition({ x: window.innerWidth / 2, y: window.innerHeight / 3 });
       },
     });
   }
@@ -355,21 +411,6 @@ export class SedimentPlugin extends Plugin {
       if (soft) view.refreshContent();
       else view.render();
     }
-  }
-
-  private longestDayStreak(): number {
-    const keys = Object.keys(this.store.data.days)
-      .filter((key) => this.store.getDay(key).contribution > 0)
-      .sort();
-    let longest = 0;
-    let run = 0;
-    let previous = "";
-    for (const key of keys) {
-      run = previous && dateKey(addDays(parseKey(previous), 1)) === key ? run + 1 : 1;
-      longest = Math.max(longest, run);
-      previous = key;
-    }
-    return longest;
   }
 
   /** Agent 写入知识库/速记后自动刷新面板，保留用户正在输入的内容。 */

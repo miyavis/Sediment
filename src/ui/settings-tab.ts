@@ -11,17 +11,124 @@ import {
 } from "../features/daily-notes-sync";
 import { confirmAction } from "./confirm-modal";
 import type { SedimentPlugin } from "../main";
-import { METRICS, type MetricKey, type SedimentSettings } from "../types";
+import { METRICS, type DiagnosticRecord, type MetricKey, type SedimentSettings } from "../types";
 import { resolveLocale, setLocale, t, tf } from "../i18n";
 import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS, ADVANCED_SETTING_KEYS } from "./settings-sections";
 import type { SettingsSectionContext } from "./settings-context";
 import { parseDailyNoteFormat, validateFolderInput } from "./settings-pure";
 import { renderAgentSections } from "./settings-agent";
-import { renderBackupSection } from "./settings-backup";
+import { renderBackupSection, renderDataCorruptionCard } from "./settings-backup";
 import { renderStatsSection } from "./settings-stats";
 import { renderSearchSection } from "./settings-search";
 import { renderConnectionSection } from "./settings-connection";
 import { renderClientsSection } from "./settings-clients";
+import { DiagnosticsModal } from "./diagnostics-modal";
+import { shouldShowSettingsOnboarding } from "../views/dashboard/onboarding";
+
+/** 引导区渲染依赖：显式传参而非依赖设置页实例，便于单测用假容器验证两个开关互不连带。 */
+export interface OnboardingCardsDeps {
+  containerEl: HTMLElement;
+  settings: SedimentSettings;
+  save: () => void;
+  /** 看板引导开关变化后重绘看板，让改动立即可见。 */
+  refreshViews: () => void;
+  rerender: () => void;
+}
+
+/**
+ * 设置页引导区：看板引导与设置页引导是两个独立开关，各自可关闭、可恢复。
+ * 以前两张卡共用 onboardingDismissed，关掉一张会连带另一张——拆开后各自只读写自己的字段。
+ */
+export function renderOnboardingCards(deps: OnboardingCardsDeps): void {
+  const { containerEl, settings, save } = deps;
+  const onboarding = containerEl.createDiv({ cls: "sd-onboarding" });
+  if (!shouldShowSettingsOnboarding(settings.settingsOnboardingDismissed)) {
+    onboarding.addClass("is-dismissed");
+    const restore = onboarding.createDiv({ cls: "sd-onboarding-restore" });
+    restore.createSpan({ text: t("设置页引导已关闭，可在需要时重新显示。") });
+    restore.createEl("button", { text: t("重新显示设置页引导") }).onclick = () => {
+      settings.settingsOnboardingDismissed = false;
+      save();
+      deps.rerender();
+    };
+  } else {
+    const head = onboarding.createDiv({ cls: "sd-onboarding-head" });
+    head.createDiv({ cls: "sd-card-title", text: t("首次使用检查") });
+    head.createEl("button", {
+      cls: "sd-onboarding-close",
+      text: t("关闭引导"),
+      attr: { "aria-label": t("关闭引导") },
+    }).onclick = () => {
+      settings.settingsOnboardingDismissed = true;
+      save();
+      deps.rerender();
+    };
+    onboarding.createDiv({
+      cls: "sd-card-sub",
+      text: t("先确认日记目录、数据位置和备份；Agent 接入是可选的。"),
+    });
+    // 待审机制是 confirm 档的核心约束：引导里必须讲清「先挂起、采纳才落盘、可回退」。
+    onboarding.createDiv({
+      cls: "sd-card-sub",
+      text: t("待审机制：在「确认后写入」档，Agent 的写操作不会直接落盘，而是先挂起为待审项；你在看板「待审写入」中采纳后才写入笔记，驳回则不写入，采纳后仍可从变更记录回退。"),
+    });
+  }
+
+  // 看板引导单独一行：只读写 onboardingDismissed，与设置页引导互不影响。
+  const dashboard = containerEl.createDiv({ cls: "sd-onboarding-restore" });
+  if (settings.onboardingDismissed) {
+    dashboard.createSpan({ text: t("看板引导已关闭，可在需要时重新显示。") });
+    dashboard.createEl("button", { text: t("重新显示看板引导") }).onclick = () => {
+      settings.onboardingDismissed = false;
+      save();
+      deps.refreshViews();
+      deps.rerender();
+    };
+  } else {
+    dashboard.createSpan({ text: t("看板引导：空库时会在看板顶部显示上手步骤。") });
+    dashboard.createEl("button", { text: t("关闭看板引导") }).onclick = () => {
+      settings.onboardingDismissed = true;
+      save();
+      deps.refreshViews();
+      deps.rerender();
+    };
+  }
+}
+
+/** 诊断日志入口的渲染依赖：createSetting 可注入，便于单测断言开关绑定的设置项。 */
+export interface DiagnosticsSettingsDeps {
+  containerEl: HTMLElement;
+  settings: SedimentSettings;
+  save: () => void;
+  app: App;
+  records: DiagnosticRecord[];
+  createSetting?: (el: HTMLElement) => Setting;
+}
+
+/**
+ * 诊断日志入口：以前只有命令面板能打开弹窗，开关也没有任何界面。
+ * 开关只决定「之后是否继续记录」，查看按钮始终可用——关闭记录不等于丢弃已有日志。
+ */
+export function renderDiagnosticsSettings(deps: DiagnosticsSettingsDeps): void {
+  const create = deps.createSetting ?? ((el: HTMLElement) => new Setting(el));
+  create(deps.containerEl)
+    .setName(t("记录诊断日志"))
+    .setDesc(t("关闭后不再新增诊断事件；已记录的日志仍可随时查看。"))
+    .addToggle((toggle) =>
+      toggle.setValue(deps.settings.diagnosticsEnabled).onChange((value) => {
+        deps.settings.diagnosticsEnabled = value;
+        deps.save();
+      })
+    );
+  create(deps.containerEl)
+    .setName(t("查看诊断日志"))
+    .setDesc(t("查看数据迁移、Agent 权限拒绝、慢查询与存储异常的记录；不含令牌或笔记正文。"))
+    .addButton((button) =>
+      button.setButtonText(t("查看诊断日志")).onClick(() => {
+        new DiagnosticsModal(deps.app, deps.records).open();
+      })
+    );
+}
 
 export class SedimentSettingTab extends PluginSettingTab {
   /** 统计权重/封顶输入的防抖定时器：设置页隐藏时统一清理，避免离开后仍触发重算与落盘。 */
@@ -65,36 +172,17 @@ export class SedimentSettingTab extends PluginSettingTab {
     const settings = this.plugin.store.settings;
     const save = () => void this.plugin.saveSettings();
 
+    // 损坏出口必须在最前面：写入已暂停时，用户第一眼就要看到「重置为新库 / 从备份恢复」。
+    renderDataCorruptionCard(this.settingsContext(containerEl, settings, save));
+
     // 上手引导可关闭：关闭状态持久化，并留一行重新显示入口，避免误关后找不回来。
-    const onboarding = containerEl.createDiv({ cls: "sd-onboarding" });
-    if (settings.onboardingDismissed) {
-      onboarding.addClass("is-dismissed");
-      const restore = onboarding.createDiv({ cls: "sd-onboarding-restore" });
-      restore.createSpan({ text: t("上手引导已关闭，可在需要时重新显示。") });
-      restore.createEl("button", { text: t("重新显示上手引导") }).onclick = () => {
-        settings.onboardingDismissed = false;
-        save();
-        this.plugin.refreshViews(true);
-        this.renderSettings();
-      };
-    } else {
-      const head = onboarding.createDiv({ cls: "sd-onboarding-head" });
-      head.createDiv({ cls: "sd-card-title", text: t("首次使用检查") });
-      head.createEl("button", {
-        cls: "sd-onboarding-close",
-        text: t("关闭引导"),
-        attr: { "aria-label": t("关闭引导") },
-      }).onclick = () => {
-        settings.onboardingDismissed = true;
-        save();
-        this.plugin.refreshViews(true);
-        this.renderSettings();
-      };
-      onboarding.createDiv({
-        cls: "sd-card-sub",
-        text: t("先确认日记目录、数据位置和备份；Agent 接入是可选的。"),
-      });
-    }
+    renderOnboardingCards({
+      containerEl,
+      settings,
+      save,
+      refreshViews: () => this.plugin.refreshViews(),
+      rerender: () => this.renderSettings(),
+    });
 
     // 搜索过滤：全部模式约 40+ 项，输入关键词即时隐藏不匹配项，不重建页面。
     const search = new Setting(containerEl)
@@ -335,6 +423,15 @@ export class SedimentSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName(t("数据保留上限"))
       .setDesc(t("为保证流畅，速记保留最近 2000 条，调用/审批记录各 500 条，快照 200 条；超出后旧记录会被丢弃。速记同时双写日记，可从日记找回。"));
+
+    // 诊断日志：开关与查看入口都放在基础区，简洁模式下也找得到（命令面板之外唯一的界面入口）。
+    renderDiagnosticsSettings({
+      containerEl,
+      settings,
+      save,
+      app: this.app,
+      records: this.plugin.store.data.diagnostics ?? [],
+    });
   }
 
   /** 迁移、实验性开关与显示相关的基础设置。 */

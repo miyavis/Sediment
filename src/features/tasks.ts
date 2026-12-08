@@ -301,14 +301,16 @@ export class TaskManager {
     return { parentLines };
   }
 
-  async delegate(path: string, line: number): Promise<string> {
+  /** 把一条待办委派成 Agent 任务（写入当天日记的速记段落）。
+   *  date 为挂起时固化的日期键（YYYY-MM-DD）：跨零点采纳仍写回挂起那天的日记。 */
+  async delegate(path: string, line: number, date?: string): Promise<string> {
     const tasks = await this.list("all");
     const task = tasks.find((item) => item.path === path && item.line === line);
     if (!task) throw new Error(`找不到待办：${path}:${line}`);
     const memo = await this.plugin.memos.add(task.text, ["to-agent"], {
       path: task.path,
       line: task.line,
-    });
+    }, date ? { date } : undefined);
     if (!memo) throw new Error("创建 Agent 任务失败");
     return memo.id;
   }

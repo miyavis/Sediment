@@ -114,20 +114,25 @@ export async function restoreBackup(
     throw new Error(reason);
   }
   const content = snapshot.content;
-  const before = await plugin.app.vault.read(file);
   // 恢复本身也必须可再撤销：先保存当前内容，且清理时不得删掉正在恢复的源快照。
   const api = (plugin as SedimentPlugin & {
     agentApi?: { backupNote?: (path: string, content: string, meta?: RestoreBackupMeta, preserveId?: string) => string };
   }).agentApi;
-  const rollbackId = api?.backupNote?.(file.path, before, {
-    tool: meta.tool ?? "restore_snapshot",
-    agent: meta.agent ?? "user",
-  }, name);
-  // 没有回退保险就不覆盖：审计快照关闭或备份写入失败时 backupNote 返回空串。
-  if (!rollbackId) {
-    throw new Error(`${t("恢复副本创建失败")}，已中止恢复以保护当前笔记`);
-  }
-  await plugin.app.vault.process(file, () => content);
+  // 「回退前快照」必须取 process 回调给出的当前内容：并发编辑发生在读取之后，
+  // 用先前读到的副本建快照会让这次回退本身不可撤销。
+  let beforeHash = "";
+  await plugin.app.vault.process(file, (current) => {
+    const rollbackId = api?.backupNote?.(file.path, current, {
+      tool: meta.tool ?? "restore_snapshot",
+      agent: meta.agent ?? "user",
+    }, name);
+    // 没有回退保险就不覆盖：审计快照关闭或备份写入失败时 backupNote 返回空串。
+    if (!rollbackId) {
+      throw new Error(`${t("回退前快照创建失败")}，已中止恢复以保护当前笔记`);
+    }
+    beforeHash = contentHash(current);
+    return content;
+  });
   // 不可逆恢复必须留下审批决定：审计记录不可静默缺失。
   plugin.store.recordWriteDecision(
     {
@@ -135,7 +140,7 @@ export async function restoreBackup(
       tool: meta.tool ?? "restore_snapshot",
       agent: meta.agent ?? "user",
       path: file.path,
-      beforeHash: contentHash(before),
+      beforeHash,
       afterHash: contentHash(content),
       snapshotId: name,
     },

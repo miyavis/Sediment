@@ -5,6 +5,7 @@ import { PosterModal } from "../ui/poster-modal";
 import { confirmAction } from "../ui/confirm-modal";
 import { addDays, dateKey, lastNDays, parseKey } from "../utils/dates";
 import { METRICS, isActiveDay, type MetricKey } from "../types";
+import { currentActiveStreak, longestActiveStreak } from "../features/streak";
 import type { TaskItem } from "../features/tasks";
 import { SEDIMENT_ICON_ID, SEDIMENT_LOGO_SVG } from "../ui/logo";
 import { t, tf } from "../i18n";
@@ -26,6 +27,38 @@ export function dedupeTasks(items: TaskItem[]): TaskItem[] {
     if (!unique.has(key)) unique.set(key, task);
   }
   return [...unique.values()];
+}
+
+/**
+ * 「连续」口径的唯一实现在 features/streak：看板徽章、战报导出与 Agent 的 getToday 共用。
+ * 这里只做转出口，避免调用方为了一个纯函数把整个看板视图拉进依赖链。
+ */
+export { currentActiveStreak, longestActiveStreak } from "../features/streak";
+
+/**
+ * 画风直选菜单的构建器：看板页脚与命令面板共用，命令面板不再循环切换
+ * （循环切换要点几次才知道落到哪个画风，且与页脚交互不一致）。
+ */
+export function buildArtStyleMenu(plugin: SedimentPlugin, onApplied?: () => void): Menu {
+  const styles = [
+    { key: "lake", label: t("像素湖面") },
+    { key: "ink", label: t("水墨山水") },
+    { key: "city", label: t("像素城市") },
+  ] as const;
+  const menu = new Menu();
+  for (const style of styles) {
+    menu.addItem((item) => {
+      item
+        .setTitle(style.label)
+        .setChecked(plugin.store.settings.artStyle === style.key)
+        .onClick(() => {
+          plugin.store.settings.artStyle = style.key;
+          void plugin.saveSettings();
+          onApplied?.();
+        });
+    });
+  }
+  return menu;
 }
 
 /** 三段式主看板：今日 / 知识地层 / 智能体工坊。
@@ -217,29 +250,13 @@ export class DashboardView extends ItemView {
   }
 
   currentStreak(): number {
-    let streak = 0;
-    let cursor = new Date();
-    if (!isActiveDay(this.plugin.store.getDay(dateKey(cursor)))) cursor = addDays(cursor, -1);
-    while (isActiveDay(this.plugin.store.getDay(dateKey(cursor))) && streak < 400) {
-      streak += 1;
-      cursor = addDays(cursor, -1);
-    }
-    return streak;
+    return currentActiveStreak((key) => this.plugin.store.getDay(key));
   }
 
   longestStreak(): number {
-    const keys = Object.keys(this.plugin.store.data.days)
-      .filter((key) => isActiveDay(this.plugin.store.getDay(key)))
-      .sort();
-    let longest = 0;
-    let run = 0;
-    let previous = "";
-    for (const key of keys) {
-      run = previous && dateKey(addDays(parseKey(previous), 1)) === key ? run + 1 : 1;
-      longest = Math.max(longest, run);
-      previous = key;
-    }
-    return longest;
+    return longestActiveStreak(Object.keys(this.plugin.store.data.days), (key) =>
+      this.plugin.store.getDay(key)
+    );
   }
 
   metricLabel(): string {
@@ -727,24 +744,6 @@ ${celestial}
 
   /** 画风直选菜单：一步选中目标画风，替代旧的循环切换。 */
   showArtStyleMenu(event: MouseEvent): void {
-    const styles = [
-      { key: "lake", label: t("像素湖面") },
-      { key: "ink", label: t("水墨山水") },
-      { key: "city", label: t("像素城市") },
-    ] as const;
-    const menu = new Menu();
-    for (const style of styles) {
-      menu.addItem((item) => {
-        item
-          .setTitle(style.label)
-          .setChecked(this.plugin.store.settings.artStyle === style.key)
-          .onClick(() => {
-            this.plugin.store.settings.artStyle = style.key;
-            void this.plugin.saveSettings();
-            this.render();
-          });
-      });
-    }
-    menu.showAtMouseEvent(event);
+    buildArtStyleMenu(this.plugin, () => this.render()).showAtMouseEvent(event);
   }
 }

@@ -75,6 +75,7 @@ import { logError } from "../../src/utils/log-error";
 import { getLocale, localeFromPersisted, setLocale, t, tf } from "../../src/i18n";
 import { findViolations, stripComments } from "../../scripts/lint-i18n.mjs";
 import { finalizeChangelog } from "../../scripts/release-changelog.mjs";
+import { parseJsonLines } from "../../scripts/jsonl.mjs";
 import {
   inferCategory,
   isOperationAllowed,
@@ -1131,6 +1132,75 @@ test("发版准备：按脚本自身位置解析仓库根，仓库外调用不�
   }
 });
 
+test("发版校验与更新记录提取：按脚本自身位置解析仓库根，仓库外调用不因找不到文件失败", () => {
+  // verify-release 直接跑真实仓库：断言它不会因为「调用目录里没有仓库文件」而失败。
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-cwd-"));
+  try {
+    const verify = spawnSync(process.execPath, [path.resolve(process.cwd(), "scripts", "verify-release.mjs")], {
+      cwd: elsewhere,
+      encoding: "utf8",
+    });
+    assert.ok(
+      !/ENOENT|no such file or directory/i.test(`${verify.stderr ?? ""}`),
+      `仓库外调用不应因找不到仓库文件而失败：${verify.stderr ?? ""}`
+    );
+
+    // latest-changelog 用临时仓库验证：脚本必须读自己旁边的 CHANGELOG，而不是调用目录。
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-changelog-"));
+    try {
+      const scripts = path.join(tmp, "scripts");
+      const cwdElsewhere = path.join(tmp, "elsewhere");
+      fs.mkdirSync(scripts, { recursive: true });
+      fs.mkdirSync(cwdElsewhere, { recursive: true });
+      fs.copyFileSync(path.resolve(process.cwd(), "scripts", "latest-changelog.mjs"), path.join(scripts, "latest-changelog.mjs"));
+      fs.writeFileSync(path.join(tmp, "CHANGELOG.md"), "# 更新记录\n\n## [9.9.9] - 2026-01-01\n\n- 临时仓库条目\n", "utf8");
+      const run = spawnSync(process.execPath, [path.join(scripts, "latest-changelog.mjs"), "9.9.9"], {
+        cwd: cwdElsewhere,
+        encoding: "utf8",
+      });
+      assert.equal(run.status, 0, `仓库外调用应成功：${run.stderr ?? ""}`);
+      assert.match(run.stdout, /## \[9\.9\.9\]/);
+      assert.match(run.stdout, /临时仓库条目/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(elsewhere, { recursive: true, force: true });
+  }
+});
+
+test("打包：产物存在但为空时拒绝打包，不产出空 main.js 安装包", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-package-"));
+  try {
+    const scripts = path.join(tmp, "scripts");
+    fs.mkdirSync(scripts, { recursive: true });
+    fs.mkdirSync(path.join(tmp, "mcp-server"), { recursive: true });
+    fs.copyFileSync(path.resolve(process.cwd(), "scripts", "package.mjs"), path.join(scripts, "package.mjs"));
+    fs.writeFileSync(path.join(tmp, "main.js"), "", "utf8");
+    fs.writeFileSync(path.join(tmp, "manifest.json"), "{}", "utf8");
+    fs.writeFileSync(path.join(tmp, "styles.css"), "body{}", "utf8");
+    fs.writeFileSync(path.join(tmp, "mcp-server", "index.mjs"), "export {};\n", "utf8");
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ version: "1.2.0" }), "utf8");
+
+    const run = spawnSync(process.execPath, [path.join(scripts, "package.mjs")], { cwd: tmp, encoding: "utf8" });
+    assert.notEqual(run.status, 0, "空产物必须让打包失败");
+    assert.match(run.stderr ?? "", /main\.js/);
+    assert.ok(!fs.existsSync(path.join(tmp, "dist", "sediment", "main.js")), "不得产出空安装包");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("MCP 冒烟：桥接输出出现非 JSON 行时报出可定位的失败，而不是裸 SyntaxError", () => {
+  assert.deepEqual(parseJsonLines('{"id":1}\n{"id":2}\n'), [{ id: 1 }, { id: 2 }]);
+  assert.deepEqual(parseJsonLines(""), []);
+  assert.throws(
+    () => parseJsonLines('{"id":1}\n启动日志：桥接已就绪\n{"id":2}\n'),
+    /第 2 行.*启动日志：桥接已就绪/,
+    "必须指出是第几行、原文是什么"
+  );
+});
+
 test("parseEmbedOptions：非法 metric/weeks 回退默认（F12）", () => {
   assert.deepEqual(parseEmbedOptions("metric: wordsAdded\nweeks: 12"), { metric: "wordsAdded", weeks: 12 });
   assert.deepEqual(parseEmbedOptions("metric: bogus\nweeks: 2"), { metric: "contribution", weeks: 53 });
@@ -1873,3 +1943,247 @@ test("i18n：连接与调用状态卡新增英文条目已收录", () => {
     setLocale("zh");
   }
 });
+
+// ── 第二批修正：data.json 恢复不再复活旧快照与待审队列 / 术语统一 ──────────
+
+test("恢复 data.json 备份：保留当前快照索引（磁盘缺失的剔除）并清空待审队列", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-restore-data-"));
+  try {
+    const backupsDir = path.join(tmp, ".obsidian", "plugins", "sediment", "backups");
+    fs.mkdirSync(backupsDir, { recursive: true });
+    fs.writeFileSync(path.join(backupsDir, "snap-alive"), "现存快照", "utf8");
+    const backupFolder = "Sediment/backups";
+    const backupPath = `${backupFolder}/data-2026-11-20-083000-000-abcd.json`;
+    const candidate = {
+      version: 1,
+      days: {},
+      memos: [],
+      workLogs: [],
+      toolCalls: [],
+      agentUsage: {},
+      snapshots: [{ id: "snap-old", path: "notes/a.md", time: "2026-01-01T00:00:00.000Z", tool: "patch_note", agent: "agent" }],
+      reviewedChanges: {},
+      pendingWrites: [
+        {
+          id: "pw-old", time: "2026-01-01T00:00:00.000Z", tool: "patch_note", agent: "agent", path: "notes/a.md",
+          request: { kind: "patch_note", args: {} }, before: "", after: "x",
+        },
+      ],
+      writeDecisions: [],
+      diagnostics: [],
+      editSessions: {},
+      focusSessions: [],
+      settings: { ...DEFAULT_SETTINGS },
+    };
+    fs.mkdirSync(path.join(tmp, backupFolder), { recursive: true });
+    fs.writeFileSync(path.join(tmp, backupPath), JSON.stringify(candidate), "utf8");
+    let current: unknown = {
+      ...candidate,
+      snapshots: [
+        { id: "snap-alive", path: "notes/b.md", time: "2026-12-01T00:00:00.000Z", tool: "patch_note", agent: "agent" },
+        { id: "snap-gone", path: "notes/c.md", time: "2026-12-01T00:00:00.000Z", tool: "patch_note", agent: "agent" },
+      ],
+      pendingWrites: [
+        {
+          id: "pw-now", time: "2026-12-01T00:00:00.000Z", tool: "patch_note", agent: "agent", path: "notes/b.md",
+          request: { kind: "patch_note", args: {} }, before: "", after: "y",
+        },
+      ],
+    };
+    const vault = {
+      configDir: ".obsidian",
+      adapter: {
+        getFullPath: (p: string) => path.join(tmp, p),
+        read: async (p: string) => fs.readFileSync(path.join(tmp, p), "utf8"),
+        write: async (p: string, data: string) => {
+          fs.mkdirSync(path.dirname(path.join(tmp, p)), { recursive: true });
+          fs.writeFileSync(path.join(tmp, p), data, "utf8");
+        },
+      },
+      getAbstractFileByPath: (p: string) => (fs.existsSync(path.join(tmp, p)) ? { path: p } : null),
+      createFolder: async () => {},
+      getFiles: () => [],
+    };
+    const plugin = {
+      loadData: async () => current,
+      saveData: async (data: unknown) => { current = data; },
+      app: { vault, fileManager: { trashFile: async () => {} } },
+      refreshViews: () => {},
+    } as unknown as ConstructorParameters<typeof Store>[0];
+    const store = new Store(plugin);
+    await store.load();
+    const messages = noticeMessages;
+    messages.length = 0;
+    await store.restoreDataBackup("data-2026-11-20-083000-000-abcd.json");
+    assert.deepEqual(store.data.pendingWrites, [], "待审队列必须清空，不能复活备份里的旧待审项");
+    assert.deepEqual(
+      store.data.snapshots.map((snapshot) => snapshot.id),
+      ["snap-alive"],
+      "快照索引保留当前值，并剔除磁盘上已不存在的条目"
+    );
+    assert.ok(
+      messages.some((message) => message.includes("待审") && message.includes("快照")),
+      "恢复后必须给出明确提示"
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("术语统一：笔记侧回退不再用「恢复副本」，链路名收敛到「变更记录 / 差异」", () => {
+  const audit = fs.readFileSync(path.join(process.cwd(), "src", "features", "audit.ts"), "utf8");
+  assert.ok(!audit.includes("恢复副本"), "笔记回退侧不得再出现「恢复副本」");
+  const agentSection = fs.readFileSync(
+    path.join(process.cwd(), "src", "views", "dashboard", "sections", "agent.ts"),
+    "utf8"
+  );
+  assert.ok(!agentSection.includes("变更对比"), "差异入口不得再用「变更对比」别名");
+  const timeline = fs.readFileSync(
+    path.join(process.cwd(), "src", "views", "dashboard", "sections", "agent-timeline.ts"),
+    "utf8"
+  );
+  assert.ok(!timeline.includes('t("变更时间线")'), "审计链卡标题必须收敛到「变更记录」");
+
+  const previous = getLocale();
+  setLocale("en");
+  try {
+    assert.equal(t("采纳写入"), "Approve & write");
+    assert.equal(t("已采纳"), "Approved");
+    assert.equal(t("已采纳，写入已落盘"), "Approved; write applied to disk");
+    assert.equal(t("采纳并归档"), "Approve & archive");
+    assert.equal(t("回退"), "Revert");
+    assert.equal(t("已回退"), "Reverted");
+    assert.equal(t("差异"), "Diff");
+  } finally {
+    setLocale(previous);
+  }
+});
+
+// ── 专注时长采集开关：store.settings.focusTrackingEnabled 是唯一总闸 ──
+
+/** 状态栏文本里只要出现 mm:ss 就说明还在对外显示计时。 */
+const hasTimingText = (texts: string[]): boolean => texts.some((text) => /\d{2}:\d{2}/.test(text));
+
+test("专注采集总闸：关闭时 start/toggle/skip 都不启动计时，tick 不记账，状态栏不显示计时", () => {
+  const h = pomodoroHarness(null, undefined, undefined, { focusTrackingEnabled: false });
+  h.manager.start();
+  h.manager.toggle();
+  h.manager.skip();
+  assert.equal(h.manager.state().running, false, "关闭采集后任何入口都不得启动计时");
+  assert.equal(h.store.data.pomodoro, null, "关闭时不得写入持久化状态");
+  assert.equal(hasTimingText(h.statusTexts), false, `状态栏不得显示计时：${JSON.stringify(h.statusTexts)}`);
+
+  // 即使时间流逝到「本该到期」，tick 也不得记账。
+  h.setNow(h.getNow() + 26 * 60_000);
+  h.tick();
+  assert.deepEqual(h.days, {}, "关闭时不得写 day.focusMinutes");
+  assert.deepEqual(h.sessions, [], "关闭时不得新增 focusSessions");
+  assert.equal(h.manager.state().completed, 0, "关闭时不得累加完成计数");
+});
+
+test("专注采集总闸：关闭时 complete 本身也不写 focusMinutes、不新增 focusSessions", () => {
+  const h = pomodoroHarness(null, undefined, undefined, { focusTrackingEnabled: false });
+  // 直接打私有 complete：验证记账路径自己有兜底闸门，而不只靠 tick / restore 挡住。
+  const internals = h.manager as unknown as { complete(silent?: boolean, completedAt?: number): void };
+  internals.complete(false);
+  assert.deepEqual(h.days, {}, "关闭时不得写 day.focusMinutes");
+  assert.deepEqual(h.sessions, [], "关闭时不得新增 focusSessions");
+  assert.equal(h.manager.state().completed, 0);
+  assert.equal(h.store.data.pomodoro, null, "关闭时不得写入持久化状态");
+});
+
+test("专注采集总闸：运行中关闭开关立即停机且不记账，并清掉持久化的进行中会话", () => {
+  const h = pomodoroHarness();
+  h.manager.start();
+  assert.equal(h.manager.state().running, true, "开关开启时行为与原来一致");
+  assert.equal(h.store.data.pomodoro?.running, true);
+
+  // 用户在设置里关掉采集：会话必须立刻停掉，且这段时间的流逝不得补记。
+  h.store.settings.focusTrackingEnabled = false;
+  h.setNow(h.getNow() + 26 * 60_000);
+  h.tick();
+  assert.equal(h.manager.state().running, false, "关闭后立即停机");
+  assert.deepEqual(h.days, {}, "关闭后不得补记 focusMinutes");
+  assert.deepEqual(h.sessions, [], "关闭后不得新增 focusSessions");
+  assert.equal(h.store.data.pomodoro, null, "持久化的进行中会话必须清掉，避免重启后被恢复");
+  assert.equal(hasTimingText(h.statusTexts.slice(-1)), false, "停机后状态栏不得再显示计时");
+
+  // 重新打开开关：行为与现在完全一致（新会话照常记账）。
+  h.store.settings.focusTrackingEnabled = true;
+  h.manager.start();
+  assert.equal(h.manager.state().running, true);
+  h.setNow(h.getNow() + 26 * 60_000);
+  h.tick();
+  assert.equal(h.days[dateKey(new Date(h.getNow()))]?.focusMinutes, 25, "重新开启后照常记账");
+  assert.equal(h.sessions.length, 1);
+  assert.equal(h.manager.state().completed, 1);
+});
+
+test("专注采集总闸：关闭时 restore 不恢复进行中会话，离开期间到期也不补记", () => {
+  const now = new Date(2026, 10, 20, 9, 0, 0).getTime();
+  const saved: PersistedPomodoro = {
+    mode: "focus",
+    remaining: 1500,
+    running: true,
+    completed: 2,
+    savedAt: now - 60_000,
+    startedAt: now - 60_000,
+    startRemaining: 1500,
+    instanceId: "previous-instance",
+    heartbeatAt: now - 60_000, // 心跳已过期：不判为另一存活实例
+  };
+  const h = pomodoroHarness(saved, now, undefined, { focusTrackingEnabled: false });
+  assert.equal(h.manager.state().running, false, "关闭时不得恢复进行中的会话");
+  assert.equal(h.manager.state().completed, 0, "关闭时不得恢复任何会话状态");
+  assert.equal(h.store.data.pomodoro, null, "持久化的进行中会话必须清掉");
+  assert.deepEqual(h.days, {}, "关闭时不得补记 focusMinutes");
+  assert.deepEqual(h.sessions, [], "关闭时不得新增 focusSessions");
+  assert.equal(hasTimingText(h.statusTexts), false, `状态栏不得显示计时：${JSON.stringify(h.statusTexts)}`);
+});
+
+test("专注采集总闸：关闭时不干扰另一存活实例的持久化记录", () => {
+  const now = new Date(2026, 10, 20, 9, 0, 0).getTime();
+  const saved: PersistedPomodoro = {
+    mode: "focus",
+    remaining: 1500,
+    running: true,
+    completed: 0,
+    savedAt: now - 5_000,
+    startedAt: now - 5_000,
+    startRemaining: 1500,
+    instanceId: "other-instance",
+    heartbeatAt: now - 5_000, // 5s 前有心跳 → 另一实例仍存活
+  };
+  const h = pomodoroHarness(saved, now, undefined, { focusTrackingEnabled: false });
+  assert.equal(h.store.data.pomodoro?.instanceId, "other-instance", "不得清掉另一存活实例的记录");
+  assert.equal(h.manager.state().running, false);
+  assert.equal(h.manager.state().disabled, false, "关闭采集时不做多开检测、不弹禁用提示");
+});
+
+test("专注采集总闸：开关打开时原有行为完全不变（restore / 状态栏 / 完成记账）", () => {
+  const now = new Date(2026, 10, 20, 9, 0, 0).getTime();
+  const saved: PersistedPomodoro = {
+    mode: "focus",
+    remaining: 1500,
+    running: true,
+    completed: 2,
+    savedAt: now - 100_000,
+    startedAt: now - 100_000,
+    startRemaining: 1500,
+    instanceId: "previous-instance",
+    heartbeatAt: now - 100_000,
+  };
+  const h = pomodoroHarness(saved, now);
+  // 恢复：运行中，剩余时间按真实流逝扣减。
+  assert.equal(h.manager.state().running, true);
+  assert.equal(h.manager.state().remaining, 1500 - 100);
+  assert.equal(h.manager.state().completed, 2);
+  assert.equal(hasTimingText(h.statusTexts), true, "开启时状态栏照常显示计时");
+  // 到期照常补记。
+  h.setNow(now + 26 * 60_000);
+  h.tick();
+  assert.equal(h.sessions.length, 1);
+  assert.equal(h.sessions[0].minutes, 25);
+  assert.equal(h.manager.state().completed, 3);
+});
+

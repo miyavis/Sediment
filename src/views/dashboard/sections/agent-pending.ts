@@ -6,6 +6,7 @@ import { localStamp } from "../../../utils/dates";
 import { frontmatterOf, normalizeFolder } from "../../../utils/vault";
 import { t, tf } from "../../../i18n";
 import { pendingPage } from "../review-queue";
+import { readBackupResult, restoreBackup } from "../../../features/audit";
 import type { DashboardView } from "../../dashboard-view";
 import { auditEmptyCard, combinedWriteResult, rejectConfirmMessage } from "./agent-common";
 
@@ -258,10 +259,45 @@ function pendingToolLabel(tool: string): string {
   return zh ? t(zh) : tool;
 }
 
-async function approvePendingWrite(view: DashboardView, id: string): Promise<void> {
+/**
+ * 采纳单条待审写入：落盘后直接给出回退动作。
+ * 刚采纳就后悔时，回退入口不该藏在默认折叠的「变更历史」里；
+ * 本次采纳建了快照就带「回退」按钮，没建快照就明说无法直接回退（不给必然失败的按钮）。
+ */
+export async function approvePendingWrite(view: DashboardView, id: string): Promise<void> {
   try {
-    await view.plugin.agentApi.approvePendingWrite(id);
-    new Notice(t("已采纳，写入已落盘"));
+    const result = await view.plugin.agentApi.approvePendingWrite(id);
+    const decisions = view.plugin.store.data.writeDecisions ?? [];
+    const decision = decisions.find(
+      (item) => item.pendingId === id && item.decision === "approved" && Boolean(item.snapshotId)
+    );
+    const path = decision?.path ?? result.path;
+    const file = path ? view.plugin.app.vault.getAbstractFileByPath(path) : null;
+    const snapshotId = decision?.snapshotId;
+    // 快照必须真的读得到才给按钮：被保留策略清理掉的快照点了只会报错。
+    const revertable =
+      Boolean(snapshotId) && file instanceof TFile && readBackupResult(view.plugin, snapshotId as string).ok;
+    const fragment = createFragment((el) => {
+      el.createSpan({ text: t("已采纳，写入已落盘") });
+      if (!revertable) {
+        el.createSpan({ text: ` ${t("本次未建快照，无法直接回退")}` });
+        return;
+      }
+      const target = file;
+      const name = snapshotId as string;
+      el.createEl("button", { text: t("回退") }).onclick = () => {
+        void (async () => {
+          try {
+            await restoreBackup(view.plugin, target, name, { tool: "restore_backup", agent: "user" });
+            new Notice(t("已回退到写入前的版本"));
+          } catch (error) {
+            new Notice(`${t("回退失败")}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+          view.render();
+        })();
+      };
+    });
+    new Notice(fragment);
     view.render();
   } catch (error) {
     // 失败向上抛：DiffModal 保持打开并提示，用户不会误以为已落盘。

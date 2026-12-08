@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = process.cwd();
+// 仓库根按脚本自身位置解析：CI 或本地在仓库外调用也能校验同一份产物。
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // 社区目录要求 Release 标签与 manifest 版本完全一致：必须纯 x.y.z，禁止 v 前缀。
 const tag = (process.argv[2] ?? "").trim();
 if (tag && !/^\d+\.\d+\.\d+$/.test(tag)) {

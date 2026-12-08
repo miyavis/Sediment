@@ -1,10 +1,59 @@
 /** 设置页「智能体」分区：工作模式与访问权限。 */
 import { Notice, Setting } from "obsidian";
-import { WORK_MODE_LABELS, WORK_MODES, type WorkMode } from "../agent/work-mode";
+import {
+  WORK_MODE_LABELS,
+  WORK_MODES,
+  type WorkMode,
+  type WorkModePermissions,
+} from "../agent/work-mode";
 import { confirmAction } from "./confirm-modal";
 import { t, tf } from "../i18n";
 import { permissionsForWorkMode, validateFolderInput } from "./settings-pure";
 import type { SettingsSectionContext } from "./settings-context";
+
+export interface WorkModeSwitchToggle {
+  key: "agentAllowRead" | "agentAllowCreate" | "agentAllowPatch" | "agentAllowOverwrite";
+  permission: keyof WorkModePermissions;
+  label: string;
+}
+
+/**
+ * 切换工作模式时会被覆写的权限开关：与下方「访问权限」区真实存在的开关一一对应，
+ * 既是赋值清单也是确认文案的唯一来源。
+ * 「允许删除」在设置页没有开关且恒为关闭，故不列入——文案不得声称会重置它。
+ */
+export const WORK_MODE_SWITCH_TOGGLES: readonly WorkModeSwitchToggle[] = [
+  { key: "agentAllowRead", permission: "read", label: "允许读取" },
+  { key: "agentAllowCreate", permission: "create", label: "允许新建" },
+  { key: "agentAllowPatch", permission: "patch", label: "允许局部修改" },
+  { key: "agentAllowOverwrite", permission: "overwrite", label: "允许全量覆盖" },
+];
+
+/** 各档位的真实行为说明：档位名容易误读，说明必须写清落盘与修改边界。 */
+const WORK_MODE_DESCRIPTIONS: Record<WorkMode, string> = {
+  readonly: "只读：只能读取，不会新建或修改任何笔记。",
+  draft: "仅新建：可读可新建，不修改已有笔记，写入直接落盘。",
+  confirm: "确认后写入：写操作先挂起为待审项，在看板「待审写入」中采纳后才落盘。",
+  auto: "自动执行：写操作直接落盘，不再挂起待审。",
+};
+
+export function workModeDescription(mode: WorkMode): string {
+  return t(WORK_MODE_DESCRIPTIONS[mode] ?? WORK_MODE_DESCRIPTIONS.readonly);
+}
+
+/** 切换确认文案：开关清单按 WORK_MODE_SWITCH_TOGGLES 生成，不含没有开关的「允许删除」。 */
+export function workModeSwitchConfirmText(mode: WorkMode): string {
+  const switches = WORK_MODE_SWITCH_TOGGLES.map((toggle) => t(toggle.label)).join("、");
+  return tf(
+    "切换为「{mode}」将重置 {n} 个权限开关：{switches}（删除始终关闭，没有对应开关）。{desc}是否继续？",
+    {
+      mode: t(WORK_MODE_LABELS[mode]),
+      n: WORK_MODE_SWITCH_TOGGLES.length,
+      switches,
+      desc: workModeDescription(mode),
+    }
+  );
+}
 
 export function renderAgentSections(ctx: SettingsSectionContext): void {
   // 真正授予权限的设置区必须说明边界：这是工作流约束，不是沙箱。
@@ -21,7 +70,7 @@ function renderWorkModeSection(ctx: SettingsSectionContext): void {
   const { containerEl, settings, save } = ctx;
   new Setting(containerEl)
     .setName(t("Agent 工作模式"))
-    .setDesc(t("选择只读、草稿、确认后写入或自动执行；「确认后写入」档下 Agent 的写操作会挂起为待审项，在看板「待审写入」中采纳后才落盘。实际权限仍受下方开关约束。"))
+    .setDesc(t("选择只读、仅新建、确认后写入或自动执行；「仅新建」档可读可新建，不修改已有笔记，写入直接落盘；「确认后写入」档下 Agent 的写操作会挂起为待审项，在看板「待审写入」中采纳后才落盘。实际权限仍受下方开关约束。"))
     .addDropdown((dropdown) => {
       for (const mode of WORK_MODES) dropdown.addOption(mode, t(WORK_MODE_LABELS[mode]));
       dropdown
@@ -29,21 +78,18 @@ function renderWorkModeSection(ctx: SettingsSectionContext): void {
         .onChange((value) => {
           const next = value as WorkMode;
           if (next === settings.agentWorkMode) return;
-          // 切换档位会静默覆写 5 个权限开关，先说清楚再动手；取消则还原下拉。
-          void confirmAction(ctx.app, tf(
-            "切换为「{mode}」将重置 5 个权限开关：允许读取、允许新建、允许局部修改、允许全量覆盖、允许删除（删除始终关闭）。是否继续？",
-            { mode: t(WORK_MODE_LABELS[next]) }
-          )).then((ok) => {
+          // 切换档位会静默覆写下方权限开关，先说清楚要动哪几个；取消则还原下拉。
+          void confirmAction(ctx.app, workModeSwitchConfirmText(next)).then((ok) => {
             if (!ok) {
               dropdown.setValue(settings.agentWorkMode);
               return;
             }
             settings.agentWorkMode = next;
             const permissions = permissionsForWorkMode(next);
-            settings.agentAllowRead = permissions.read;
-            settings.agentAllowCreate = permissions.create;
-            settings.agentAllowPatch = permissions.patch;
-            settings.agentAllowOverwrite = permissions.overwrite;
+            for (const toggle of WORK_MODE_SWITCH_TOGGLES) {
+              settings[toggle.key] = permissions[toggle.permission];
+            }
+            // 删除没有开关、恒为关闭：仍归一成 false，避免旧数据里残留的 true 继续生效。
             settings.agentAllowDelete = permissions.delete;
             save();
             ctx.rerender();

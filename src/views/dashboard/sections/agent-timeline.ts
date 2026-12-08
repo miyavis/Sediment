@@ -42,7 +42,7 @@ export function renderWorkLogs(view: DashboardView, root: HTMLElement): void {
 export function renderChangeTimeline(view: DashboardView, root: HTMLElement): void {
   const card = root.createDiv({ cls: "sd-card sd-timeline" });
   const head = card.createDiv({ cls: "sd-card-head" });
-  head.createDiv({ cls: "sd-card-title", text: t("变更时间线") });
+  head.createDiv({ cls: "sd-card-title", text: t("变更记录") });
   head.createDiv({
     cls: "sd-card-sub",
     text: t("谁、何时、改了什么、哈希、审批决定与快照，按时间倒序。"),

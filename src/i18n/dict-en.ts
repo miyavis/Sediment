@@ -21,7 +21,7 @@ export const EN: Record<string, string> = {
   "扫描笔记健康度（孤儿/断链/久未更新）": "Scan note health (orphan / broken link / stale)",
   "导出数据（CSV/JSON，默认脱敏）": "Export data (CSV/JSON, sanitized by default)",
   "查看更新记录": "View changelog",
-  "切换看板画风": "Cycle dashboard art style",
+  "切换看板画风": "Pick dashboard art style",
   "周复盘已生成并打开": "Weekly review generated and opened",
   "生成周复盘失败：{error}": "Failed to generate the weekly review: {error}",
   "本周复盘已存在": "This week's review already exists",
@@ -273,15 +273,19 @@ export const EN: Record<string, string> = {
   "Sediment 提供的是工作流约束，不是沙箱：拥有本机文件系统权限的进程仍可绕过这些开关，请保持环境可信。": "Sediment is a workflow guardrail, not a sandbox: a process with local filesystem access can still bypass these switches. Keep the environment trusted.",
   "基础": "Basics",
   "数据备份": "Data backup",
-  "切换为「{mode}」将重置 5 个权限开关：允许读取、允许新建、允许局部修改、允许全量覆盖、允许删除（删除始终关闭）。是否继续？":
-    "Switching to “{mode}” resets 5 permission switches: allow read, allow create, allow patch, allow overwrite, allow delete (delete stays off). Continue?",
+  "切换为「{mode}」将重置 {n} 个权限开关：{switches}（删除始终关闭，没有对应开关）。{desc}是否继续？":
+    "Switching to “{mode}” resets {n} permission switches: {switches} (delete stays off and has no switch). {desc}Continue?",
   "Agent 工作模式": "Agent work mode",
-  "选择只读、草稿、确认后写入或自动执行；「确认后写入」档下 Agent 的写操作会挂起为待审项，在看板「待审写入」中采纳后才落盘。实际权限仍受下方开关约束。":
-    "Choose read-only, draft, confirm-before-write, or automatic; in confirm mode agent writes are held as pending items and only applied after you accept them in the dashboard's Pending writes card. The switches below remain hard limits.",
+  "选择只读、仅新建、确认后写入或自动执行；「仅新建」档可读可新建，不修改已有笔记，写入直接落盘；「确认后写入」档下 Agent 的写操作会挂起为待审项，在看板「待审写入」中采纳后才落盘。实际权限仍受下方开关约束。":
+    "Choose read-only, create-only, confirm-before-write, or automatic; create-only can read and create notes but never modifies existing ones, and writes land on disk immediately; in confirm mode agent writes are held as pending items and only applied after you accept them in the dashboard's Pending writes card. The switches below remain hard limits.",
   "只读": "Read-only",
-  "草稿": "Draft",
+  "仅新建": "Create only",
   "确认后写入": "Confirm before writing",
   "自动执行": "Automatic",
+  "只读：只能读取，不会新建或修改任何笔记。": "Read-only: agents can read only; no note is created or modified.",
+  "仅新建：可读可新建，不修改已有笔记，写入直接落盘。": "Create only: agents can read and create notes, never modify existing ones, and writes land on disk immediately.",
+  "确认后写入：写操作先挂起为待审项，在看板「待审写入」中采纳后才落盘。": "Confirm before writing: writes are held as pending items and only applied after you accept them in the dashboard's Pending writes card.",
+  "自动执行：写操作直接落盘，不再挂起待审。": "Automatic: writes land on disk immediately and are never held for review.",
   "访问模式": "Access mode",
   "allowlist 模式下 Agent 只能访问下方白名单目录。默认全库，但系统目录始终禁止。": "In allowlist mode agents only reach the folders below. Default is whole vault; system folders always denied.",
   "全库可访问（默认）": "Whole vault (default)",
@@ -462,12 +466,12 @@ export const EN: Record<string, string> = {
   "预览并审批": "Preview & review",
   "待审写入": "pending write",
   "驳回丢弃": "Reject & discard",
-  "采纳写入": "Accept & write",
+  "采纳写入": "Approve & write",
   "当前内容（未采纳）": "Current content (not accepted)",
   "采纳后内容（未落盘）": "Content if accepted (not on disk)",
   "采纳后同步同源待审项失败：{error}":
     "Post-accept sync of related pending writes failed: {error}",
-  "已采纳，写入已落盘": "Accepted; write applied to disk",
+  "已采纳，写入已落盘": "Approved; write applied to disk",
   "已驳回，未写入任何内容": "Rejected; nothing was written",
   "变更时间线": "Change timeline",
   "谁、何时、改了什么、哈希、审批决定与快照，按时间倒序。": "Who, when, what changed, content hash, approval decision and snapshot — newest first.",
@@ -493,7 +497,7 @@ export const EN: Record<string, string> = {
   "回退到写入前": "Revert to pre-write version",
   "已驳回": "Rejected",
   "保留": "Kept",
-  "回退": "Reverted",
+  "回退": "Revert",
   "快照": "Snapshot",
   "已失效": "Stale",
   "待审": "Pending",
@@ -623,8 +627,8 @@ export const EN: Record<string, string> = {
   "AI 沉淀审核": "AI knowledge review",
   "共 {n} 份草稿": "{n} drafts in total",
   "没有待审核的 AI 草稿。": "No AI drafts awaiting review.",
-  "采纳并归档": "Accept & archive",
-  "已采纳": "Accepted",
+  "采纳并归档": "Approve & archive",
+  "已采纳": "Approved",
   "合并到关联笔记": "Merge into linked note",
   "驳回删除": "Reject & delete",
   "已驳回并移入回收站": "Rejected and moved to trash",
@@ -1071,4 +1075,78 @@ export const EN: Record<string, string> = {
   "保存设置失败": "Failed to save settings",
   "配置文件无法解析，请手动移除 sediment 条目":
     "Cannot parse the config file; remove the sediment entry manually",
+  // 术语统一与截断提示补齐
+  "已回退": "Reverted",
+  "内容超过 256KB，仅预览前 256KB；采纳将落盘完整内容":
+    "Content exceeds 256KB; only the first 256KB is previewed. Approving writes the full content.",
+  "左侧内容超过 256KB，仅预览前 256KB": "Left side exceeds 256KB; only the first 256KB is previewed",
+  "预览已截断，采纳将落盘完整内容；确认继续？":
+    "The preview was truncated; approving writes the full content. Continue?",
+  "确认采纳": "Confirm approve",
+  "自动执行档下写入直接落盘，不会进入待审":
+    "In auto mode writes are applied directly and never enter the pending queue",
+  "只读档下 Agent 不能写入，这里不会有待审内容。":
+    "In read-only mode the agent cannot write, so nothing will appear here.",
+  "本次未建快照，无法直接回退": "No snapshot was created this time, so it cannot be reverted directly",
+  "已审查的写入在此回看差异或回退，不计入待审。":
+    "Reviewed writes appear here for diffing or reverting; they are not counted as pending.",
+  "审批已完成，无需操作；这里只作变更记录，差异/回退可事后回溯":
+    "Approval is done; no action needed. This is only a change record — diff and revert stay available afterwards",
+  "已关闭修改前存快照，回退不可用": "Pre-write snapshots are off; revert is unavailable",
+  "该路径最近一次快照": "Latest snapshot for this path",
+  "已回退到该路径最近一次快照": "Reverted to the latest snapshot for this path",
+  "回退前快照创建失败": "Failed to create the pre-revert snapshot",
+  "已恢复数据备份：待审队列已清空，快照索引保留当前值（磁盘上已不存在的快照已剔除）":
+    "Data backup restored: the pending queue was cleared and the snapshot index keeps its current value (snapshots no longer on disk were dropped)",
+
+  // data.json 损坏时的保守保护（写入暂停 + 两个出口）
+  "data.json 读取失败（{error}），已暂停写入以保护原始数据":
+    "Failed to read data.json ({error}); writes are paused to protect the original data",
+  "data.json 存在但内容无法解析，已暂停写入以保护原始数据":
+    "data.json exists but its content cannot be parsed; writes are paused to protect the original data",
+  "坏 data.json 未能改名保留，原文件保持原样":
+    "The corrupted data.json could not be renamed and kept; the original file is left as is",
+  "数据写入已暂停以保护原始数据，暂时无法备份":
+    "Writes are paused to protect the original data, so backups are unavailable for now",
+  "已重置为新库；原始数据保留在恢复副本中":
+    "Reset to a fresh library; the original data is kept in the recovery copy",
+  "数据文件已损坏，写入已暂停": "The data file is corrupted; writes are paused",
+  "为保护原始数据，Sediment 没有清空或新建空库，并已暂停写入。请在下面两个出口中选一个继续。":
+    "To protect your original data, Sediment neither cleared it nor started an empty library, and writes are paused. Pick one of the two exits below to continue.",
+  "损坏原因：{reason}": "Corruption reason: {reason}",
+  "重置为新库": "Reset to a fresh library",
+  "重置为新库会丢弃 data.json 里的全部统计数据（笔记、日记与库内文件不受影响），并以空库重新开始。确定继续？":
+    "Resetting to a fresh library discards all stats stored in data.json (notes, daily notes and vault files are untouched) and starts over with an empty library. Continue?",
+  "从备份恢复": "Restore from backup",
+  "备份目录里没有可用的 data.json 备份。": "There is no usable data.json backup in the backup folder.",
+  "读取备份列表失败：{error}": "Failed to read the backup list: {error}",
+
+  // 设置页引导 / 诊断日志入口
+  "设置页引导已关闭，可在需要时重新显示。":
+    "The settings onboarding is hidden; show it again whenever you need it.",
+  "重新显示设置页引导": "Show the settings onboarding again",
+  "待审机制：在「确认后写入」档，Agent 的写操作不会直接落盘，而是先挂起为待审项；你在看板「待审写入」中采纳后才写入笔记，驳回则不写入，采纳后仍可从变更记录回退。":
+    "Pending review: in “Write after confirmation” mode, agent writes are not applied directly — they are held as pending items. They only reach your notes after you approve them under “Pending writes” on the dashboard; rejecting writes nothing, and approved writes can still be reverted from the change log.",
+  "看板引导已关闭，可在需要时重新显示。":
+    "The dashboard onboarding is hidden; show it again whenever you need it.",
+  "重新显示看板引导": "Show the dashboard onboarding again",
+  "看板引导：空库时会在看板顶部显示上手步骤。":
+    "Dashboard onboarding: shows the getting-started steps at the top of the dashboard when the library is empty.",
+  "关闭看板引导": "Hide the dashboard onboarding",
+  "记录诊断日志": "Record diagnostic logs",
+  "关闭后不再新增诊断事件；已记录的日志仍可随时查看。":
+    "When off, no new diagnostic events are recorded; existing logs stay viewable at any time.",
+  "查看数据迁移、Agent 权限拒绝、慢查询与存储异常的记录；不含令牌或笔记正文。":
+    "View records of data migrations, agent permission denials, slow queries and storage errors; tokens and note contents are never included.",
+
+  // 洞察卡口径
+  "活跃与专注合计": "Active + focus total",
+  "活跃估算（5 分钟桶）+ 专注计时；同一段专注可能同时计入两者，不是净时长":
+    "Active estimate (5-minute buckets) + focus timer; the same focus stretch can count toward both, so this is not a net duration",
+
+  // 命令：复制嵌入代码
+  "复制嵌入代码": "Copy embed code",
+  "热力图嵌入代码": "Heatmap embed code",
+  "今日快照嵌入代码": "Today's snapshot embed code",
+  "已复制 {block} 代码块，粘贴到笔记即可": "Copied the {block} code block; paste it into a note",
 };

@@ -1,5 +1,6 @@
 import { App, Component, MarkdownRenderer, Modal, Notice } from "obsidian";
 import { t, tf } from "../i18n";
+import { confirmAction } from "./confirm-modal";
 
 type DiffType = "same" | "add" | "remove" | "omit";
 
@@ -182,7 +183,9 @@ export class DiffModal extends Modal {
     /** 覆盖两个动作按钮的文案（如待审写入场景的「驳回丢弃 / 采纳写入」），不传保持原行为。 */
     private labels?: { restore?: string; keep?: string; leftTitle?: string; rightTitle?: string },
     /** 审批来源：agent/tool/time/hash/snapshot，让审批者知道「在批哪一次写入」。 */
-    private meta?: DiffMeta
+    private meta?: DiffMeta,
+    /** 待审预览是否被截断：after 侧超限必须在采纳前明示并二次确认，before 侧只提示。 */
+    private truncation?: { before?: boolean; after?: boolean }
   ) {
     super(app);
   }
@@ -193,6 +196,18 @@ export class DiffModal extends Modal {
     this.containerEl.addClass("sd-diff-modal-container");
     contentEl.addClass("sd-diff-modal");
     contentEl.createEl("h2", { text: this.titleText });
+    if (this.truncation?.after) {
+      contentEl.createDiv({
+        cls: "sd-diff-truncated",
+        text: t("内容超过 256KB，仅预览前 256KB；采纳将落盘完整内容"),
+      });
+    }
+    if (this.truncation?.before) {
+      contentEl.createDiv({
+        cls: "sd-diff-truncated",
+        text: t("左侧内容超过 256KB，仅预览前 256KB"),
+      });
+    }
 
     this.diff = computeDiffResult(this.before, this.after);
     const meta = contentEl.createDiv({ cls: "sd-diff-meta" });
@@ -239,17 +254,30 @@ export class DiffModal extends Modal {
       cls: "mod-cta",
       text: this.labels?.keep ?? t("保留当前并关闭"),
     });
-    keep.onclick = () => void this.runAction(keep, this.onKeep);
+    keep.onclick = () => void this.runAction(keep, this.onKeep, true);
   }
 
   /** 动作成功后才关闭：失败保留弹窗并提示，用户不会误以为已经落盘。 */
-  private async runAction(button: HTMLButtonElement, action?: ActionCallback): Promise<void> {
+  private async runAction(button: HTMLButtonElement, action?: ActionCallback, confirmKeep = false): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     button.disabled = true;
     const original = button.textContent;
     button.setText(t("处理中…"));
     try {
+      if (confirmKeep && this.truncation?.after) {
+        // 预览被截断时，弹窗里看到的内容并不等于即将落盘的内容：必须二次确认。
+        const ok = await confirmAction(
+          this.app,
+          t("预览已截断，采纳将落盘完整内容；确认继续？"),
+          t("确认采纳")
+        );
+        if (!ok) {
+          button.disabled = false;
+          if (original) button.setText(original);
+          return;
+        }
+      }
       await action?.();
       this.close();
     } catch (error) {

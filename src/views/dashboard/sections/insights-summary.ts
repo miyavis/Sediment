@@ -146,6 +146,8 @@ export function renderOverview(view: DashboardView, root: HTMLElement): void {
   mini(t("活跃天数"), `${activeDays} / ${keys.length}`, t("有记录的日子"), ringSvg(activeDays, keys.length));
   mini(t("当前连续"), tf("{n} 天", { n: view.currentStreak() }), tf("最长 {n} 天 · 按全部历史", { n: view.longestStreak() }));
   const investedMinutes = keys.reduce((sum, key) => sum + (store.getDay(key).activeMinutes + store.getDay(key).focusMinutes), 0);
-  mini(t("投入时间"), tf("{n} 小时", { n: Math.round(investedMinutes / 60 * 10) / 10 }), t("活跃估算（5 分钟桶）+ 专注计时"));
+  // 活跃估算与专注计时是两套独立采集：专注那段时间通常也落在 5 分钟活跃桶里，
+  // 两者相加会把同一段时间算两遍，所以标题与提示都写明它不是可加总的净时长。
+  mini(t("活跃与专注合计"), tf("{n} 小时", { n: Math.round(investedMinutes / 60 * 10) / 10 }), t("活跃估算（5 分钟桶）+ 专注计时；同一段专注可能同时计入两者，不是净时长"));
   mini(t("最高的一天"), summary.bestValue > 0 ? String(summary.bestValue) : "—", best);
 }

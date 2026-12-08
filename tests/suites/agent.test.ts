@@ -15,6 +15,7 @@ import {
   computeContribution,
   createEmptyDay,
   DEFAULT_SETTINGS,
+  isActiveDay,
   type AgentUsageMap,
   type DayRecord,
   type FocusSessionRecord,
@@ -43,6 +44,7 @@ import { PomodoroManager, type PomodoroStorage } from "../../src/features/pomodo
 import { MemoManager } from "../../src/features/memo";
 import { buildWeeklyReview } from "../../src/features/review";
 import SedimentPlugin from "../../src/main";
+import { DashboardView } from "../../src/views/dashboard-view";
 import { normalizeFolder } from "../../src/utils/vault";
 import { TaskManager } from "../../src/features/tasks";
 import { buildStatsCsv, buildExportJson, DEFAULT_EXPORT_OPTIONS } from "../../src/features/export";
@@ -63,8 +65,9 @@ import { FileBridge } from "../../src/features/file-bridge";
 import { reconcilePendingWrites, markStaleByPaths } from "../../src/agent/reconcile";
 import { SemanticIndex, tokenizeSemanticText } from "../../src/agent/semantic";
 import { AgentServer, sanitizeServerError, tokensMatch } from "../../src/agent/server";
-import { idempotencyKey, redactAuditPath, redactSecrets } from "../../src/agent/security";
+import { idempotencyKey, redactAuditPath, redactSecrets, IdempotencyStore } from "../../src/agent/security";
 import { computeDiff } from "../../src/ui/diff-modal";
+import { restoreBackup } from "../../src/features/audit";
 import { barChart, escapeAttr, goalRing, mean, multiLine, referenceLines, ring, sparkline } from "../../src/utils/charts";
 import { aggregateStrata, listMonths, recentStrataRange } from "../../src/utils/strata";
 import { logError } from "../../src/utils/log-error";
@@ -109,7 +112,7 @@ import {
   isBridgeProposalId,
   parseBridgeProposal,
 } from "../../src/agent/bridge-schema";
-import { TFileWithPath, day, settings, accessSettings, fakeStore, LayoutFn, layoutFn, fakeSetupPlugin, openCodeTarget, fakeVault, fakePluginWith, fakeAgentPlugin, TFileStub, asApiError, HoldResult, memoryVault, fakeConfirmPlugin, pendingIdOf, newTFile, noticeMessages, fakeClock, trackerHarness, pomodoroHarness, memoryStorage, memoHarness, rawHttp, seedAgentMemo, pendingRecord, fakeHealthPlugin, fakeSemanticPlugin, fakeEmbed, migrationHarness, fakeBridgeHarness, proposalPath, decisionPath } from "../helpers";
+import { TFileWithPath, day, settings, accessSettings, fakeStore, LayoutFn, layoutFn, fakeSetupPlugin, openCodeTarget, fakeVault, fakePluginWith, fakeAgentPlugin, TFileStub, asApiError, HoldResult, memoryVault, fakeConfirmPlugin, pendingIdOf, newTFile, noticeMessages, fakeClock, trackerHarness, pomodoroHarness, memoryStorage, memoHarness, rawHttp, seedAgentMemo, pendingRecord, fakeHealthPlugin, fakeSemanticPlugin, fakeEmbed, migrationHarness, fakeBridgeHarness, proposalPath, decisionPath, freePort } from "../helpers";
 test("access：splitList 支持全角逗号与空白项", () => {
   assert.deepEqual(splitList("a，b, c ,,d，"), ["a", "b", "c", "d"]);
   assert.deepEqual(splitList(""), []);
@@ -733,9 +736,10 @@ test("writeNote：auto 档知识目录直写也带来源属性", async () => {
 });
 
 test("approvePendingWrite：决定里的 afterHash 取实际落盘内容，不用截断预览", async () => {
-  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" });
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/big.md": "锚点\n" });
   const big = "长".repeat(300_000);
-  const held = (await ctx.api.writeNote("notes/big.md", big, "create")) as HoldResult;
+  // write_note 的 after 是重放载荷、本就不截断；这里用 patch 走「预览截断 + 按 args 重放」的口径。
+  const held = (await ctx.api.patchNote({ path: "notes/big.md", find: "锚点", content: big })) as HoldResult;
   assert.ok(ctx.pendingWrites[0].after.length < big.length, "超过上限的预览应被截断");
   await ctx.api.approvePendingWrite(pendingIdOf(held));
   const decision = ctx.store.data.writeDecisions.at(-1);
@@ -1176,4 +1180,913 @@ test("patch：updateFrontmatter 用 ApiError 返回 NOT_FOUND / VERSION_CONFLICT
     const e = asApiError(error);
     return e.code === "VERSION_CONFLICT" && e.status === 409;
   });
+});
+
+// ---------------------------------------------------------------------------
+// 读接口权限门禁（读开关 + 路径黑/白名单）
+// ---------------------------------------------------------------------------
+
+test("读门禁：关闭「允许读取」后所有读接口一律 OPERATION_DENIED/403", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto", agentAllowRead: false }, { "notes/a.md": "内容" });
+  const expectDenied = (name: string) => (error: unknown) => {
+    const e = asApiError(error);
+    assert.equal(e.code, "OPERATION_DENIED", `${name} 应为 OPERATION_DENIED`);
+    assert.equal(e.status, 403, `${name} 应为 403`);
+    return true;
+  };
+  const sync: Array<[string, () => unknown]> = [
+    ["getStats", () => ctx.api.getStats(7)],
+    ["getToday", () => ctx.api.getToday()],
+    ["getActiveContext", () => ctx.api.getActiveContext()],
+    ["getToolActivity", () => ctx.api.getToolActivity()],
+    ["getChangeTimeline", () => ctx.api.getChangeTimeline(10)],
+    ["getCategories", () => ctx.api.getCategories()],
+    ["getPomodoro", () => ctx.api.getPomodoro()],
+    ["getMemos", () => ctx.api.getMemos(5)],
+    ["getBacklog", () => ctx.api.getBacklog()],
+    ["listWorkLogs", () => ctx.api.listWorkLogs(7)],
+    ["getDailyContext", () => ctx.api.getDailyContext(7)],
+    ["generateWeeklyReview", () => ctx.api.generateWeeklyReview()],
+    ["getAgentChanges", () => ctx.api.getAgentChanges(5)],
+    ["listNotes", () => ctx.api.listNotes("", 10)],
+    ["getGraphNeighbors", () => ctx.api.getGraphNeighbors("notes/a.md")],
+  ];
+  const asyncCalls: Array<[string, () => Promise<unknown>]> = [
+    ["semanticSearch", () => ctx.api.semanticSearch("x", 5)],
+    ["searchNotes", () => ctx.api.searchNotes("内容", 5)],
+    ["readNote", () => ctx.api.readNote("notes/a.md")],
+    ["getNoteMetadata", () => ctx.api.getNoteMetadata("notes/a.md")],
+    ["listTasks", () => ctx.api.listTasks("all")],
+  ];
+  for (const [name, call] of sync) {
+    assert.throws(call, expectDenied(name), `${name} 在读开关关闭时必须 403`);
+  }
+  for (const [name, call] of asyncCalls) {
+    await assert.rejects(call, expectDenied(name), `${name} 在读开关关闭时必须 403`);
+  }
+});
+
+test("读门禁：白名单模式下列表类过滤越权条目，单资源类 403，已允许路径行为不变", async () => {
+  const files = { "知识/a.md": "公开内容", "私有/b.md": "私密内容" };
+  const ctx = fakeConfirmPlugin({
+    agentWorkMode: "auto",
+    agentAccessMode: "allowlist",
+    agentAllowedFolders: "知识",
+    deniedFolders: "私有",
+  }, files);
+  const today = dateKey(new Date());
+  ctx.store.data.memos.push(
+    { id: "m1", date: today, time: "09:00", text: "公开速记", tags: [], converted: false },
+    {
+      id: "m2", date: today, time: "09:01", text: "私密速记", tags: [], converted: false,
+      sourcePath: "私有/b.md", sourceLine: 1,
+    },
+  );
+  ctx.store.data.workLogs.push(
+    {
+      id: "w1", date: today, time: "09:00", agent: "a", task: "公开任务", summary: "s",
+      decisions: "", learnings: "", openQuestions: "", tags: [], files: ["知识/a.md"],
+    },
+    {
+      id: "w2", date: today, time: "09:01", agent: "a", task: "私密任务", summary: "s",
+      decisions: "", learnings: "", openQuestions: "", tags: [], files: ["私有/b.md"],
+    },
+  );
+  const stamp = new Date().toISOString();
+  ctx.store.data.snapshots.push(
+    { id: "s1", path: "知识/a.md", time: stamp, tool: "write_note", agent: "a" },
+    { id: "s2", path: "私有/b.md", time: stamp, tool: "write_note", agent: "a" },
+  );
+  ctx.store.data.toolCalls.push(
+    { time: stamp, tool: "POST /note", agent: "a", path: "知识/a.md" },
+    { time: stamp, tool: "POST /note", agent: "a", path: "私有/b.md" },
+  );
+
+  // 列表 / 聚合类：过滤掉越权条目，而不是整体 403。
+  assert.deepEqual(ctx.api.listNotes("", 50).map((item) => item.path), ["知识/a.md"]);
+  assert.deepEqual(ctx.api.getMemos(50).map((memo) => memo.id), ["m1"]);
+  assert.deepEqual(ctx.api.listWorkLogs(7).map((log) => log.id), ["w1"]);
+  assert.deepEqual(ctx.api.getAgentChanges(50).map((item) => item.id), ["s1"]);
+  assert.deepEqual(
+    ctx.api.getToolActivity().recent.map((item) => item.path),
+    ["知识/a.md"],
+    "调用流水的 recent 不得暴露越权路径"
+  );
+  const timeline = ctx.api.getChangeTimeline(100);
+  assert.ok(timeline.length > 0, "时间线仍应返回允许的条目");
+  assert.ok(timeline.every((event) => !event.path.includes("私有")), "时间线不得出现越权路径");
+  const daily = ctx.api.getDailyContext(7);
+  assert.deepEqual(daily.notes.map((item) => item.path), ["知识/a.md"]);
+  assert.deepEqual(daily.memos.map((memo) => memo.id), ["m1"]);
+  assert.deepEqual(daily.workLogs.map((log) => log.id), ["w1"]);
+  assert.deepEqual(daily.agentTasks.map((memo) => memo.id), [], "越权来源的 Agent 任务不得暴露");
+
+  // 单资源类：越权 403。
+  for (const call of [
+    () => ctx.api.readNote("私有/b.md"),
+    () => ctx.api.getNoteMetadata("私有/b.md"),
+  ]) {
+    await assert.rejects(call, (error) => {
+      const e = asApiError(error);
+      return e.code === "FORBIDDEN" && e.status === 403;
+    });
+  }
+  assert.throws(() => ctx.api.getGraphNeighbors("私有/b.md"), (error) => {
+    const e = asApiError(error);
+    return e.code === "FORBIDDEN" && e.status === 403;
+  });
+
+  // 防回归：已允许的路径行为不变。
+  const allowed = await ctx.api.readNote("知识/a.md");
+  assert.equal(allowed.content, "公开内容");
+  assert.ok((await ctx.api.searchNotes("公开")).some((hit) => hit.path === "知识/a.md"));
+  assert.ok(ctx.api.getToday().date === today);
+  assert.equal(typeof ctx.api.getStats(3).length, "number");
+  assert.equal(typeof ctx.api.getBacklog().count, "number");
+});
+
+test("读门禁：黑名单目录在 allow-all 模式下同样对列表类不可见", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto", deniedFolders: "私有" }, {
+    "公开/a.md": "公开内容",
+    "私有/b.md": "私密内容",
+  });
+  assert.deepEqual(ctx.api.listNotes("", 50).map((item) => item.path), ["公开/a.md"]);
+  const hits = await ctx.api.searchNotes("内容");
+  assert.ok(hits.every((hit) => !hit.path.includes("私有")));
+  await assert.rejects(ctx.api.readNote("私有/b.md"), (error) => asApiError(error).code === "FORBIDDEN");
+});
+
+// ---------------------------------------------------------------------------
+// 写入幂等（Idempotency-Key）
+// ---------------------------------------------------------------------------
+
+test("幂等存储：同 scope 复用首次结果、失败不缓存、超窗口后可重放、条目有上限", async () => {
+  let now = 1_000;
+  const store = new IdempotencyStore({ ttlMs: 1_000, maxEntries: 2, now: () => now });
+
+  assert.equal(store.claim("k1"), null, "首次请求应登记占位并返回 null");
+  store.settle("k1", { status: 200, body: "{\"path\":\"a.md\"}" });
+  const replay = store.claim("k1");
+  assert.ok(replay, "窗口内重放必须命中");
+  assert.deepEqual(await replay, { status: 200, body: "{\"path\":\"a.md\"}" });
+
+  // 失败（4xx/5xx）不缓存：允许客户端重试。
+  assert.equal(store.claim("k2"), null);
+  store.settle("k2", null);
+  assert.equal(store.claim("k2"), null, "失败结果不得被复用");
+
+  // 条目上限：登记第 3 个存活条目时淘汰最早登记的条目。
+  assert.equal(store.claim("k3"), null);
+  store.settle("k3", { status: 200, body: "3" });
+  assert.equal(store.claim("k4"), null);
+  store.settle("k4", { status: 200, body: "4" });
+  assert.equal(store.claim("k1"), null, "超出上限的旧条目应被淘汰");
+
+  // 超窗口：可重新执行。
+  now += 5_000;
+  assert.equal(store.claim("k3"), null, "超窗口后不得复用旧结果");
+});
+
+test("幂等键：同工具 + 同 actor + 同参数同键，任一不同即不同键", () => {
+  const a = idempotencyKey("POST /note", "qoder", { path: "a.md", content: "x" });
+  const b = idempotencyKey("POST /note", "qoder", { content: "x", path: "a.md" });
+  assert.equal(a, b, "参数顺序不影响键");
+  assert.notEqual(a, idempotencyKey("POST /note", "other", { path: "a.md", content: "x" }));
+  assert.notEqual(a, idempotencyKey("POST /memo", "qoder", { path: "a.md", content: "x" }));
+  assert.notEqual(a, idempotencyKey("POST /note", "qoder", { path: "a.md", content: "y" }));
+});
+
+/** 起一个真实 AgentServer（走真实 AgentApi），返回 post 助手。 */
+async function withAgentServer(
+  partial: Partial<SedimentSettings>,
+  files: Record<string, string>,
+  ttlMs: number,
+  body: (ctx: {
+    post: (payload: Record<string, unknown>, key?: string, viaBody?: boolean) => Promise<string>;
+    ctx: ReturnType<typeof fakeConfirmPlugin>;
+    advance: (ms: number) => void;
+  }) => Promise<void>
+): Promise<void> {
+  const port = await freePort();
+  let now = Date.now();
+  const ctx = fakeConfirmPlugin({
+    agentWorkMode: "auto",
+    enableAuditSnapshot: false,
+    agentServerEnabled: true,
+    agentServerPort: port,
+    agentServerToken: "unit-token",
+    ...partial,
+  }, files);
+  ctx.plugin.agentApi = ctx.api;
+  ctx.plugin.manifest = { version: "1.6.1" };
+  const server = new AgentServer(ctx.plugin as never, new IdempotencyStore({ ttlMs, now: () => now }));
+  await server.applySettings();
+  try {
+    const post = (payload: Record<string, unknown>, key?: string, viaBody = false): Promise<string> => {
+      const data = viaBody && key ? { ...payload, idempotencyKey: key } : payload;
+      const raw = JSON.stringify(data);
+      const keyHeader = key && !viaBody ? `Idempotency-Key: ${key}\r\n` : "";
+      return rawHttp(
+        port,
+        `POST /note HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAuthorization: Bearer unit-token\r\nContent-Type: application/json\r\n${keyHeader}Content-Length: ${Buffer.byteLength(raw)}\r\n\r\n${raw}`
+      );
+    };
+    await body({ post, ctx, advance: (ms: number) => { now += ms; } });
+  } finally {
+    await server.stop();
+  }
+}
+
+const countOf = (text: string, needle: string): number => text.split(needle).length - 1;
+
+test("HTTP 幂等：同 key 重放只落盘一次；不同 key 各自落盘；无 key 行为不变；超窗口可重放", async () => {
+  await withAgentServer({}, { "notes/same.md": "起点\n", "notes/diff.md": "起点\n", "notes/nokey.md": "起点\n", "notes/expire.md": "起点\n" }, 1_000,
+    async ({ post, ctx, advance }) => {
+      // 同 key 重放：第二次不得再追加。
+      const first = await post({ path: "notes/same.md", content: "追加", mode: "append" }, "key-same");
+      const second = await post({ path: "notes/same.md", content: "追加", mode: "append" }, "key-same");
+      assert.match(first, /^HTTP\/1\.1 200/);
+      assert.match(second, /^HTTP\/1\.1 200/);
+      assert.equal(countOf(ctx.files.get("notes/same.md") ?? "", "追加"), 1, "同 key 重放只落盘一次");
+
+      // 不同 key：各自落盘。
+      await post({ path: "notes/diff.md", content: "追加", mode: "append" }, "key-a");
+      await post({ path: "notes/diff.md", content: "追加", mode: "append" }, "key-b");
+      assert.equal(countOf(ctx.files.get("notes/diff.md") ?? "", "追加"), 2, "不同 key 各自落盘");
+
+      // 不带 key：行为完全不变。
+      await post({ path: "notes/nokey.md", content: "追加", mode: "append" });
+      await post({ path: "notes/nokey.md", content: "追加", mode: "append" });
+      assert.equal(countOf(ctx.files.get("notes/nokey.md") ?? "", "追加"), 2, "无 key 时每次都落盘");
+
+      // body 字段形式的幂等键同样生效。
+      await post({ path: "notes/expire.md", content: "追加", mode: "append" }, "key-body", true);
+      await post({ path: "notes/expire.md", content: "追加", mode: "append" }, "key-body", true);
+      assert.equal(countOf(ctx.files.get("notes/expire.md") ?? "", "追加"), 1, "body 幂等键同样只落盘一次");
+
+      // 超窗口：可重放。
+      advance(5_000);
+      await post({ path: "notes/expire.md", content: "追加", mode: "append" }, "key-body", true);
+      assert.equal(countOf(ctx.files.get("notes/expire.md") ?? "", "追加"), 2, "超窗口后允许重新落盘");
+    });
+});
+
+test("HTTP 幂等：confirm 档重复请求复用同一个 pendingId，不重复挂起", async () => {
+  await withAgentServer({ agentWorkMode: "confirm" }, {}, 60_000, async ({ post, ctx }) => {
+    const first = await post({ path: "notes/p.md", content: "x", mode: "create" }, "key-pending");
+    const second = await post({ path: "notes/p.md", content: "x", mode: "create" }, "key-pending");
+    assert.match(first, /^HTTP\/1\.1 200/);
+    assert.match(second, /^HTTP\/1\.1 200/);
+    assert.equal(ctx.pendingWrites.length, 1, "同 key 不得重复挂起");
+    const idOf = (raw: string): string => {
+      const match = /"pendingId":"([^"]+)"/.exec(raw);
+      assert.ok(match, `响应应带 pendingId：${raw}`);
+      return match[1];
+    };
+    assert.equal(idOf(first), idOf(second), "重放必须复用同一个 pendingId");
+  });
+});
+
+test("HTTP 幂等：失败响应不缓存，同 key 可重试", async () => {
+  await withAgentServer({}, { "notes/c.md": "已存在\n" }, 60_000, async ({ post, ctx }) => {
+    const conflict = await post({ path: "notes/c.md", content: "x", mode: "create" }, "key-conflict");
+    assert.match(conflict, /^HTTP\/1\.1 409/);
+    // 失败不缓存：把同 key 的请求换成合法参数应真实执行。
+    const retried = await post({ path: "notes/c.md", content: "x", mode: "append" }, "key-conflict");
+    assert.match(retried, /^HTTP\/1\.1 200/);
+    assert.ok((ctx.files.get("notes/c.md") ?? "").includes("x"), "失败后同 key 应可重试");
+  });
+});
+
+// ── 第二批修正：审计与回退闭环 / 待审瘦身 / 跨天重放 / process 基线 ──────────
+
+const PREVIEW_LIMIT = 256 * 1024;
+
+/** 临时把全局时钟整体后移若干天，模拟「挂起后跨零点再采纳」。 */
+async function withShiftedClock(days: number, run: () => Promise<void>): Promise<void> {
+  const RealDate = Date;
+  const offset = days * 86_400_000;
+  const proxy = new Proxy(RealDate, {
+    construct(target, argArray) {
+      const args = argArray.length === 0 ? [RealDate.now() + offset] : argArray;
+      return Reflect.construct(target, args) as object;
+    },
+    get(target, prop, receiver) {
+      if (prop === "now") return () => RealDate.now() + offset;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  (globalThis as unknown as { Date: DateConstructor }).Date = proxy;
+  try {
+    await run();
+  } finally {
+    (globalThis as unknown as { Date: DateConstructor }).Date = RealDate;
+  }
+}
+
+test("待审瘦身：before 超长被截断并打标记，采纳仍按原请求重放落盘", async () => {
+  const original = `锚点\n${"旧".repeat(PREVIEW_LIMIT + 1000)}`;
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": original });
+  const held = (await ctx.api.patchNote({ path: "notes/a.md", find: "锚点", content: "新" })) as HoldResult;
+  const record = ctx.pendingWrites[0];
+  assert.ok(record.before.length <= PREVIEW_LIMIT + 64, "before 预览必须截断");
+  assert.equal(record.beforeTruncated, true, "截断必须打标记");
+  assert.ok(record.beforeHash, "beforeHash 仍按完整原文计算");
+  await ctx.api.approvePendingWrite(pendingIdOf(held));
+  const landed = ctx.files.get("notes/a.md") ?? "";
+  assert.ok(landed.startsWith("新\n"), "截断预览不得影响重放落盘");
+  assert.equal(landed, `新\n${"旧".repeat(PREVIEW_LIMIT + 1000)}`, "原文其余部分必须完整保留");
+});
+
+test("待审瘦身：write_note 的 after 是重放载荷，不截断且 args 不重复存 content", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" });
+  const big = "长".repeat(PREVIEW_LIMIT + 1000);
+  const held = (await ctx.api.writeNote("notes/big.md", big, "create")) as HoldResult;
+  const record = ctx.pendingWrites[0];
+  assert.equal(record.after.length, big.length, "write_note 的 after 是重放载荷，不得截断");
+  assert.equal(record.afterTruncated, undefined);
+  assert.equal(record.request.args.content, undefined, "args 里不得重复存一份 content");
+  await ctx.api.approvePendingWrite(pendingIdOf(held));
+  assert.equal(ctx.files.get("notes/big.md"), big, "重放从 record.after 取内容，完整落盘");
+});
+
+test("待审瘦身：非 write_note 的 after 仍截断并打标记，重放不回归", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": "锚点\n" });
+  const big = "长".repeat(PREVIEW_LIMIT + 1000);
+  const held = (await ctx.api.patchNote({ path: "notes/a.md", find: "锚点", content: big })) as HoldResult;
+  const record = ctx.pendingWrites[0];
+  assert.ok(record.after.length <= PREVIEW_LIMIT + 64, "patch 预览仍应截断");
+  assert.equal(record.afterTruncated, true);
+  await ctx.api.approvePendingWrite(pendingIdOf(held));
+  assert.ok((ctx.files.get("notes/a.md") ?? "").includes(big), "重放用 args 里的完整 patch 内容");
+});
+
+test("预览截断：超限待审项与审批决定带 previewTruncated 标记；未超限不带", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": "锚点\n" });
+  const big = "长".repeat(PREVIEW_LIMIT + 1000);
+  const held = (await ctx.api.patchNote({ path: "notes/a.md", find: "锚点", content: big })) as HoldResult;
+  assert.equal(ctx.pendingWrites[0].afterTruncated, true);
+  await ctx.api.approvePendingWrite(pendingIdOf(held));
+  const decision = ctx.store.data.writeDecisions[0];
+  assert.equal(decision.previewTruncated, true, "审批决定必须记录预览被截断");
+
+  const small = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/b.md": "锚点\n" });
+  const heldSmall = (await small.api.patchNote({ path: "notes/b.md", find: "锚点", content: "小改动" })) as HoldResult;
+  await small.api.approvePendingWrite(pendingIdOf(heldSmall));
+  assert.equal(small.store.data.writeDecisions[0].previewTruncated, undefined, "未超限不得带标记");
+});
+
+test("条目式写入：目标存在时记 beforeHash、落盘前建快照，可回退到挂起前内容", async () => {
+  const original = "---\ndate: 2026-11-21\n---\n- [ ] x\n";
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "Sediment/daily/2026-11-21.md": original });
+  const backups: Array<{ path: string; content: string }> = [];
+  ctx.api.backupNote = (p: string, c: string) => {
+    backups.push({ path: p, content: c });
+    const id = `snap-${backups.length}`;
+    ctx.store.addSnapshot({ id, path: p, time: new Date().toISOString(), tool: "complete_task", agent: "agent" });
+    return id;
+  };
+  const held = (await ctx.api.completeTask("Sediment/daily/2026-11-21.md", 4)) as HoldResult;
+  const record = ctx.pendingWrites[0];
+  assert.ok(record.beforeHash, "条目式写入目标存在时也要记 beforeHash");
+  assert.equal(record.expectAbsent, false);
+  await ctx.api.approvePendingWrite(pendingIdOf(held));
+  assert.equal(backups.length, 1, "落盘前必须建快照");
+  assert.equal(backups[0].path, "Sediment/daily/2026-11-21.md");
+  assert.equal(backups[0].content, original, "快照内容即挂起前内容，可用于回退");
+  assert.match(ctx.files.get("Sediment/daily/2026-11-21.md") ?? "", /\[x\] x/);
+  assert.equal(ctx.store.data.writeDecisions[0].snapshotId, "snap-1", "决定必须挂上本次快照");
+});
+
+test("条目式写入：目标不存在时保留 expectAbsent，不建空快照", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" });
+  const backups: Array<{ path: string; content: string }> = [];
+  ctx.api.backupNote = (p: string, c: string) => {
+    backups.push({ path: p, content: c });
+    return `snap-${backups.length}`;
+  };
+  const held = (await ctx.api.addMemo("新建日记里的速记")) as HoldResult;
+  const record = ctx.pendingWrites[0];
+  assert.equal(record.expectAbsent, true, "目标不存在仍按新建处理");
+  assert.equal(record.beforeHash, undefined);
+  await ctx.api.approvePendingWrite(pendingIdOf(held));
+  assert.equal(backups.length, 0, "新建文件不得产生空快照");
+});
+
+test("跨零点采纳：挂起时固化的路径不随重放时间漂移", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "Sediment/daily/2026-11-21.md": "# 2026-11-21\n\n" });
+  const memoHeld = (await ctx.api.addMemo("跨天速记")) as HoldResult;
+  const heldPath = ctx.pendingWrites[0].path;
+  assert.equal(heldPath, dailyNotePath(ctx.store.settings, new Date()));
+  await withShiftedClock(1, async () => {
+    await ctx.api.approvePendingWrite(pendingIdOf(memoHeld));
+    const nextDay = dailyNotePath(ctx.store.settings, new Date());
+    assert.notEqual(nextDay, heldPath);
+    assert.equal(ctx.files.has(nextDay), false, "不得写进第二天的日记");
+  });
+  assert.ok((ctx.files.get(heldPath) ?? "").includes("跨天速记"), "必须写进挂起时的那篇日记");
+  assert.ok(ctx.store.data.memos.some((memo) => memo.text === "跨天速记"), "速记记录仍要入库");
+
+  const log = fakeConfirmPlugin({ agentWorkMode: "confirm" });
+  const logHeld = (await log.api.recordWorkLog({ task: "跨天日志", summary: "s" })) as HoldResult;
+  const logPath = log.pendingWrites[0].path;
+  await withShiftedClock(1, async () => {
+    await log.api.approvePendingWrite(pendingIdOf(logHeld));
+  });
+  assert.ok((log.files.get(logPath) ?? "").includes("跨天日志"), "工作日志按挂起时的日期落盘");
+
+  const know = fakeConfirmPlugin({ agentWorkMode: "confirm" });
+  const knowHeld = (await know.api.addKnowledge({ title: "跨天知识", content: "正文" })) as HoldResult;
+  const knowPath = know.pendingWrites[0].path;
+  await withShiftedClock(1, async () => {
+    await know.api.approvePendingWrite(pendingIdOf(knowHeld));
+  });
+  assert.ok((know.files.get(knowPath) ?? "").includes("跨天知识"), "知识笔记按挂起时的日期落盘");
+});
+
+test("vault.process：patch 与 frontmatter 以回调给出的当前内容为基线", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto" }, { "notes/a.md": "原文\n" });
+  const vault = ctx.plugin.app.vault as unknown as {
+    read: (f: { path: string }) => Promise<string>;
+    process: (f: { path: string }, cb: (data: string) => string) => Promise<void>;
+  };
+  vault.read = async () => "原文\n";
+  vault.process = async (f, cb) => {
+    ctx.files.set(f.path, cb("并发编辑后的原文\n"));
+  };
+  const backups: string[] = [];
+  ctx.api.backupNote = (_p: string, content: string) => {
+    backups.push(content);
+    return "snap-1";
+  };
+
+  await ctx.api.patchNote({ path: "notes/a.md", find: "原文", content: "新" });
+  assert.equal(ctx.files.get("notes/a.md"), "并发编辑后的新\n", "补丁必须应用到回调内容上");
+  assert.equal(backups[0], "并发编辑后的原文\n", "快照必须取回调内容，不能用先前读到的副本");
+
+  const front = fakeConfirmPlugin({ agentWorkMode: "auto" }, { "notes/b.md": "正文\n" });
+  const frontVault = front.plugin.app.vault as unknown as typeof vault;
+  frontVault.read = async () => "正文\n";
+  frontVault.process = async (f, cb) => {
+    front.files.set(f.path, cb("并发编辑后的正文\n"));
+  };
+  const frontBackups: string[] = [];
+  front.api.backupNote = (_p: string, content: string) => {
+    frontBackups.push(content);
+    return "snap-2";
+  };
+  await front.api.updateFrontmatter("notes/b.md", { status: "done" });
+  assert.match(front.files.get("notes/b.md") ?? "", /并发编辑后的正文/, "frontmatter 必须基于回调内容");
+  assert.equal(frontBackups[0], "并发编辑后的正文\n");
+});
+
+test("vault.process：回退的「回退前快照」取回调内容，不取先前读到的副本", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-restore-"));
+  try {
+    const dir = path.join(tmp, ".obsidian", "plugins", "sediment", "backups");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "snap-1"), "快照内容\n", "utf8");
+    const files = new Map<string, string>([["notes/a.md", "磁盘旧内容\n"]]);
+    const decisions: Array<Record<string, unknown>> = [];
+    const backups: string[] = [];
+    const vault = {
+      configDir: ".obsidian",
+      adapter: { getFullPath: (p: string) => path.join(tmp, p) },
+      read: async () => "先前读到的旧副本\n",
+      process: async (f: { path: string }, cb: (data: string) => string) => {
+        files.set(f.path, cb("并发编辑后的当前内容\n"));
+      },
+    };
+    const plugin = {
+      app: { vault },
+      store: {
+        data: { snapshots: [{ id: "snap-1", path: "notes/a.md" }] },
+        recordWriteDecision: (record: Record<string, unknown>) => decisions.push(record),
+      },
+      agentApi: {
+        backupNote: (_p: string, content: string) => {
+          backups.push(content);
+          return "rollback-1";
+        },
+      },
+    };
+    await restoreBackup(plugin as never, new TFileWithPath("notes/a.md"), "snap-1");
+    assert.equal(files.get("notes/a.md"), "快照内容\n");
+    assert.equal(backups[0], "并发编辑后的当前内容\n", "回退前快照必须取回调内容");
+    assert.equal(decisions[0].beforeHash, contentHash("并发编辑后的当前内容\n"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 第三批：main.ts 与语义索引
+// （导出战报不过读门禁 / 最长连续同口径 / 增量串行 / 启动兜底 / 画风直选 / 嵌入代码入口）
+// ---------------------------------------------------------------------------
+
+interface CapturedCommand {
+  id: string;
+  name: string;
+  callback?: () => unknown;
+}
+
+/** registerCommands 注册期只用到 this.addCommand：用一个假宿主把命令表抓出来。 */
+function capturePluginCommands(host: Record<string, unknown>): Map<string, CapturedCommand> {
+  const commands = new Map<string, CapturedCommand>();
+  const proto = SedimentPlugin.prototype as unknown as { registerCommands(this: unknown): void };
+  proto.registerCommands.call({
+    ...host,
+    addCommand: (command: CapturedCommand) => {
+      commands.set(command.id, command);
+      return command;
+    },
+  });
+  return commands;
+}
+
+function commandOf(commands: Map<string, CapturedCommand>, id: string): () => unknown {
+  const command = commands.get(id);
+  assert.ok(command?.callback, `命令 ${id} 必须已注册`);
+  return command!.callback!;
+}
+
+interface FakeMenuItem {
+  title: string;
+  checked: boolean | null;
+  click: (() => void) | null;
+  setTitle(title: string): FakeMenuItem;
+  setChecked(checked: boolean | null): FakeMenuItem;
+  onClick(handler: () => void): FakeMenuItem;
+}
+
+/** 菜单桩：记录标题/勾选/点击回调，供命令面板用例断言「直选」而非循环切换。 */
+class FakeMenu {
+  items: FakeMenuItem[] = [];
+  shownAt: { x: number; y: number } | null = null;
+
+  addItem(cb: (item: FakeMenuItem) => void): this {
+    const item: FakeMenuItem = {
+      title: "",
+      checked: null,
+      click: null,
+      setTitle(title) {
+        item.title = title;
+        return item;
+      },
+      setChecked(checked) {
+        item.checked = checked;
+        return item;
+      },
+      onClick(handler) {
+        item.click = handler;
+        return item;
+      },
+    };
+    cb(item);
+    this.items.push(item);
+    return this;
+  }
+
+  showAtPosition(position: { x: number; y: number }): this {
+    this.shownAt = position;
+    return this;
+  }
+
+  showAtMouseEvent(): this {
+    return this;
+  }
+}
+
+/**
+ * 桩模块已导出 Menu（onload 用例靠它启动）；这里临时换成记录型假 Menu 以断言菜单项。
+ * 走 require.cache 而不是 require("obsidian")——运行器加载完束就还原了模块拦截，
+ * 之后再 require("obsidian") 会去解析真实包（main 为空）而失败。
+ */
+async function withFakeMenu(run: (menus: FakeMenu[]) => Promise<void> | void): Promise<void> {
+  const stubPath = path.resolve(process.cwd(), "tests", "obsidian-stub.cjs");
+  const stub = require.cache[stubPath]?.exports as Record<string, unknown> | undefined;
+  assert.ok(stub, "测试桩模块应已在束加载时被缓存");
+  const previous = stub!.Menu;
+  const menus: FakeMenu[] = [];
+  stub!.Menu = class extends FakeMenu {
+    constructor() {
+      super();
+      menus.push(this);
+    }
+  };
+  try {
+    await run(menus);
+  } finally {
+    if (previous === undefined) delete stub!.Menu;
+    else stub!.Menu = previous;
+  }
+}
+
+/** 命令面板弹菜单要读 window 尺寸；detectLocale 也会读 window.moment，用完必须还原。 */
+async function withFakeWindow(run: () => Promise<void> | void): Promise<void> {
+  const holder = globalThis as unknown as Record<string, unknown>;
+  const previous = holder.window;
+  holder.window = { innerWidth: 1200, innerHeight: 900 };
+  try {
+    await run();
+  } finally {
+    if (previous === undefined) delete holder.window;
+    else holder.window = previous;
+  }
+}
+
+/** exportTodayReport 走全局 createEl 画布：给 Node 补一个只记录绘制文本的假画布。 */
+function withFakeCanvas(run: (drawn: string[]) => void): void {
+  const holder = globalThis as unknown as Record<string, unknown>;
+  const previous = holder.createEl;
+  const drawn: string[] = [];
+  const context = {
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 0,
+    font: "",
+    fillRect() {},
+    strokeRect() {},
+    fillText(text: string) {
+      drawn.push(String(text));
+    },
+    measureText(text: string) {
+      return { width: String(text).length * 8 };
+    },
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => context,
+    toDataURL: () => "data:image/png;base64,stub",
+  };
+  holder.createEl = (tag: string) =>
+    tag === "canvas" ? canvas : { download: "", href: "", click() {} };
+  try {
+    run(drawn);
+  } finally {
+    if (previous === undefined) delete holder.createEl;
+    else holder.createEl = previous;
+  }
+}
+
+/** 剪贴板桩：记录写入的文本。 */
+async function withFakeClipboard(run: (written: string[]) => Promise<void> | void): Promise<void> {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const written: string[] = [];
+  Object.defineProperty(globalThis, "navigator", {
+    value: { clipboard: { writeText: async (text: string) => { written.push(String(text)); } } },
+    configurable: true,
+    writable: true,
+  });
+  try {
+    await run(written);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "navigator", descriptor);
+    else delete (globalThis as unknown as Record<string, unknown>).navigator;
+  }
+}
+
+async function withLocale(locale: "zh" | "en", run: () => Promise<void> | void): Promise<void> {
+  const previous = getLocale();
+  setLocale(locale);
+  try {
+    await run();
+  } finally {
+    setLocale(previous);
+  }
+}
+
+const flush = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("导出今日战报：关闭「允许读取」仍能导出（数据直读 store，不再过 Agent 读门禁）", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto", agentAllowRead: false }, {});
+  assert.throws(
+    () => ctx.api.getToday(),
+    (error: unknown) => {
+      const e = asApiError(error);
+      assert.equal(e.code, "OPERATION_DENIED");
+      assert.equal(e.status, 403);
+      return true;
+    },
+    "前置条件：关闭允许读取后 getToday 必须 403"
+  );
+
+  const commands = capturePluginCommands({ store: ctx.store, agentApi: ctx.api });
+  const run = commandOf(commands, "export-today-report");
+  await withLocale("zh", () => {
+    withFakeCanvas((drawn) => {
+      run();
+      assert.ok(drawn.includes(dateKey(new Date())), "战报必须画出今天的日期");
+    });
+  });
+});
+
+test("战报「最长连续」与看板同口径：contribution>0 但无活跃指标的日子不算连续", async () => {
+  const ctx = fakeConfirmPlugin({}, {});
+  const today = parseKey(dateKey(new Date()));
+  const keys = [-3, -2, -1].map((offset) => dateKey(addDays(today, offset)));
+  ctx.store.data.days = {
+    [keys[0]]: day({ wordsAdded: 120, contribution: 30 }),
+    [keys[1]]: day({ wordsAdded: 80, contribution: 20 }),
+    // 只有贡献分、没有任何活跃指标：isActiveDay 为假，旧口径（contribution>0）会把它算进连续。
+    [keys[2]]: day({ contribution: 42 }),
+  };
+  assert.equal(isActiveDay(ctx.store.getDay(keys[2])), false, "前置条件：第三天 isActiveDay 必须为假");
+  assert.ok(ctx.store.getDay(keys[2]).contribution > 0, "前置条件：第三天 contribution 必须 > 0");
+  const contributionBased = Object.keys(ctx.store.data.days).filter(
+    (key) => ctx.store.getDay(key).contribution > 0
+  ).length;
+  assert.equal(contributionBased, 3, "旧口径会把第三天算进去（这正是要修的分歧）");
+
+  const panelLongest = DashboardView.prototype.longestStreak.call({
+    plugin: { store: ctx.store },
+  } as never);
+  assert.equal(panelLongest, 2, "看板口径：只有两天活跃");
+
+  const commands = capturePluginCommands({ store: ctx.store });
+  const run = commandOf(commands, "export-today-report");
+  const drawn: string[] = [];
+  await withLocale("zh", () => {
+    withFakeCanvas((lines) => {
+      run();
+      drawn.push(...lines);
+    });
+  });
+  const streakLine = drawn.find((text) => text.includes("最长"));
+  assert.ok(streakLine, "战报必须画出连续/最长一行");
+  assert.equal(
+    streakLine,
+    tf("连续 {streak} 天 / 最长 {longest} 天", { streak: 0, longest: 2 }),
+    "战报最长连续必须与看板 isActiveDay 口径一致"
+  );
+});
+
+test("语义索引：并发两次 invalidatePath 同一路径，DF/documents 不重复累加", async () => {
+  const ctx = fakeSemanticPlugin({ "a.md": "apple pie" }, {});
+  const index = new SemanticIndex(ctx.plugin, fakeEmbed);
+  // 先建索引：dirty 状态下 invalidatePath 只走全量失效，测不到增量路径。
+  await index.search("apple");
+  const vault = (ctx.plugin as unknown as {
+    app: { vault: { cachedRead: (file: { path: string }) => Promise<string> } };
+  }).app.vault;
+  const original = vault.cachedRead;
+  // 放慢读盘：让两次更新的「读文件」阶段重叠；未串行时第二次会重复累加 DF/documents。
+  vault.cachedRead = async (file) => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return original(file);
+  };
+  try {
+    await Promise.all([index.invalidatePath("a.md"), index.invalidatePath("a.md")]);
+  } finally {
+    vault.cachedRead = original;
+  }
+  const state = index as unknown as {
+    documents: number;
+    documentFrequency: Map<string, number>;
+  };
+  assert.equal(state.documents, 1, "同一路径两次更新不得把文档数加两次");
+  assert.equal(state.documentFrequency.get("apple"), 1, "DF 不得重复累加");
+});
+
+test("启动：loadData 抛错时预读语言不阻断启动，语言回退默认", async () => {
+  const proto = SedimentPlugin.prototype as unknown as {
+    preloadLocale(this: unknown): Promise<void>;
+  };
+  const holder = globalThis as unknown as Record<string, unknown>;
+  const previousWindow = holder.window;
+  // detectLocale 会读 window.moment：这里必须保证没有残留的假 window，否则回退语言不确定。
+  delete holder.window;
+  const previousLocale = getLocale();
+  const originalError = console.error;
+  let logged = 0;
+  console.error = () => {
+    logged += 1;
+  };
+  try {
+    setLocale("en");
+    let calls = 0;
+    await proto.preloadLocale.call({
+      loadData: async () => {
+        calls += 1;
+        throw new Error("data.json 损坏");
+      },
+    });
+    assert.equal(calls, 1, "预读语言必须真的去读一次");
+    assert.equal(getLocale(), "zh", "读失败必须回退默认语言，而不是让 onload 抛出");
+    assert.equal(logged, 1, "失败必须留日志，不能静默吞掉");
+  } finally {
+    console.error = originalError;
+    setLocale(previousLocale);
+    if (previousWindow === undefined) delete holder.window;
+    else holder.window = previousWindow;
+  }
+});
+
+test("画风命令：弹直选菜单而不是循环切换", async () => {
+  const ctx = fakeConfirmPlugin({ multiArtStyle: true, artStyle: "lake" }, {});
+  let saved = 0;
+  let refreshed = 0;
+  const commands = capturePluginCommands({
+    store: ctx.store,
+    saveSettings: async () => {
+      saved += 1;
+    },
+    refreshViews: () => {
+      refreshed += 1;
+    },
+  });
+  const run = commandOf(commands, "cycle-art-style");
+  await withLocale("zh", async () => {
+    await withFakeWindow(() =>
+      withFakeMenu((menus) => {
+        run();
+        assert.equal(menus.length, 1, "必须弹出直选菜单");
+        assert.equal(
+          ctx.store.settings.artStyle,
+          "lake",
+          "未点选前不得像循环切换那样自动改画风"
+        );
+        assert.deepEqual(
+          menus[0].items.map((item) => item.title),
+          [t("像素湖面"), t("水墨山水"), t("像素城市")]
+        );
+        assert.deepEqual(menus[0].items.map((item) => item.checked), [true, false, false]);
+        assert.ok(menus[0].shownAt, "菜单必须定位显示");
+        menus[0].items[2].click?.();
+        assert.equal(ctx.store.settings.artStyle, "city", "点选后直接切到目标画风");
+        assert.equal(saved, 1, "点选后必须保存设置");
+        assert.equal(refreshed, 1, "点选后必须刷新看板");
+      })
+    );
+  });
+});
+
+test("复制嵌入代码：命令把围栏片段写进剪贴板并提示", async () => {
+  const ctx = fakeConfirmPlugin({}, {});
+  const commands = capturePluginCommands({ store: ctx.store });
+  const run = commandOf(commands, "copy-embed-code");
+  await withLocale("zh", async () => {
+    await withFakeWindow(async () => {
+      await withFakeMenu(async (menus) => {
+        await withFakeClipboard(async (written) => {
+          run();
+          assert.equal(menus.length, 1, "必须弹出两个代码块的选择菜单");
+          assert.deepEqual(
+            menus[0].items.map((item) => item.title),
+            [t("热力图嵌入代码"), t("今日快照嵌入代码")]
+          );
+          noticeMessages.length = 0;
+          menus[0].items[0].click?.();
+          await flush();
+          assert.deepEqual(written, ["```sediment-heatmap\nmetric: contribution\nweeks: 53\n```"]);
+          assert.ok(
+            noticeMessages.some((message) => message.includes("sediment-heatmap")),
+            "成功后必须提示复制的是哪个代码块"
+          );
+          menus[0].items[1].click?.();
+          await flush();
+          assert.equal(written[1], "```sediment-today\n```");
+        });
+      });
+    });
+  });
+});
+
+
+test("getToday().streak 与看板同一口径：夏令时回拨日不把同一天重复计入", () => {
+  const ctx = fakeConfirmPlugin({}, {});
+  // 11-01 是北美回拨日（当天 25 小时）：按「减 24 小时」往回走会停在同一天重复计数。
+  for (const key of ["2026-11-01", "2026-10-31", "2026-10-30"]) {
+    ctx.store.updateDay(key, (day) => {
+      day.wordsAdded = 100;
+    });
+  }
+  const RealDate = Date;
+  const fixedAt = new RealDate("2026-11-01T23:30:00-05:00").getTime();
+  class FixedDate extends RealDate {
+    constructor(...args: unknown[]) {
+      if (args.length === 0) super(fixedAt);
+      else super(...(args as [number]));
+    }
+    static override now(): number {
+      return fixedAt;
+    }
+  }
+  const previousTz = process.env.TZ;
+  const previousDate = globalThis.Date;
+  try {
+    process.env.TZ = "America/New_York";
+    globalThis.Date = FixedDate as unknown as DateConstructor;
+    assert.equal(ctx.api.getToday().date, "2026-11-01", "前置条件：当天必须落在回拨日");
+    assert.equal(
+      ctx.api.getToday().streak,
+      3,
+      "三个活跃日必须算 3 天；按「减 24 小时」会把 11-01 重复计入变成 4"
+    );
+  } finally {
+    globalThis.Date = previousDate;
+    if (previousTz === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTz;
+  }
 });

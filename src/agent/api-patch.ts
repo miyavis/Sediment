@@ -69,6 +69,15 @@ export function applyPatchToText(before: string, input: PatchInput): PatchPrevie
   return { ok: false, code: "MISSING_ANCHOR" };
 }
 
+/** 把定位失败统一转成同形的 ApiError（code 与中文文案保持不变），供落盘回调与预览分支共用。 */
+function patchError(preview: Extract<PatchPreview, { ok: false }>, input: PatchInput): ApiError {
+  if (preview.code === "AMBIGUOUS_MATCH") {
+    return new ApiError("AMBIGUOUS_MATCH", `文本片段在文中出现 ${preview.count} 次，请提供更多上下文或指定 index`);
+  }
+  if (preview.code === "NOT_FOUND") return new ApiError("NOT_FOUND", `未找到文本片段：${input.find}`, 404);
+  return new ApiError("MISSING_ANCHOR", "patch_note 需要 heading 或 find 参数");
+}
+
 interface PatchResult {
   path: string;
   version: string;
@@ -119,34 +128,41 @@ export const patchMethods: PatchMethods = {
       return { ...result, mtime: file.stat.mtime, diffSummary: { addedLines: 0, removedLines: 0 } };
     }
 
-    const applied = applyPatchToText(before, input);
-    if (!applied.ok) {
-      if (applied.code === "AMBIGUOUS_MATCH") {
-        throw new ApiError("AMBIGUOUS_MATCH", `文本片段在文中出现 ${applied.count} 次，请提供更多上下文或指定 index`);
+    // 预览与挂起审批只需要「先前读到的 before」算出的结果；真正落盘时必须以 process 回调的当前内容为基线重算，
+    // 否则并发编辑会被覆盖成旧副本，快照也会存下过期内容。
+    if (input.dryRun || (!bypassConfirm && (meta?.hold || this.isConfirmMode()))) {
+      const applied = applyPatchToText(before, input);
+      if (!applied.ok) throw patchError(applied, input);
+      const { result, createdHeading } = applied;
+      const previewSummary = lineChanges(before, result);
+      if (input.dryRun) {
+        return { path: safe, version: versionOf(result), mtime: file.stat.mtime, diffSummary: previewSummary, previewDiff: simpleDiff(before, result), createdHeading };
       }
-      if (applied.code === "NOT_FOUND") throw new ApiError("NOT_FOUND", `未找到文本片段：${input.find}`, 404);
-      throw new ApiError("MISSING_ANCHOR", "patch_note 需要 heading 或 find 参数");
-    }
-    const { result, createdHeading } = applied;
-    const diffSummary = lineChanges(before, result);
-    if (input.dryRun) {
-      return { path: safe, version: versionOf(result), mtime: file.stat.mtime, diffSummary, previewDiff: simpleDiff(before, result), createdHeading };
-    }
-
-    if (!bypassConfirm && (meta?.hold || this.isConfirmMode())) {
       return {
         ...this.holdForConfirm("patch_note", safe, "patch_note", { input }, before, result, meta),
-        path: safe, version: versionOf(result), mtime: file.stat.mtime, diffSummary, createdHeading,
+        path: safe, version: versionOf(result), mtime: file.stat.mtime, diffSummary: previewSummary, createdHeading,
       };
     }
 
-    const snapshotId = this.backupNote(safe, before, meta);
+    let snapshotId = "";
+    let landed = "";
+    let createdHeading = false;
+    let base = "";
     this.plugin.tracker.markAgentWrite(safe);
-    await this.vault.process(file, () => result);
-    this.plugin.store.updateDay(this.plugin.store.todayKey(), (day) => {
-      day.aiWordsAdded += Math.max(0, countWords(result) - countWords(before));
+    await this.vault.process(file, (current) => {
+      base = current;
+      const next = applyPatchToText(current, input);
+      if (!next.ok) throw patchError(next, input);
+      snapshotId = this.backupNote(safe, current, meta);
+      landed = next.result;
+      createdHeading = next.createdHeading;
+      return next.result;
     });
-    return { path: safe, version: versionOf(result), mtime: file.stat.mtime, snapshotId: snapshotId || undefined, diffSummary, createdHeading };
+    const diffSummary = lineChanges(base, landed);
+    this.plugin.store.updateDay(this.plugin.store.todayKey(), (day) => {
+      day.aiWordsAdded += Math.max(0, countWords(landed) - countWords(base));
+    });
+    return { path: safe, version: versionOf(landed), mtime: file.stat.mtime, snapshotId: snapshotId || undefined, diffSummary, createdHeading };
   },
 
   async updateFrontmatter(this: AgentApi, path, updates, ifMatch?, bypassConfirm = false, meta?: WriteMeta) {
@@ -165,9 +181,13 @@ export const patchMethods: PatchMethods = {
         path: safe, version: versionOf(result),
       };
     }
-    this.backupNote(safe, before, meta);
     this.plugin.tracker.markAgentWrite(safe);
-    await this.vault.process(file, () => result);
-    return { path: safe, version: versionOf(result) };
+    let landed = "";
+    await this.vault.process(file, (current) => {
+      landed = applyFrontmatterUpdate(current, updates);
+      this.backupNote(safe, current, meta);
+      return landed;
+    });
+    return { path: safe, version: versionOf(landed) };
   },
 };

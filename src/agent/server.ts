@@ -11,7 +11,7 @@ import {
   type NodeHttpServer,
 } from "../utils/node";
 import { AGENT_API_VERSION, ApiError, type AgentApi } from "./api";
-import { redactAuditPath } from "./security";
+import { idempotencyKey, redactAuditPath, IdempotencyStore } from "./security";
 import { t, tf } from "../i18n";
 import { logError } from "../utils/log-error";
 
@@ -23,6 +23,13 @@ export function tokensMatch(supplied: string, expected: string): boolean {
   const a = sha256Digest(String(supplied));
   const b = sha256Digest(String(expected));
   return constantTimeEqual(a, b);
+}
+
+/** 读取客户端幂等键：优先 Idempotency-Key 头，其次 body.idempotencyKey；缺省为空串。 */
+function readIdempotencyKey(request: NodeHttpRequest, body: Record<string, unknown>): string {
+  const header = String(request.headers["idempotency-key"] ?? "").trim();
+  const fromBody = typeof body.idempotencyKey === "string" ? body.idempotencyKey.trim() : "";
+  return (header || fromBody).slice(0, 200);
 }
 
 /** 127.0.0.1 上的轻量 HTTP API，供 MCP 桥接与本地脚本调用。 */
@@ -37,7 +44,11 @@ export class AgentServer {
   private readonly AUTH_FAIL_MAX = 5;
   private readonly AUTH_FAIL_LOCK_MS = 60_000;
 
-  constructor(private plugin: SedimentPlugin) {}
+  constructor(
+    private plugin: SedimentPlugin,
+    /** 写入幂等存储；默认 5 分钟窗口、200 条上限。测试可注入假时钟验证超窗口重放。 */
+    private readonly idempotency: IdempotencyStore = new IdempotencyStore()
+  ) {}
 
   applySettings(): Promise<void> {
     const next = this.settingsChain.then(() => this.performApplySettings());
@@ -97,13 +108,18 @@ export class AgentServer {
   }
 
   private json(response: NodeHttpResponse, status: number, payload: unknown): void {
+    this.raw(response, status, JSON.stringify(payload));
+  }
+
+  /** 直接回放已序列化的响应体（幂等命中时复用首次结果，不重新落盘）。 */
+  private raw(response: NodeHttpResponse, status: number, body: string): void {
     // 仅本机回环使用，不开放跨域，避免网页脚本借令牌读写知识库。
     // no-store：含笔记正文的响应不被本地代理/磁盘缓存（3.1）。
     response.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
     });
-    response.end(JSON.stringify(payload));
+    response.end(body);
   }
 
   /** Host 必须是 127.0.0.1:<port>（或 localhost），Origin 缺失或回环来源（3.1）。 */
@@ -155,6 +171,8 @@ export class AgentServer {
     // 写请求的审计行先入队（confirm 挂起要绑定该记录），若最终响应是错误则撤回。
     let failedCall: ReturnType<AgentApi["logToolCall"]> | null = null;
     let statusCode = 200;
+    /** 本次请求的幂等 scope；为空表示不参与幂等（读请求或未带幂等键）。 */
+    let idempotencyScope = "";
     const rawResponse = response;
     response = {
       writeHead: (status, headers) => {
@@ -164,6 +182,12 @@ export class AgentServer {
       end: (body) => {
         if (failedCall && statusCode >= 400) this.plugin.store.dropToolCall(failedCall);
         rawResponse.end(body);
+        // 只缓存成功结果：失败（含 4xx/5xx）不落幂等表，同 key 可重试。
+        if (idempotencyScope) {
+          const ok = statusCode >= 200 && statusCode < 300;
+          this.idempotency.settle(idempotencyScope, ok ? { status: statusCode, body: body ?? "" } : null);
+          idempotencyScope = "";
+        }
       },
     };
     let url: URL;
@@ -236,6 +260,27 @@ export class AgentServer {
       ).slice(0, 1024);
       const tool = `${request.method} ${url.pathname}`;
       const isWrite = request.method !== "GET" && request.method !== "HEAD";
+
+      // 写入幂等：同 key + 同方法 + 同路径 + 同 actor 在窗口内复用首次结果。
+      // 必须在 logToolCall 之前判定，否则重放会多出一条审计行。
+      const clientKey = isWrite ? readIdempotencyKey(request, body) : "";
+      if (clientKey) {
+        idempotencyScope = idempotencyKey(tool, agent, { key: clientKey });
+        // claim 返回 null 表示本请求是首次执行；返回 Promise 表示已有同 key 请求在飞，等它落定。
+        // 落定为 null 说明首次请求失败未落盘：重新登记占位后照常执行，允许同 key 重试。
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const existing = this.idempotency.claim(idempotencyScope);
+          if (!existing) break;
+          const first = await existing;
+          if (first) {
+            // 命中：直接回放首次响应，不重复落盘、不重复挂起（pendingId 随之复用）。
+            idempotencyScope = "";
+            this.raw(response, first.status, first.body);
+            return;
+          }
+        }
+      }
+
       const call = isWrite ? api.logToolCall(tool, agent, redactAuditPath(loggedPath)) : null;
       failedCall = call;
       // 每次请求独立的写上下文，杜绝并发请求串 agent / pendingId。
@@ -446,6 +491,13 @@ export class AgentServer {
           return;
         case "GET /agent/audit":
           this.json(response, 200, api.getAgentChanges(num(query.get("limit"), 20)));
+          return;
+        case "GET /pending":
+          this.json(
+            response,
+            200,
+            api.pendingStatus(str(query.get("id")) || undefined, num(query.get("limit"), 50))
+          );
           return;
         case "POST /agent/revert":
           this.json(response, 200, await api.revertAgentChange(str(body.snapshotId as string), writeMeta));

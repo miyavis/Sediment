@@ -81,7 +81,7 @@ export interface ReviewDecisionRecord {
 }
 export type ReviewChangeValue = ReviewDecision | ReviewDecisionRecord;
 
-/** 一次 confirm 待审写入的人工审批决定（采纳/驳回），永久留在审计时间线。 */
+/** 一次 confirm 待审写入的人工审批决定（采纳/驳回）；写入 data.json 后保留在审计时间线，最多留最近 500 条。 */
 export interface WriteDecisionRecord {
   id: string;
   time: string;
@@ -98,6 +98,8 @@ export interface WriteDecisionRecord {
   afterHash?: string;
   /** 关联快照 id：采纳时的回滚点，或恢复时采用的源快照 */
   snapshotId?: string;
+  /** 采纳时预览被截断（超过 256KB）：落盘的是完整内容，审计需能回看这一事实 */
+  previewTruncated?: boolean;
 }
 
 /** 修改前的全文快照记录 */
@@ -135,6 +137,10 @@ export interface PendingWriteRecord {
   expectAbsent?: boolean;
   /** 预览：采纳后的内容或操作摘要 */
   after: string;
+  /** before 超过预览上限被截断（仅影响预览与存储体积，不影响重放落盘） */
+  beforeTruncated?: boolean;
+  /** after 超过预览上限被截断（write_note 的 after 是重放载荷，永不截断） */
+  afterTruncated?: boolean;
   /** 目标在挂起后被删除/移动（启动对账或事件标记），只能驳回重发 */
   stale?: boolean;
   /** 来源：文件桥导入的待审写入（MCP/HTTP 无此字段） */
@@ -231,8 +237,10 @@ export interface SedimentSettings {
   reducedMotion: boolean;
   /** 是否已关闭首次使用上下文提示 */
   hintsDismissed: boolean;
-  /** 是否已关闭上手引导（空库看板引导卡与设置页首次使用检查） */
+  /** 是否已关闭看板顶部的上手引导（空库引导卡） */
   onboardingDismissed: boolean;
+  /** 是否已关闭设置页的「首次使用检查」；与看板引导各自独立 */
+  settingsOnboardingDismissed: boolean;
   /** 是否记录诊断日志 */
   diagnosticsEnabled: boolean;
   /** Agent 权限工作模式 */
@@ -333,7 +341,7 @@ export interface SedimentData {
   reviewedChanges: Record<string, ReviewChangeValue>;
   /** confirm 模式下挂起待审的 Agent 写入，采纳/驳回后移除；重启后保留 */
   pendingWrites: PendingWriteRecord[];
-  /** 待审写入的人工审批决定（采纳/驳回/失效），永久留痕供时间线审计 */
+  /** 待审写入的人工审批决定（采纳/驳回/失效），供时间线审计；只保留最近 500 条 */
   writeDecisions: WriteDecisionRecord[];
   diagnostics: DiagnosticRecord[];
   /** 已计过编辑会话的 日期→文件路径 列表，重启后不重复计分 */
@@ -393,6 +401,7 @@ export const DEFAULT_SETTINGS: SedimentSettings = {
   reducedMotion: false,
   hintsDismissed: false,
   onboardingDismissed: false,
+  settingsOnboardingDismissed: false,
   diagnosticsEnabled: true,
   agentWorkMode: "confirm",
   dailyWordGoal: 1000,

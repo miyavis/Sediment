@@ -1,5 +1,6 @@
 import { Notice } from "obsidian";
 import type { SedimentPlugin } from "../main";
+import type { PersistedPomodoro } from "../types";
 import { t } from "../i18n";
 import { dateKey, hhmm } from "../utils/dates";
 
@@ -39,6 +40,29 @@ const DURATION: Record<PomodoroMode, number> = {
 const HEARTBEAT_INTERVAL_MS = 15_000;
 /** 心跳新鲜度阈值：60s 内有心跳视为另一实例存活。 */
 const INSTANCE_ALIVE_MS = 60_000;
+
+/**
+ * 纯函数口径：专注时长采集开关是唯一总闸。
+ * settings 缺失（老数据 / 测试桩未注入）按开启处理，只有显式 false 才关闸。
+ */
+function isFocusTrackingOn(settings: { focusTrackingEnabled?: boolean } | undefined): boolean {
+  return settings?.focusTrackingEnabled !== false;
+}
+
+/**
+ * 纯函数口径：这条持久化记录是否属于「另一个仍存活的实例」。
+ * 上一个实例正常退出（releasedId 命中其标识）时视为已释放，不再判活。
+ */
+function isForeignLiveSession(
+  saved: PersistedPomodoro,
+  instanceId: string,
+  now: number,
+  releasedId: string | null
+): boolean {
+  if (!saved.instanceId || saved.instanceId === instanceId) return false;
+  if (releasedId === saved.instanceId) return false;
+  return typeof saved.heartbeatAt === "number" && now - saved.heartbeatAt < INSTANCE_ALIVE_MS;
+}
 
 /** localStorage 在受限环境可能抛错；拿不到就只靠心跳，不影响番茄功能。 */
 function defaultStorage(): PomodoroStorage | undefined {
@@ -103,18 +127,15 @@ export class PomodoroManager {
 
   /** 恢复上次状态；运行中离开的这段时间按真实流逝扣减，到期补记归属实际到期日。 */
   private restore(): void {
+    // 总闸优先：采集关闭时不恢复、不补记、不做多开检测，也不写任何持久化状态。
+    if (!this.trackingAllowed()) return;
     const saved = this.plugin.store.data.pomodoro;
     if (!saved) return;
     // 上一个实例正常退出时会留下标记：即使心跳还在 60s 窗口内，也视为已释放。
-    const cleanExit = !!saved.instanceId && this.readReleased() === saved.instanceId;
+    const releasedId = this.readReleased();
+    const cleanExit = !!saved.instanceId && releasedId === saved.instanceId;
     if (cleanExit) this.clearReleased();
-    if (
-      !cleanExit &&
-      saved.instanceId &&
-      saved.instanceId !== this.instanceId &&
-      typeof saved.heartbeatAt === "number" &&
-      this.now() - saved.heartbeatAt < INSTANCE_ALIVE_MS
-    ) {
+    if (isForeignLiveSession(saved, this.instanceId, this.now(), releasedId)) {
       // 另一实例仍存活：不恢复、不写入，避免干扰对方计时与心跳。
       this.disabled = true;
       new Notice(t("检测到另一个实例正在使用专注计时，本实例已禁用，可在知识地层页点击接管恢复"));
@@ -147,6 +168,42 @@ export class PomodoroManager {
     }
     // 接管后立即持久化本实例 instanceId + 心跳，把多开检测的接管窗口从 15s 缩到近零。
     this.persist();
+  }
+
+  /**
+   * 唯一总闸：store.settings.focusTrackingEnabled 为 false 时立即停掉进行中的会话
+   * 且不记账，清掉持久化的进行中会话（避免重启后被 restore 恢复出来），
+   * 并清空状态栏的计时文本。返回 false 时调用方必须立刻返回，
+   * 不得再产生任何计时 / 记账副作用。
+   */
+  private trackingAllowed(): boolean {
+    if (isFocusTrackingOn(this.plugin.store.settings)) return true;
+    this.haltWithoutAccounting();
+    return false;
+  }
+
+  /**
+   * 关闭采集后的停机：只清运行态与「进行中」的持久化会话，
+   * 绝不触碰 day.focusMinutes / focusSessions / completed（用户已明确关闭采集）。
+   */
+  private haltWithoutAccounting(): void {
+    const saved = this.plugin.store.data.pomodoro;
+    const inProgress = this.running || this.runStartedAt !== null || saved?.running === true;
+    // 丢弃这段进行中的会话：剩余时间回到整段，避免重新开启后用半截时间补记一整段。
+    this.running = false;
+    this.runStartedAt = null;
+    this.remaining = DURATION[this.mode];
+    // 另一存活实例的记录不碰，避免干扰对方的计时与心跳（与 restore 的多开检测同口径）。
+    const foreignLive = saved
+      ? isForeignLiveSession(saved, this.instanceId, this.now(), this.readReleased())
+      : false;
+    if (inProgress && saved && !foreignLive) {
+      // 整条清空：重启后 restore 不会把这段会话恢复出来并补记。
+      this.plugin.store.data.pomodoro = null;
+      this.plugin.store.scheduleSave();
+    }
+    // 直接清空状态栏：不经 updateStatus，避免再次进门禁造成递归。
+    this.statusEl?.setText("");
   }
 
   /** 运行中按时间戳换算剩余秒数；暂停时 remaining 即权威值。 */
@@ -205,6 +262,8 @@ export class PomodoroManager {
    * 崩溃退出不会走到这里，仍由心跳新鲜度兜底。
    */
   shutdown(): void {
+    // 总闸：采集关闭时只剩「停机 + 清持久化」，不再写释放标记、不碰对方实例状态。
+    if (!this.trackingAllowed()) return;
     if (this.disabled) return;
     const saved = this.plugin.store.data.pomodoro;
     if (!saved || saved.instanceId !== this.instanceId) return;
@@ -214,6 +273,8 @@ export class PomodoroManager {
   }
 
   state(): PomodoroState {
+    // 读接口保持纯读：不在这里停机或清持久化（GET /pomodoro 与看板渲染都不该改写 data.json）。
+    // 关闭采集后的停机由 tick（≤1s）与各写入口自己的闸门负责，restore 关闭时也不会恢复会话。
     return {
       mode: this.mode,
       remaining: Math.max(0, this.currentRemaining()),
@@ -229,6 +290,7 @@ export class PomodoroManager {
   }
 
   start(): void {
+    if (!this.trackingAllowed()) return;
     if (this.disabled) {
       this.takeOver();
       return;
@@ -242,6 +304,7 @@ export class PomodoroManager {
   }
 
   pause(): void {
+    if (!this.trackingAllowed()) return;
     if (this.disabled) return;
     this.remaining = Math.max(0, this.currentRemaining());
     this.running = false;
@@ -251,6 +314,7 @@ export class PomodoroManager {
   }
 
   reset(): void {
+    if (!this.trackingAllowed()) return;
     if (this.disabled) return;
     this.running = false;
     this.runStartedAt = null;
@@ -260,6 +324,7 @@ export class PomodoroManager {
   }
 
   skip(): void {
+    if (!this.trackingAllowed()) return;
     if (this.disabled) return;
     this.running = false;
     this.runStartedAt = null;
@@ -271,6 +336,7 @@ export class PomodoroManager {
 
   /** 用户显式接管：清除误判的禁用状态，以本实例重新持有心跳。 */
   takeOver(): void {
+    if (!this.trackingAllowed()) return;
     if (!this.disabled) return;
     this.clearReleased();
     this.disabled = false;
@@ -284,6 +350,7 @@ export class PomodoroManager {
   }
 
   toggle(): void {
+    if (!this.trackingAllowed()) return;
     if (this.disabled) {
       // 控制台/命令等无 UI 入口时，toggle 直接尝试接管，不让用户卡死。
       this.takeOver();
@@ -294,6 +361,7 @@ export class PomodoroManager {
   }
 
   private tick(): void {
+    if (!this.trackingAllowed()) return;
     if (this.disabled) return;
     if (this.running) {
       this.remaining = this.currentRemaining();
@@ -308,6 +376,8 @@ export class PomodoroManager {
   }
 
   private complete(silent = false, completedAt?: number): void {
+    // 兜底闸门：无论从哪条路径进来，采集关闭时一律不记账。
+    if (!this.trackingAllowed()) return;
     const at = new Date(completedAt ?? this.now());
     if (this.mode === "focus") {
       this.completed += 1;
@@ -340,6 +410,8 @@ export class PomodoroManager {
 
   private updateStatus(): void {
     if (!this.statusEl) return;
+    // 总闸：关闭采集时状态栏不得显示计时（haltWithoutAccounting 已清空文本）。
+    if (!this.trackingAllowed()) return;
     if (this.disabled) {
       this.statusEl.setText(t("专注计时已禁用"));
       return;

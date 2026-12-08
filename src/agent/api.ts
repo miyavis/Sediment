@@ -16,7 +16,7 @@ import {
   type AgentOperation,
 } from "./access";
 import type { BridgeProposal, BridgeRejectReason } from "./bridge-schema";
-import { reviewMethods } from "./api-review";
+import { reviewMethods, type PendingStatusItem } from "./api-review";
 import { queryMethods } from "./api-queries";
 import { noteQueryMethods } from "./api-note-queries";
 import { taskMethods } from "./api-tasks";
@@ -139,8 +139,12 @@ export interface WriteMeta {
   id?: string;
   /** 采纳重放：仍过门禁但不再挂起 */
   replay?: boolean;
-  /** 挂起时目标是否必须不存在；缺省由 before 是否为空推断，会误伤已存在的空文件 */
+  /** 挂起时目标是否必须不存在；缺省由目标在库内是否存在判定，不再靠 before 是否为空推断 */
   expectAbsent?: boolean;
+  /** 重放时固化的目标路径：跨零点采纳不得按当前时间重新推导日期路径 */
+  path?: string;
+  /** 重放时固化的日期键（YYYY-MM-DD）：日记/日志类写入按挂起当天归属 */
+  date?: string;
 }
 
 /** 阻止路径逃逸出库外；configDir 由调用方从 Vault#configDir 传入，不再假定固定目录名。 */
@@ -367,6 +371,19 @@ export class AgentApi {
     return isPathAllowedByMode(path, this.plugin.store.settings);
   }
 
+  /**
+   * 读接口的路径门禁口径：与 getActiveContext / semanticSearch 完全一致
+   * （黑名单目录 + 白名单模式 + 禁止标签）。列表类读接口用它过滤条目，
+   * 单资源类读接口用它决定是否 403；空路径（速记/日志等无笔记路径的条目）放行。
+   */
+  isReadablePath(path: string): boolean {
+    const value = String(path ?? "").trim();
+    if (!value) return true;
+    if (!this.isAllowedByMode(value)) return false;
+    const file = this.vault.getAbstractFileByPath(value);
+    return !(file instanceof TFile && this.hasDeniedTag(file));
+  }
+
   // -------------------------------------------------------------------------
   // confirm 工作模式：写路径挂起为待审草稿（权限检查 → confirm 拦截 → 快照 → 落盘）
   // -------------------------------------------------------------------------
@@ -546,6 +563,8 @@ export class AgentApi {
   }
 
   async listTasks(scope = "all"): Promise<Array<{ path: string; line: number; text: string; date: string; checked: boolean }>> {
+    // 读开关必须先过：待办列表同样是读接口，关闭「允许读取」时一律 403。
+    this.assertOperation("read");
     return taskMethods.listTasks.call(this, scope);
   }
 
@@ -659,6 +678,10 @@ export class AgentApi {
     return reviewMethods.getPendingWrite.call(this, id);
   }
 
+  pendingStatus(id?: string, limit = 50): PendingStatusItem[] {
+    return reviewMethods.pendingStatus.call(this, id, limit);
+  }
+
   settlePendingCall(record: PendingWriteRecord, landed: boolean): void {
     reviewMethods.settlePendingCall.call(this, record, landed);
   }
@@ -683,7 +706,7 @@ export class AgentApi {
     return reviewMethods.importBridgeProposal.call(this, proposal);
   }
 
-  replayPending(request: PendingWriteRecord["request"], agent = ""): Promise<void> {
-    return reviewMethods.replayPending.call(this, request, agent);
+  replayPending(request: PendingWriteRecord["request"], agent = "", after?: string): Promise<void> {
+    return reviewMethods.replayPending.call(this, request, agent, after);
   }
 }

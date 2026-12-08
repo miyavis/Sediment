@@ -13,6 +13,23 @@ export const MEMO_VIEW_TYPE = "sediment-memo";
 type MemoTab = "all" | "review" | "walk" | "tags" | "knowledge";
 
 /** 右侧栏速记面板：输入、图片附件、搜索、回顾、漫步与标签树。 */
+/**
+ * 漫步关联度分词：中文取相邻二字词，拉丁/数字取整词。
+ * CJK 口径与 tracker / 语义分词一致（Unicode 脚本属性），并按码点切分，
+ * 扩展区生僻字既不漏召回，也不会被切成孤立代理项。
+ */
+export function memoWalkTokens(text: string): string[] {
+  const clean = text.toLowerCase().replace(/[#[\]()]/g, " ");
+  const bigrams: string[] = [];
+  for (const run of clean.match(/\p{Script=Han}+/gu) ?? []) {
+    const chars = [...run];
+    for (let index = 0; index < chars.length - 1; index += 1) {
+      bigrams.push(chars[index] + chars[index + 1]);
+    }
+  }
+  return [...bigrams, ...(clean.match(/[a-z0-9]+/g) ?? [])];
+}
+
 export class MemoView extends ItemView {
   private tab: MemoTab = "all";
   private showMoreTabs = false;
@@ -533,14 +550,7 @@ export class MemoView extends ItemView {
   }
 
   private tokens(text: string): string[] {
-    const clean = text.toLowerCase().replace(/[#[\]()]/g, " ");
-    const chinese = clean.replace(/[^\u3400-\u9fff]/g, " ");
-    const bigrams: string[] = [];
-    for (let index = 0; index < chinese.length - 1; index += 1) {
-      const pair = chinese.slice(index, index + 2).trim();
-      if (pair.length === 2) bigrams.push(pair);
-    }
-    return [...bigrams, ...(clean.match(/[a-z0-9]+/g) ?? [])];
+    return memoWalkTokens(text);
   }
 
   private renderWalk(root: HTMLElement): void {

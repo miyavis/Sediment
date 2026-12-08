@@ -978,7 +978,7 @@ test("audit：restoreBackup 成功恢复内容；快照缺失不得清空笔记�
     } as never;
     await assert.rejects(
       () => restoreBackup(noRollback, file, "1700000000000-notes_a.md"),
-      /恢复副本创建失败/
+      /回退前快照创建失败/
     );
     assert.equal(written, before);
   } finally {
@@ -2062,4 +2062,213 @@ test("toolDisplayName：写入/读取按方法区分，未知工具保留原名"
   assert.equal(toolDisplayName("GET /tasks/overdue"), "待办");
   assert.equal(toolDisplayName("POST /add-knowledge"), "沉淀");
   assert.equal(toolDisplayName("POST /custom-thing"), "POST /custom-thing");
+});
+
+// ── 第三批：存储层保护（data.json 损坏时的保守保护） ─────────────────────────
+
+/**
+ * 模拟「磁盘上真的有 data.json」的假插件：loadData 可抛错/回 null，adapter 支持 exists/rename。
+ * 行为对齐真实 Obsidian：改名的源文件不存在就抛错；saveData 之后 loadData 读回新内容。
+ */
+function corruptDataPlugin(options: {
+  loadData: () => unknown;
+  dataJsonExists?: boolean;
+  backup?: { name: string; content: string };
+}) {
+  let present = options.dataJsonExists ?? true;
+  const saved: unknown[] = [];
+  const renamed: Array<[string, string]> = [];
+  const written: Array<[string, string]> = [];
+  const dataPath = ".obsidian/plugins/sediment/data.json";
+  const backupPath = options.backup ? `Sediment/backups/${options.backup.name}` : "";
+  const vault = {
+    configDir: ".obsidian",
+    // 不提供 getFullPath：restoreDataBackup 的软链校验会走 realpathSync，指向不存在的磁盘路径会抛错。
+    adapter: {
+      exists: async (p: string) => (p === dataPath ? present : p === backupPath),
+      rename: async (from: string, to: string) => {
+        if (from !== dataPath || !present) throw new Error(`ENOENT: ${from}`);
+        present = false;
+        renamed.push([from, to]);
+      },
+      read: async (p: string) => {
+        if (p === backupPath && options.backup) return options.backup.content;
+        throw new Error(`no such file: ${p}`);
+      },
+      write: async (p: string, content: string) => { written.push([p, content]); },
+    },
+    getFiles: () => [],
+    getAbstractFileByPath: (p: string) => (p === backupPath && options.backup ? { path: p } : null),
+    createFolder: async () => {},
+  };
+  const plugin = {
+    manifest: { id: "sediment", dir: ".obsidian/plugins/sediment" },
+    loadData: async () => (saved.length > 0 ? saved[saved.length - 1] : options.loadData()),
+    saveData: async (data: unknown) => { saved.push(data); present = true; },
+    app: { vault, fileManager: { trashFile: async () => {} } },
+  };
+  return {
+    plugin: plugin as unknown as ConstructorParameters<typeof Store>[0],
+    saved,
+    renamed,
+    written,
+  };
+}
+
+test("Store.load：loadData 抛错时保守保护——不初始化空库、坏文件改名保留、阻塞写入", async () => {
+  const ctx = corruptDataPlugin({
+    loadData: () => { throw new Error("Unexpected token } in JSON at position 12"); },
+  });
+  const store = new Store(ctx.plugin);
+  noticeMessages.length = 0;
+
+  await store.load();
+
+  assert.equal(store.dataCorrupted, true);
+  assert.ok(store.corruptionReason.length > 0, "必须给出可读原因");
+  assert.match(store.corruptionReason, /读取失败/);
+  assert.equal(store.isPersistenceBlocked, true);
+  // 不初始化空库：一次 saveData 都不能发生。
+  assert.equal(ctx.saved.length, 0);
+  // 坏文件按原字节改名保留（不解析、不重写）。
+  assert.equal(ctx.renamed.length, 1);
+  const [from, to] = ctx.renamed[0];
+  assert.equal(from, ".obsidian/plugins/sediment/data.json");
+  assert.match(to, /^\.obsidian\/plugins\/sediment\/data\.json\.corrupt-/);
+  assert.equal(store.recoveryCopyPath, to);
+  // 损坏必须留痕：诊断 + Notice。
+  assert.ok(noticeMessages.some((message) => message.includes("读取失败")));
+  assert.ok(store.data.diagnostics.some((record) => record.message.includes("读取失败")));
+
+  // 阻塞期间 save / scheduleSave / backupData 都不能把空库写回磁盘。
+  await store.save();
+  store.scheduleSave(0);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await assert.rejects(() => store.backupData(true), /无法备份/);
+  assert.equal(ctx.saved.length, 0);
+  assert.equal(ctx.written.length, 0);
+});
+
+test("Store.resetToFreshData：解除阻塞并写入空库，已改名的恢复副本仍在", async () => {
+  const ctx = corruptDataPlugin({
+    loadData: () => { throw new Error("Unexpected end of JSON input"); },
+  });
+  const store = new Store(ctx.plugin);
+  await store.load();
+  assert.equal(store.dataCorrupted, true);
+  const corruptPath = ctx.renamed[0][1];
+
+  await store.resetToFreshData();
+
+  assert.equal(store.dataCorrupted, false);
+  assert.equal(store.corruptionReason, "");
+  assert.equal(store.isPersistenceBlocked, false);
+  assert.equal(ctx.saved.length, 1, "重置应写入一次空库");
+  assert.deepEqual((ctx.saved[0] as { days: Record<string, unknown> }).days, {});
+  // 恢复副本不能被清理掉。
+  assert.deepEqual(ctx.renamed, [[".obsidian/plugins/sediment/data.json", corruptPath]]);
+  assert.equal(store.recoveryCopyPath, corruptPath);
+  // 解除阻塞后可以正常保存。
+  await store.save();
+  assert.equal(ctx.saved.length, 2);
+});
+
+test("Store.load：loadData 返回 null 但磁盘上 data.json 存在时同样按损坏处理", async () => {
+  const ctx = corruptDataPlugin({ loadData: () => null, dataJsonExists: true });
+  const store = new Store(ctx.plugin);
+
+  await store.load();
+
+  assert.equal(store.dataCorrupted, true);
+  assert.ok(store.corruptionReason.length > 0);
+  assert.equal(store.isPersistenceBlocked, true);
+  assert.equal(ctx.renamed.length, 1, "坏文件同样改名保留");
+  assert.equal(ctx.saved.length, 0);
+  await store.save();
+  assert.equal(ctx.saved.length, 0, "空库绝不能写回磁盘");
+});
+
+test("Store.load：loadData 返回 null 且磁盘上没有 data.json 时仍是全新安装", async () => {
+  const ctx = corruptDataPlugin({ loadData: () => null, dataJsonExists: false });
+  const store = new Store(ctx.plugin);
+
+  await store.load();
+
+  assert.equal(store.dataCorrupted, false);
+  assert.equal(store.corruptionReason, "");
+  assert.equal(store.isPersistenceBlocked, false);
+  assert.equal(ctx.renamed.length, 0);
+  await store.save();
+  assert.equal(ctx.saved.length, 1);
+});
+
+test("Store.load：既无 manifest.dir 也无 vault.configDir 时定位不到 data.json —— 按「文件存在」保守处理", async () => {
+  // 路径都拿不到时，唯一安全的方向是「别当全新安装」：下一次保存若用空库覆盖磁盘，
+  // 原始数据就没了。所以必须进损坏保护，且不能对着空路径发起改名。
+  const renamed: string[] = [];
+  const plugin = {
+    manifest: { id: "sediment" },
+    loadData: async () => null,
+    saveData: async () => { throw new Error("定位不到 data.json 时不得写入"); },
+    app: {
+      vault: {
+        adapter: {
+          exists: async () => false,
+          rename: async (from: string) => { renamed.push(from); },
+        },
+      },
+    },
+  };
+  const store = new Store(plugin as unknown as ConstructorParameters<typeof Store>[0]);
+  noticeMessages.length = 0;
+
+  await store.load();
+
+  assert.equal(store.dataCorrupted, true, "定位不到路径时不得当作全新安装");
+  assert.equal(store.isPersistenceBlocked, true);
+  assert.deepEqual(renamed, [], "路径为空时不得对空路径发起改名");
+});
+
+test("Store.restoreDataBackup：损坏保护期间仍可从备份恢复并解除阻塞", async () => {
+  const backupName = "data-2026-11-20-080000-123-abcd.json";
+  const ctx = corruptDataPlugin({
+    loadData: () => { throw new Error("Unexpected end of JSON input"); },
+    backup: {
+      name: backupName,
+      content: JSON.stringify({ version: 1, days: { "2026-11-20": { wordsAdded: 42 } }, memos: [] }),
+    },
+  });
+  const store = new Store(ctx.plugin);
+  await store.load();
+  assert.equal(store.dataCorrupted, true);
+
+  const originalError = console.error;
+  console.error = () => {};
+  let result: Awaited<ReturnType<typeof store.restoreDataBackup>>;
+  try {
+    result = await store.restoreDataBackup(backupName);
+  } finally {
+    console.error = originalError;
+  }
+
+  // 坏文件在 load 阶段已改名保留，恢复时无需再存解析副本。
+  assert.equal(result.recovery, "none");
+  assert.equal(store.dataCorrupted, false);
+  assert.equal(store.corruptionReason, "");
+  assert.equal(store.isPersistenceBlocked, false);
+  assert.equal(store.getDay("2026-11-20").wordsAdded, 42);
+});
+
+test("Store.logDiagnostic：diagnosticsEnabled=false 时不记录、不占配额", () => {
+  const store = new Store({} as unknown as ConstructorParameters<typeof Store>[0]);
+  store.data = { ...store.data, settings: { ...DEFAULT_SETTINGS, diagnosticsEnabled: false } };
+
+  store.logDiagnostic("storage", "关闭后不应被记录", "detail", false);
+  assert.equal(store.data.diagnostics.length, 0);
+
+  // 重新打开后恢复记录：证明闸门只由开关决定，没有被上面的调用污染。
+  store.data.settings.diagnosticsEnabled = true;
+  store.logDiagnostic("storage", "打开后应被记录", undefined, false);
+  assert.equal(store.data.diagnostics.length, 1);
+  assert.equal(store.data.diagnostics[0].message, "打开后应被记录");
 });

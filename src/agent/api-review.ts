@@ -11,18 +11,34 @@ import { applyPatchToText, type PatchInput } from "./api-patch";
 import { ApiError } from "./errors";
 import type { AgentApi, AgentPendingResult, KnowledgeInput, WriteMeta } from "./api";
 
+/** 预览与存储上限：before/after 只留前 256KB，避免超大笔记把 data.json 撑爆。 */
+const PREVIEW_LIMIT = 256 * 1024;
+const TRUNCATION_NOTE = "\n…（预览已截断）";
+
+/** 待审状态视图：Agent 只想知道「我那条写入现在怎样了」，不需要预览正文。 */
+export interface PendingStatusItem {
+  id: string;
+  status: "pending" | "approved" | "rejected" | "stale";
+  path: string;
+  tool: string;
+  agent: string;
+  time: string;
+  reason?: string;
+}
+
 export interface ReviewMethods {
   isConfirmMode(): boolean;
   holdForConfirm(tool: string, path: string, kind: string, args: Record<string, unknown>, before: string, after: string, meta?: WriteMeta): AgentPendingResult;
   listPendingWrites(limit?: number): Array<{ id: string; time: string; tool: string; agent: string; path: string }>;
   getPendingWrite(id: string): PendingWriteRecord | null;
+  pendingStatus(id?: string, limit?: number): PendingStatusItem[];
   settlePendingCall(record: PendingWriteRecord, landed: boolean): void;
   assertPendingUnchanged(record: PendingWriteRecord): Promise<void>;
   approvePendingWrite(id: string): Promise<{ path: string }>;
   approvePendingBatch(ids: string[]): Promise<{ approved: string[]; failed: Array<{ id: string; error: string }> }>;
   rejectPendingWrite(id: string): { ok: true; path: string };
   importBridgeProposal(proposal: BridgeProposal): Promise<{ pendingId: string; path: string }>;
-  replayPending(request: PendingWriteRecord["request"], agent?: string): Promise<void>;
+  replayPending(request: PendingWriteRecord["request"], agent?: string, after?: string): Promise<void>;
 }
 
 export const reviewMethods: ReviewMethods = {
@@ -46,18 +62,21 @@ export const reviewMethods: ReviewMethods = {
     if (path.length > 1024) throw new ApiError("INVALID_INPUT", t("路径过长，最多 1024 字符"), 400);
     const agentName = (meta.agent || "agent").slice(0, 200);
     const toolName = tool.slice(0, 200);
-    const previewAfter = after.length > 256 * 1024 ? `${after.slice(0, 256 * 1024)}\n…（预览已截断）` : after;
-    // 条目式写入（速记/工作日志/任务快照等）的 before 也为空串，不能当成「新建文件」。
-    const ENTRY_KINDS = new Set([
-      "memo", "task_snapshot", "task_complete", "delegate_task", "snapshot_tasks",
-      "claim_agent_task", "complete_agent_task", "agent_task_claim", "agent_task_complete",
-    ]);
-    const isEntry = ENTRY_KINDS.has(kind);
-    // 条目式写入没有全文 before，不能拿空串哈希冒充「内容校验」；
-    // 回滚类写入的目标是已存在的笔记（哪怕当前内容为空），不能推成「要求目标不存在」。
-    const isRevert = kind === "revert_agent_change";
-    const expectAbsent = meta.expectAbsent ?? (before === "" && !isEntry && !isRevert);
-    const beforeHash = isEntry ? undefined : contentHash(before);
+    // 目标是否存在以库内实际状态为准：before 为空既可能是「新建」也可能是「已存在的空文件」，
+    // 条目式写入（速记/工作日志/待办）的 before 过去一直传空串，不能再靠它推断。
+    const target = this.vault.getAbstractFileByPath(path);
+    const expectAbsent = meta.expectAbsent ?? !(target instanceof TFile);
+    const beforeHash = expectAbsent ? undefined : contentHash(before);
+    // 预览与存储瘦身：before/after 只留前 256KB；beforeHash 仍按完整原文计算，
+    // 重放一律走 record.request（write_note 走 record.after），截断不影响落盘内容。
+    const beforeTruncated = before.length > PREVIEW_LIMIT;
+    const previewBefore = beforeTruncated ? `${before.slice(0, PREVIEW_LIMIT)}${TRUNCATION_NOTE}` : before;
+    // write_note 的 after 就是重放载荷：只存新内容、不截断，也不再在 args 里重复存一份 content。
+    const isWriteNote = kind === "write_note";
+    const afterTruncated = !isWriteNote && after.length > PREVIEW_LIMIT;
+    const previewAfter = afterTruncated ? `${after.slice(0, PREVIEW_LIMIT)}${TRUNCATION_NOTE}` : after;
+    const storedArgs: Record<string, unknown> = { ...args };
+    if (isWriteNote) delete storedArgs.content;
     // 先把调用标记为挂起，再加待审项：addPendingWrite 会触发界面软刷新，
     // 顺序反了会让尚未 held 的调用短暂出现在「变更审查」。
     if (meta.source !== "bridge") {
@@ -69,11 +88,13 @@ export const reviewMethods: ReviewMethods = {
       tool: toolName,
       agent: agentName,
       path,
-      request: { kind, args },
-      before,
+      request: { kind, args: storedArgs },
+      before: previewBefore,
       ...(beforeHash ? { beforeHash } : {}),
+      ...(beforeTruncated ? { beforeTruncated: true } : {}),
       expectAbsent,
       after: previewAfter,
+      ...(afterTruncated ? { afterTruncated: true } : {}),
       ...(meta.source === "bridge" && meta.proposalId
         ? { source: "bridge" as const, proposalId: meta.proposalId }
         : {}),
@@ -105,6 +126,52 @@ export const reviewMethods: ReviewMethods = {
 
   getPendingWrite(this: AgentApi, id: string): PendingWriteRecord | null {
     return (this.plugin.store.data.pendingWrites ?? []).find((item) => item.id === id) ?? null;
+  },
+
+  /** 待审状态查询：Agent 挂起一条写入后，必须能查清它现在是待审、已采纳、已驳回还是已失效。
+   *  门禁与其它读接口一致：读开关先过；列表过滤越权条目，单条越权直接 403。 */
+  pendingStatus(this: AgentApi, id?: string, limit = 50): PendingStatusItem[] {
+    this.assertOperation("read");
+    const pending = this.plugin.store.data.pendingWrites ?? [];
+    const decisions = this.plugin.store.data.writeDecisions ?? [];
+    const fromPending = (record: PendingWriteRecord): PendingStatusItem => ({
+      id: record.id,
+      status: record.stale ? "stale" : "pending",
+      path: record.path,
+      tool: record.tool,
+      agent: record.agent,
+      time: record.time,
+    });
+    const fromDecision = (record: (typeof decisions)[number]): PendingStatusItem => ({
+      id: record.pendingId,
+      status: record.decision,
+      path: record.path,
+      tool: record.tool,
+      agent: record.agent,
+      time: record.time,
+      ...(record.reason ? { reason: record.reason } : {}),
+    });
+    if (id) {
+      const record = pending.find((item) => item.id === id);
+      const decision = decisions.find((item) => item.pendingId === id);
+      const target = record ?? decision;
+      if (!target) throw new ApiError("NOT_FOUND", tf("待审写入不存在：{id}", { id }), 404);
+      if (!this.isReadablePath(target.path)) {
+        const message = tf("访问被拒绝：{path} 不在白名单目录内", { path: target.path });
+        this.plugin.store.logDiagnostic("security", message);
+        throw new ApiError("FORBIDDEN", message, 403);
+      }
+      return [record ? fromPending(record) : fromDecision(decision as (typeof decisions)[number])];
+    }
+    // 决定记录最新在前：同一 pendingId 只取最新一条，避免一条写入出现多个状态。
+    const decided = new Map<string, PendingStatusItem>();
+    for (const item of decisions) {
+      if (pending.some((record) => record.id === item.pendingId) || decided.has(item.pendingId)) continue;
+      decided.set(item.pendingId, fromDecision(item));
+    }
+    return [...pending.map(fromPending), ...decided.values()]
+      .filter((item) => this.isReadablePath(item.path))
+      .slice(0, Math.max(1, Math.min(limit, 100)));
   },
 
   /** 结算待审写入对应的调用流水：采纳后自动标记已审查（内容已在预览中审过，
@@ -192,7 +259,7 @@ export const reviewMethods: ReviewMethods = {
       // 重放会为本次落盘建快照；记下已有 id，才能把「本次新建的那条」挂到审批决定上。
       const snapshotsBefore = new Set((this.plugin.store.data.snapshots ?? []).map((snapshot) => snapshot.id));
       try {
-        await this.replayPending(record.request, record.agent);
+        await this.replayPending(record.request, record.agent, record.after);
       } catch (error) {
         replayFailed = true;
         throw error;
@@ -246,8 +313,15 @@ export const reviewMethods: ReviewMethods = {
             // 读回失败不阻断审批结果；退回预览哈希，决定记录仍会留下。
           }
         }
+        // 预览被截断过（before/after 超 256KB）：落盘的是完整内容，审计必须能回看这一事实。
+        const previewTruncated = record.beforeTruncated === true || record.afterTruncated === true;
         this.plugin.store.recordWriteDecision?.(
-          { ...record, afterHash, snapshotId },
+          {
+            ...record,
+            afterHash,
+            snapshotId,
+            ...(previewTruncated ? { previewTruncated: true } : {}),
+          },
           "approved",
           record.source === "bridge" ? "user_approved" : undefined
         );
@@ -287,7 +361,10 @@ export const reviewMethods: ReviewMethods = {
     return { approved, failed };
   },
 
-  /** 驳回：丢弃挂起请求（不落盘），永久记一条 rejected 决定到审计时间线。 */
+  /**
+   * 驳回：丢弃挂起请求（不落盘），并记一条 rejected 决定到审计时间线。
+   * 决定记录按 writeDecisions 封顶（500 条）滚动保留，不是无限增长。
+   */
   rejectPendingWrite(this: AgentApi, id: string): { ok: true; path: string } {
     // 采纳正在 replay 落盘时不能驳回：否则记录被移除但采纳仍会写入，
     // 时间线同时出现 rejected 决定与实际落盘内容。
@@ -346,8 +423,14 @@ export const reviewMethods: ReviewMethods = {
     return { pendingId: result.pendingId, path: result.path };
   },
 
-  /** 采纳时的重放分发：各 kind 与写方法一一对应。 */
-  async replayPending(this: AgentApi, request: PendingWriteRecord["request"], agent = ""): Promise<void> {
+  /** 采纳时的重放分发：各 kind 与写方法一一对应。
+   *  after 是挂起时存下的重放载荷（write_note 的完整新内容），旧记录仍可回落到 args.content。 */
+  async replayPending(
+    this: AgentApi,
+    request: PendingWriteRecord["request"],
+    agent = "",
+    after?: string
+  ): Promise<void> {
     const meta: WriteMeta = agent ? { agent, replay: true } : { replay: true };
     const args = request.args;
     const str = (value: unknown): string =>
@@ -356,6 +439,11 @@ export const reviewMethods: ReviewMethods = {
         : typeof value === "number" || typeof value === "boolean"
           ? String(value)
           : "";
+    // 挂起时固化的目标路径与日期：跨零点采纳不得按当前时间重新推导日期路径。
+    const frozenPath = str(args.path);
+    if (frozenPath) meta.path = frozenPath;
+    const frozenDate = str(args.date);
+    if (frozenDate) meta.date = frozenDate;
     const requireRecord = (value: unknown): Record<string, unknown> => {
       if (!value || typeof value !== "object" || Array.isArray(value)) {
         throw new ApiError("INVALID_PENDING", t("待审写入参数损坏，请驳回后让 Agent 重发"), 400);
@@ -366,7 +454,7 @@ export const reviewMethods: ReviewMethods = {
       case "write_note":
         await this.writeNote(
           str(args.path),
-          str(args.content),
+          after !== undefined ? after : str(args.content),
           (str(args.mode) || "create") as "create" | "overwrite" | "append",
           true,
           meta

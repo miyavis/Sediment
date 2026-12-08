@@ -21,9 +21,16 @@ class TFolder {
 class Notice {
   /** 测试可断言的通知消息记录（按出现顺序）。 */
   static messages = [];
+  /** 非字符串通知（DocumentFragment：带动作按钮的提示）单独记录，供断言按钮行为。 */
+  static fragments = [];
   constructor(message) {
-    this.message = String(message);
-    Notice.messages.push(this.message);
+    if (typeof message === "string") {
+      this.message = message;
+      Notice.messages.push(message);
+      return;
+    }
+    this.message = message;
+    Notice.fragments.push(message);
   }
   setMessage(message) { this.message = String(message); return this; }
   hide() {}
@@ -66,8 +73,85 @@ class Setting {
 }
 class WorkspaceLeaf {}
 class WorkspaceSidedock {}
+/** 菜单桩：只保留源码用到的最小面（addItem / showAtPosition / showAtMouseEvent）。 */
+class Menu {
+  constructor() {
+    this.items = [];
+  }
+  addItem(callback) {
+    const item = {
+      title: "",
+      checked: null,
+      click: null,
+      setTitle(title) { item.title = title; return item; },
+      setChecked(checked) { item.checked = checked; return item; },
+      onClick(handler) { item.click = handler; return item; },
+    };
+    this.items.push(item);
+    if (callback) callback(item);
+    return this;
+  }
+  showAtPosition() {}
+  showAtMouseEvent() {}
+}
+/** 图标注册桩：记录注册过的 id，供启动用例断言「两个图标都注册了」。 */
+const registeredIcons = [];
+function addIcon(id) {
+  registeredIcons.push(id);
+  return id;
+}
 const MarkdownRenderer = { render: async () => {} };
 function normalizePath(path) { return String(path).replace(/([\\/])+/g, "/").replace(/(^\/|\/$)/g, ""); }
+
+/**
+ * 极简 DOM 片段桩：只为让源码里的 createFragment() 在 Node 里能建按钮。
+ * 不替换任何既有行为；真实 Obsidian 运行时用的是浏览器实现。
+ */
+function stubFragmentNode(tag) {
+  const node = {
+    tag,
+    text: "",
+    classes: new Set(),
+    attrs: {},
+    children: [],
+    onclick: null,
+    disabled: false,
+    createEl(childTag, info, callback) {
+      const child = stubFragmentNode(childTag);
+      const o = typeof info === "string" ? { cls: info } : (info ?? {});
+      if (o.cls) for (const name of [].concat(o.cls)) child.classes.add(name);
+      if (o.text !== undefined) child.text = String(o.text);
+      if (o.attr) Object.assign(child.attrs, o.attr);
+      node.children.push(child);
+      if (callback) callback(child);
+      return child;
+    },
+    createDiv(info, callback) { return node.createEl("div", info, callback); },
+    createSpan(info, callback) { return node.createEl("span", info, callback); },
+    addClass(...names) { for (const name of names) node.classes.add(name); },
+    toggleClass(name, on) { if (on) node.classes.add(name); else node.classes.delete(name); },
+    setAttribute(name, value) { node.attrs[name] = value; },
+    setText(value) { node.text = value; node.children = []; },
+    empty() { node.text = ""; node.children = []; },
+    addEventListener() {},
+    querySelectorAll(selector) {
+      const out = [];
+      for (const child of node.children) {
+        if (child.tag === selector) out.push(child);
+        out.push(...child.querySelectorAll(selector));
+      }
+      return out;
+    },
+    hide() {},
+    show() {},
+  };
+  return node;
+}
+globalThis.createFragment = (callback) => {
+  const fragment = stubFragmentNode("#fragment");
+  if (callback) callback(fragment);
+  return fragment;
+};
 const moment = () => ({ format: () => "" });
 moment.locale = () => "zh";
 const Platform = { isMobile: false, isDesktop: true };
@@ -89,6 +173,10 @@ module.exports = {
   WorkspaceLeaf,
   WorkspaceSidedock,
   MarkdownRenderer,
+  Menu,
+  addIcon,
+  /** 已注册的图标 id（按注册顺序），供启动用例断言。 */
+  registeredIcons,
   normalizePath,
   moment,
   Platform,

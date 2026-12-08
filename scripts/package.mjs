@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,10 +11,16 @@ const files = [
   ["styles.css", "styles.css"],
   ["mcp-server/index.mjs", "mcp-server/index.mjs"],
 ];
-// 先校验再清理：单独运行 npm run package 缺产物时，不应先清空已有 dist。
+// 先校验再清理：单独运行 npm run package 缺产物或产物为空时，不应先清空已有 dist。
+// 只查存在不够：构建中断会留下 0 字节的 main.js，打出去就是装不上的空插件。
 for (const [from] of files) {
-  if (!existsSync(path.join(root, from))) {
+  const source = path.join(root, from);
+  if (!existsSync(source)) {
     console.error(`缺少 ${from}：请先运行 npm run build（打包只是搬运构建产物）`);
+    process.exit(1);
+  }
+  if (statSync(source).size === 0) {
+    console.error(`${from} 是空文件：构建产物不完整，请先重新运行 npm run build`);
     process.exit(1);
   }
 }

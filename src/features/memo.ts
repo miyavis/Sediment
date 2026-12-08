@@ -183,7 +183,8 @@ export class MemoManager {
   async add(
     text: string,
     tags: string[] = [],
-    source?: { path: string; line: number }
+    source?: { path: string; line: number },
+    options?: { date?: string }
   ): Promise<MemoRecord | null> {
     const clean = text.trim();
     if (!clean) return null;
@@ -213,7 +214,8 @@ export class MemoManager {
 
     const memo: MemoRecord = {
       id: `${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      date: dateKey(now),
+      // 采纳重放按挂起当天归属，避免跨零点采纳把速记记到第二天。
+      date: options?.date && isValidDateKey(options.date) ? options.date : dateKey(now),
       time: hhmm(now),
       text: clean,
       tags,

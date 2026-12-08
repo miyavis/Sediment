@@ -47,6 +47,7 @@ import {
   localHHmm,
   localStamp,
   isSameLocalDay,
+  isValidDateKey,
 } from "../src/utils/dates";
 import { countWords, countCheckedTasks, noteDateKey, Tracker } from "../src/tracker";
 import { PomodoroManager, type PomodoroStorage } from "../src/features/pomodoro";
@@ -456,11 +457,40 @@ export function fakeConfirmPlugin(partial: Partial<SedimentSettings> = {}, files
   const diagnostics = store.data.diagnostics;
   const writeDecisions = store.data.writeDecisions;
   const memos = {
-    add: async (text: string, tags: string[] = []) => {
+    /** 与真实 MemoManager.add 同构：先落日记再入内存库，并接受重放固化的日期。
+     *  不落日记的话「跨零点采纳写进哪一篇」这类断言会假绿。 */
+    add: async (
+      text: string,
+      tags: string[] = [],
+      source?: { path: string; line: number },
+      options?: { date?: string }
+    ) => {
+      const clean = text.trim();
+      if (!clean) return null;
+      const now = new Date();
+      const date = options?.date && isValidDateKey(options.date) ? options.date : dateKey(now);
       const memo = {
-        id: `memo-${store.data.memos.length + 1}`, date: dateKey(new Date()),
-        time: "00:00", text, tags, converted: false,
+        id: `memo-${store.data.memos.length + 1}`, date,
+        time: "00:00", text: clean, tags, converted: false,
+        ...(source ? { sourcePath: source.path, sourceLine: source.line } : {}),
       };
+      const daily = dailyNotePath(s, parseKey(date));
+      const existing = vault.getAbstractFileByPath(daily);
+      const heading = "## 速记";
+      const callout = `> ${clean}\n`;
+      if (existing) {
+        await vault.process(existing as { path: string }, (content: string) => {
+          const index = content.indexOf(heading);
+          if (index >= 0) {
+            const lineEnd = content.indexOf("\n", index);
+            const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+            return `${content.slice(0, insertAt)}\n${callout}${content.slice(insertAt)}`;
+          }
+          return `${content.trimEnd()}\n\n${heading}\n\n${callout}`;
+        });
+      } else {
+        await vault.create(daily, `# ${date}\n\n${heading}\n\n${callout}`);
+      }
       store.data.memos.push(memo);
       return memo;
     },
@@ -610,18 +640,23 @@ export function trackerHarness(
 
 
 
-/** pomodoro 行为测试桩：可注入 clock、setInterval 与释放标记存储。 */
+/** pomodoro 行为测试桩：可注入 clock、setInterval 与释放标记存储。
+ *  settingsOverride 用于在测试里关掉「专注时长采集」总闸（默认按 DEFAULT_SETTINGS 开启）。 */
 export function pomodoroHarness(
   saved: PersistedPomodoro | null = null,
   start = new Date(2026, 10, 20, 9, 0, 0).getTime(),
-  storage?: PomodoroStorage
+  storage?: PomodoroStorage,
+  settingsOverride: Partial<SedimentSettings> = {}
 ) {
   let now = start;
   let tickFn: () => void = () => {};
   const days: Record<string, DayRecord> = {};
   const sessions: FocusSessionRecord[] = [];
+  /** 状态栏文本流水：断言「关闭采集后不再显示计时」用。 */
+  const statusTexts: string[] = [];
   const store = {
     data: { pomodoro: saved },
+    settings: settings(settingsOverride),
     todayKey: () => dateKey(new Date(now)),
     updateDay: (key: string, mutate: (d: DayRecord) => void) => {
       const d = (days[key] ??= createEmptyDay());
@@ -636,7 +671,11 @@ export function pomodoroHarness(
   const plugin = {
     store,
     app: { vault: { getName: () => "test-vault" } },
-    addStatusBarItem: () => ({ setText: () => {} }),
+    addStatusBarItem: () => ({
+      setText: (text: string) => {
+        statusTexts.push(text);
+      },
+    }),
     registerInterval: () => {},
   };
   const manager = new PomodoroManager(plugin as unknown as SedimentPlugin, {
@@ -652,6 +691,7 @@ export function pomodoroHarness(
     store,
     days,
     sessions,
+    statusTexts,
     tick: () => tickFn(),
     setNow: (value: number) => {
       now = value;

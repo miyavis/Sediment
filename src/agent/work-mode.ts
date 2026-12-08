@@ -4,7 +4,8 @@ export type WorkMode = (typeof WORK_MODES)[number];
 
 export const WORK_MODE_LABELS: Record<WorkMode, string> = {
   readonly: "只读",
-  draft: "草稿",
+  // 旧名「草稿」会让用户以为写入不落盘；该档实际是「可读可新建、不改已有笔记、写入直接落盘」。
+  draft: "仅新建",
   confirm: "确认后写入",
   auto: "自动执行",
 };

@@ -41,6 +41,15 @@ export function countCheckedTasks(text: string): number {
 /** 大段捕获阈值：单次 ≥200 词才视为粘贴/导入；短内容算逐步写作。 */
 export const CAPTURE_THRESHOLD = 200;
 
+/**
+ * 单次写入计入的词数上限，防大段粘贴刷分；0 表示不封顶。
+ * 导出成纯函数：实时统计与历史重建必须共用同一份封顶规则，否则两边字数对不上。
+ */
+export function capWordsFor(words: number, settings: { wordsPerWriteCap?: number }): number {
+  const cap = settings.wordsPerWriteCap ?? 0;
+  return cap > 0 ? Math.min(words, cap) : words;
+}
+
 /** 本次写入中可归为「大段捕获」的词数；短内容返回 0，避免新建/小编辑被误标为粘贴。 */
 export function capturedPortion(added: number): number {
   return added >= CAPTURE_THRESHOLD ? added : 0;
@@ -300,8 +309,7 @@ export class Tracker {
 
   /** 单次写入计入的词数上限，防大段粘贴刷分；0 表示不封顶。 */
   private capWords(words: number): number {
-    const cap = this.store.settings.wordsPerWriteCap ?? 0;
-    return cap > 0 ? Math.min(words, cap) : words;
+    return capWordsFor(words, this.store.settings);
   }
 
   private async onCreate(file: TFile): Promise<void> {

@@ -1,7 +1,7 @@
 // views — 从 unit.test.ts 拆出，helpers 来自 ../helpers
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Notice, TFile, type Plugin } from "obsidian";
+import { Notice, TFile, Modal, type Plugin } from "obsidian";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,6 +15,7 @@ import {
   computeContribution,
   createEmptyDay,
   DEFAULT_SETTINGS,
+  METRICS,
   type AgentUsageMap,
   type DayRecord,
   type FocusSessionRecord,
@@ -64,7 +65,7 @@ import { reconcilePendingWrites, markStaleByPaths } from "../../src/agent/reconc
 import { SemanticIndex, tokenizeSemanticText } from "../../src/agent/semantic";
 import { AgentServer, sanitizeServerError, tokensMatch } from "../../src/agent/server";
 import { idempotencyKey, redactAuditPath, redactSecrets } from "../../src/agent/security";
-import { computeDiff } from "../../src/ui/diff-modal";
+import { computeDiff, DiffModal } from "../../src/ui/diff-modal";
 import { barChart, escapeAttr, goalRing, mean, multiLine, referenceLines, ring, sparkline } from "../../src/utils/charts";
 import { aggregateStrata, listMonths, recentStrataRange } from "../../src/utils/strata";
 import { narrowedChartDays, summarizeContribution } from "../../src/utils/overview-stats";
@@ -96,7 +97,9 @@ import {
   parseReviewKey,
   reviewKeyOf,
 } from "../../src/features/review-keys";
-import { combinedWriteResult, rejectConfirmMessage } from "../../src/views/dashboard/sections/agent";
+import { combinedWriteResult, rejectConfirmMessage, renderChangeRows } from "../../src/views/dashboard/sections/agent";
+import { approvePendingWrite as approvePendingWriteUi } from "../../src/views/dashboard/sections/agent-pending";
+import { agentEmptyHint } from "../../src/views/dashboard/sections/agent-common";
 import { dedupeTasks } from "../../src/views/dashboard-view";
 import { isDashboardEmpty, shouldShowOnboarding } from "../../src/views/dashboard/onboarding";
 import { SETTINGS_SECTIONS, settingsSection } from "../../src/ui/settings-sections";
@@ -108,6 +111,9 @@ import {
   type RequestFn,
 } from "../../src/agent/embedding";
 import { renderYearly } from "../../src/views/dashboard/sections/insights";
+import { renderHeatmap } from "../../src/views/dashboard/sections/insights-charts";
+import { rebuildHistory } from "../../src/features/rebuild";
+import { memoWalkTokens } from "../../src/views/memo-view";
 import { scanKnowledgeState, type KnowledgeFile } from "../../src/features/knowledge-state";
 import { delegateHealthIssues, HEALTH_LABEL, scanNoteHealth } from "../../src/features/health";
 import {
@@ -1453,5 +1459,552 @@ test("第 5 项：AgentServer HTTP 契约——仅 Authorization 头鉴权、?to
 test("B3：escapeAttr 导出复用——& < > 双引号全量转义", () => {
   assert.equal(escapeAttr('a&b<c>d"e'), "a&amp;b&lt;c&gt;d&quot;e");
   assert.equal(escapeAttr(""), "");
+});
+
+
+test("速记漫步分词：CJK 按 Unicode 脚本属性取二元词，扩展区生僻字不漏且不拆代理对", () => {
+  const tokens = memoWalkTokens("𠮷野家的配置 MCP");
+  assert.ok(tokens.includes("𠮷野"), "扩展 B 区汉字应参与二元切分");
+  assert.ok(tokens.includes("野家"));
+  assert.ok(tokens.includes("配置"));
+  assert.ok(tokens.includes("mcp"), "拉丁词仍按整词入列");
+  const lone = tokens.filter((token) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(token));
+  assert.deepEqual(lone, [], "切分不得把代理对拆成孤立代理项");
+  assert.ok(!memoWalkTokens("你好").includes("你"), "单字不成二元词（保持既有漫步排序口径）");
+});
+
+// ── 第二批修正：审计与回退闭环 / 预览截断二次确认 / 空状态文案 ──────────
+
+interface FakeEl {
+  tag: string;
+  text: string;
+  classes: Set<string>;
+  attrs: Record<string, string>;
+  children: FakeEl[];
+  onclick: (() => void) | null;
+  disabled: boolean;
+  createEl(tag: string, info?: unknown, cb?: (el: FakeEl) => void): FakeEl;
+  createDiv(info?: unknown, cb?: (el: FakeEl) => void): FakeEl;
+  createSpan(info?: unknown, cb?: (el: FakeEl) => void): FakeEl;
+  addClass(...names: string[]): void;
+  toggleClass(name: string, on: boolean): void;
+  setAttribute(name: string, value: string): void;
+  setText(value: string): void;
+  empty(): void;
+  addEventListener(): void;
+  querySelectorAll(selector: string): FakeEl[];
+  hide(): void;
+  show(): void;
+}
+
+function collectFake(root: FakeEl): FakeEl[] {
+  const out: FakeEl[] = [];
+  for (const child of root.children) out.push(child, ...collectFake(child));
+  return out;
+}
+
+function applyFakeInfo(el: FakeEl, info: unknown): void {
+  if (!info) return;
+  if (typeof info === "string") {
+    el.addClass(info);
+    return;
+  }
+  const o = info as { text?: string | number | boolean; cls?: string | string[]; attr?: Record<string, string> };
+  if (o.cls) el.addClass(...(Array.isArray(o.cls) ? o.cls : [o.cls]));
+  if (o.text !== undefined) el.text = String(o.text);
+  if (o.attr) Object.assign(el.attrs, o.attr);
+}
+
+function fakeEl(tag = "div"): FakeEl {
+  const el: FakeEl = {
+    tag,
+    text: "",
+    classes: new Set<string>(),
+    attrs: {},
+    children: [],
+    onclick: null,
+    disabled: false,
+    createEl(childTag, info, cb) {
+      const child = fakeEl(childTag);
+      applyFakeInfo(child, info);
+      el.children.push(child);
+      cb?.(child);
+      return child;
+    },
+    createDiv(info, cb) { return el.createEl("div", info, cb); },
+    createSpan(info, cb) { return el.createEl("span", info, cb); },
+    addClass(...names) { for (const name of names) el.classes.add(name); },
+    toggleClass(name, on) { if (on) el.classes.add(name); else el.classes.delete(name); },
+    setAttribute(name, value) { el.attrs[name] = value; },
+    setText(value) { el.text = value; el.children = []; },
+    empty() { el.text = ""; el.children = []; },
+    addEventListener() {},
+    querySelectorAll(selector) { return collectFake(el).filter((node) => node.tag === selector); },
+    hide() {},
+    show() {},
+  };
+  return el;
+}
+
+function fakeTexts(root: FakeEl): string[] {
+  return [root.text, ...collectFake(root).map((node) => node.text)].filter((value) => value.length > 0);
+}
+
+function fakeButton(root: FakeEl, text: string): FakeEl | undefined {
+  return collectFake(root).find((node) => node.tag === "button" && node.text === text);
+}
+
+const flushMicro = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** 临时接管 Modal.open：ConfirmModal 直接按给定结果结算，避免测试卡在未落定的 Promise。 */
+function withConfirm(result: boolean, run: () => Promise<void> | void): Promise<void> {
+  const original = Modal.prototype.open;
+  Modal.prototype.open = function patched(this: { finish?: (value: boolean) => void }) {
+    if (typeof this.finish === "function") this.finish(result);
+  } as typeof Modal.prototype.open;
+  return Promise.resolve(run()).finally(() => {
+    Modal.prototype.open = original;
+  });
+}
+
+function makeAuditPlugin(
+  tmp: string,
+  options: {
+    snapshots: Array<{ id: string; path: string }>;
+    decisions?: Array<Record<string, unknown>>;
+    enableAuditSnapshot?: boolean;
+    files?: Record<string, string>;
+  }
+) {
+  const dir = path.join(tmp, ".obsidian", "plugins", "sediment", "backups");
+  fs.mkdirSync(dir, { recursive: true });
+  const contents = new Map<string, string>(Object.entries(options.files ?? {}));
+  const decisions = [...(options.decisions ?? [])];
+  const backups: string[] = [];
+  const vault = {
+    configDir: ".obsidian",
+    adapter: { getFullPath: (p: string) => path.join(tmp, p) },
+    getAbstractFileByPath: (p: string) => (contents.has(p) ? new TFileWithPath(p) : null),
+    read: async (f: { path: string }) => contents.get(f.path) ?? "",
+    process: async (f: { path: string }, cb: (data: string) => string) => {
+      contents.set(f.path, cb(contents.get(f.path) ?? ""));
+    },
+    create: async (p: string, c: string) => {
+      contents.set(p, c);
+      return new TFileWithPath(p);
+    },
+    createFolder: async () => {},
+  };
+  const store = {
+    data: {
+      snapshots: options.snapshots,
+      writeDecisions: decisions,
+      toolCalls: [],
+      reviewedChanges: {},
+      pendingWrites: [],
+    },
+    settings: settings({ enableAuditSnapshot: options.enableAuditSnapshot ?? true }),
+    recordWriteDecision: (record: Record<string, unknown>) => { decisions.unshift(record); },
+    reviewChange: () => {},
+  };
+  const plugin = {
+    app: { vault, workspace: { openLinkText: async () => {} } },
+    store,
+    agentApi: {
+      backupNote: (_p: string, content: string) => {
+        backups.push(content);
+        return "rollback-1";
+      },
+    },
+  };
+  return { plugin, vault, store, contents, backups, dir };
+}
+
+test("空状态文案按工作模式切换：auto / readonly 不再宣称写入在此待审", () => {
+  assert.equal(agentEmptyHint("auto"), t("自动执行档下写入直接落盘，不会进入待审"));
+  assert.equal(agentEmptyHint("readonly"), t("只读档下 Agent 不能写入，这里不会有待审内容。"));
+  assert.equal(agentEmptyHint("confirm"), t("Agent 写入会在这里等待你的审查。"));
+  assert.equal(agentEmptyHint("draft"), t("Agent 写入会在这里等待你的审查。"));
+});
+
+test("预览截断：DiffModal 顶部明示超限，采纳前必须二次确认", async () => {
+  let kept = 0;
+  const modal = new DiffModal(
+    {} as never,
+    "标题",
+    "旧\n",
+    "新\n",
+    undefined,
+    () => { kept += 1; },
+    undefined,
+    undefined,
+    { after: true }
+  );
+  const content = fakeEl("div");
+  (modal as unknown as { contentEl: unknown }).contentEl = content;
+  (modal as unknown as { containerEl: unknown }).containerEl = fakeEl("div");
+  modal.onOpen();
+  assert.ok(
+    fakeTexts(content).some((text) => text.includes("内容超过 256KB，仅预览前 256KB；采纳将落盘完整内容")),
+    "超限预览必须在顶部明示"
+  );
+  const keep = collectFake(content).find((node) => node.tag === "button" && node.classes.has("mod-cta"));
+  assert.ok(keep, "必须渲染采纳按钮");
+  await withConfirm(false, async () => {
+    keep.onclick?.();
+    await flushMicro();
+  });
+  assert.equal(kept, 0, "二次确认取消时不得采纳");
+  await withConfirm(true, async () => {
+    keep.onclick?.();
+    await flushMicro();
+  });
+  assert.equal(kept, 1, "二次确认通过后才采纳");
+});
+
+test("未超限的预览不弹二次确认", async () => {
+  let kept = 0;
+  const modal = new DiffModal({} as never, "标题", "旧\n", "新\n", undefined, () => { kept += 1; });
+  const content = fakeEl("div");
+  (modal as unknown as { contentEl: unknown }).contentEl = content;
+  (modal as unknown as { containerEl: unknown }).containerEl = fakeEl("div");
+  modal.onOpen();
+  const keep = collectFake(content).find((node) => node.tag === "button" && node.classes.has("mod-cta"));
+  keep?.onclick?.();
+  await flushMicro();
+  assert.equal(kept, 1, "未超限直接采纳");
+});
+
+test("变更历史每行用自己那次变更的快照回退，同路径两次变更互不串", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-row-"));
+  try {
+    const h = makeAuditPlugin(tmp, {
+      snapshots: [
+        { id: "snap-2", path: "notes/a.md" },
+        { id: "snap-1", path: "notes/a.md" },
+      ],
+      decisions: [
+        { id: "d2", pendingId: "pw-2", decision: "approved", snapshotId: "snap-2", path: "notes/a.md" },
+        { id: "d1", pendingId: "pw-1", decision: "approved", snapshotId: "snap-1", path: "notes/a.md" },
+      ],
+      files: { "notes/a.md": "当前内容\n" },
+    });
+    fs.writeFileSync(path.join(h.dir, "snap-1"), "第一次写入前\n", "utf8");
+    fs.writeFileSync(path.join(h.dir, "snap-2"), "第二次写入前\n", "utf8");
+    let renders = 0;
+    const view = { plugin: h.plugin, render: () => { renders += 1; } } as never;
+    const list = fakeEl("div");
+    renderChangeRows(view, list as never, [
+      {
+        call: { time: "2026-12-01T10:00:00.000Z", tool: "POST /note", agent: "a", path: "notes/a.md", pendingId: "pw-1" },
+        missing: false,
+        reviewed: true,
+      },
+      {
+        call: { time: "2026-12-01T11:00:00.000Z", tool: "POST /note", agent: "a", path: "notes/a.md", pendingId: "pw-2" },
+        missing: false,
+        reviewed: true,
+      },
+    ] as never);
+    const buttons = collectFake(list).filter((node) => node.tag === "button" && node.text === "回退");
+    assert.equal(buttons.length, 2, "两行各自给出回退入口");
+    await withConfirm(true, async () => {
+      buttons[0].onclick?.();
+      await flushMicro();
+    });
+    assert.equal(h.contents.get("notes/a.md"), "第一次写入前\n", "第一行回退到自己的写入前版本");
+    await withConfirm(true, async () => {
+      buttons[1].onclick?.();
+      await flushMicro();
+    });
+    assert.equal(h.contents.get("notes/a.md"), "第二次写入前\n", "第二行回退到自己的写入前版本");
+    assert.ok(renders > 0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("找不到该次快照时回退到路径最近一次快照，并在标题里说明", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-row-fallback-"));
+  try {
+    const h = makeAuditPlugin(tmp, {
+      snapshots: [{ id: "snap-latest", path: "notes/a.md" }],
+      files: { "notes/a.md": "当前内容\n" },
+    });
+    fs.writeFileSync(path.join(h.dir, "snap-latest"), "最近快照\n", "utf8");
+    const view = { plugin: h.plugin, render: () => {} } as never;
+    const list = fakeEl("div");
+    renderChangeRows(view, list as never, [
+      {
+        call: { time: "2026-12-01T10:00:00.000Z", tool: "POST /note", agent: "a", path: "notes/a.md" },
+        missing: false,
+        reviewed: true,
+      },
+    ] as never);
+    const revert = fakeButton(list, "回退");
+    assert.ok(revert);
+    assert.equal(revert.attrs.title, t("该路径最近一次快照"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("关闭「修改前存快照」时不再给出必然失败的回退按钮", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-row-off-"));
+  try {
+    const h = makeAuditPlugin(tmp, {
+      snapshots: [{ id: "snap-1", path: "notes/a.md" }],
+      enableAuditSnapshot: false,
+      files: { "notes/a.md": "当前内容\n" },
+    });
+    fs.writeFileSync(path.join(h.dir, "snap-1"), "旧\n", "utf8");
+    const view = { plugin: h.plugin, render: () => {} } as never;
+    const list = fakeEl("div");
+    renderChangeRows(view, list as never, [
+      {
+        call: { time: "2026-12-01T10:00:00.000Z", tool: "POST /note", agent: "a", path: "notes/a.md" },
+        missing: false,
+        reviewed: true,
+      },
+    ] as never);
+    assert.equal(fakeButton(list, "回退"), undefined, "关闭快照后不得再给回退按钮");
+    assert.ok(
+      fakeTexts(list).some((text) => text.includes("已关闭修改前存快照，回退不可用")),
+      "必须解释为什么没有回退"
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("采纳成功提示直接带「回退」动作；无快照时明示无法回退", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-approve-"));
+  try {
+    const h = makeAuditPlugin(tmp, {
+      snapshots: [{ id: "snap-1", path: "notes/a.md" }],
+      decisions: [{ id: "d1", pendingId: "pw-1", decision: "approved", snapshotId: "snap-1", path: "notes/a.md" }],
+      files: { "notes/a.md": "落盘后的新内容\n" },
+    });
+    fs.writeFileSync(path.join(h.dir, "snap-1"), "采纳前内容\n", "utf8");
+    (h.plugin.agentApi as unknown as Record<string, unknown>).approvePendingWrite = async () => ({ path: "notes/a.md" });
+    const view = { plugin: h.plugin, render: () => {} } as never;
+    const fragments = (Notice as unknown as { fragments: unknown[] }).fragments;
+    fragments.length = 0;
+    await approvePendingWriteUi(view, "pw-1");
+    assert.equal(fragments.length, 1, "采纳后必须给出带动作的提示");
+    const fragment = fragments[0] as FakeEl;
+    const revert = fakeButton(fragment, "回退");
+    assert.ok(revert, "提示里必须直接带「回退」");
+    revert.onclick?.();
+    await flushMicro();
+    await flushMicro();
+    assert.equal(h.contents.get("notes/a.md"), "采纳前内容\n", "点击后回到采纳前内容");
+
+    const noSnap = makeAuditPlugin(path.join(tmp, "b"), {
+      snapshots: [],
+      decisions: [{ id: "d2", pendingId: "pw-2", decision: "approved", path: "notes/b.md" }],
+      files: { "notes/b.md": "新内容\n" },
+    });
+    (noSnap.plugin.agentApi as unknown as Record<string, unknown>).approvePendingWrite = async () => ({ path: "notes/b.md" });
+    const view2 = { plugin: noSnap.plugin, render: () => {} } as never;
+    fragments.length = 0;
+    await approvePendingWriteUi(view2, "pw-2");
+    const fragment2 = fragments[0] as FakeEl;
+    assert.equal(fakeButton(fragment2, "回退"), undefined, "没有快照时不得给必然失败的按钮");
+    assert.ok(fakeTexts(fragment2).some((text) => text.includes("本次未建快照，无法直接回退")));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ── 第三批：统计与洞察口径（重建与实时同口径 / 页签不写回设置 / 明细跟随所选指标）──────────
+
+type HeatMetric = (typeof METRICS)[number]["key"];
+
+interface HeatEl extends FakeEl {
+  hasClass(name: string): boolean;
+  setCssStyles(styles: Record<string, string>): void;
+}
+
+/** 在既有 fakeEl 之上补齐 renderHeatmap 需要的 hasClass / setCssStyles，并让子节点同样具备（不改动已有桩）。 */
+function heatmapEl(tag = "div"): HeatEl {
+  const el = fakeEl(tag) as HeatEl;
+  el.hasClass = (name: string) => el.classes.has(name);
+  el.setCssStyles = () => {};
+  el.createEl = (childTag: string, info?: unknown, cb?: (child: FakeEl) => void): FakeEl => {
+    const child = heatmapEl(childTag);
+    applyFakeInfo(child, info);
+    el.children.push(child);
+    cb?.(child);
+    return child;
+  };
+  return el;
+}
+
+/** 只够跑 renderHeatmap 的假视图：记录重绘与保存次数，用于断言「切页签不写回设置」。 */
+function heatmapHarness(metric: HeatMetric, selected: string | null, store: unknown) {
+  const counters = { renders: 0, saves: 0 };
+  const view = {
+    metric: metric as HeatMetric,
+    selected: selected as string | null,
+    pendingFocusDate: null as string | null,
+    plugin: {
+      store,
+      saveSettings: async () => {
+        counters.saves += 1;
+      },
+    },
+    render: () => {
+      counters.renders += 1;
+    },
+    hideHeatTooltip: () => {},
+    showHeatTooltip: () => {},
+    moveHeatTooltip: () => {},
+    // 用入参而非 view.metric，避免对象字面量自引用导致推断成 any。
+    metricLabel: (): string => t(METRICS.find((item) => item.key === metric)?.label ?? metric),
+  };
+  return { view, counters };
+}
+
+test("热力图切指标只改视图内存态：不写回 settings.heatmapMetric、不触发保存", () => {
+  const previous = getLocale();
+  setLocale("zh");
+  try {
+    const store = {
+      settings: settings({ heatmapMetric: "contribution" }),
+      getDay: () => createEmptyDay(),
+    };
+    const { view, counters } = heatmapHarness("contribution", null, store);
+    const root = heatmapEl("div");
+    renderHeatmap(view as never, root as never);
+
+    const tab = collectFake(root).find((node) => node.tag === "button" && node.text === t("专注分钟"));
+    assert.ok(tab, "应渲染出指标页签");
+    tab.onclick?.();
+    assert.equal(view.metric, "focusMinutes", "页签选择必须生效");
+    assert.equal(store.settings.heatmapMetric, "contribution", "设置里的默认指标不得被上次的选择覆盖");
+    assert.equal(counters.saves, 0, "切页签不得触发保存");
+    assert.equal(counters.renders, 1, "切换后重绘一次即可");
+  } finally {
+    setLocale(previous);
+  }
+});
+
+test("日明细跟随所选指标：选中「专注分钟」时明细面板必须出现该项", () => {
+  const previous = getLocale();
+  setLocale("zh");
+  try {
+    const store = {
+      settings: settings({ heatmapMetric: "contribution" }),
+      getDay: (key: string) => (key === "2026-11-20" ? day({ focusMinutes: 25, contribution: 3 }) : createEmptyDay()),
+    };
+    const labelsOf = (root: FakeEl): string[] =>
+      collectFake(root).filter((node) => node.classes.has("sd-detail-label")).map((node) => node.text);
+
+    const plain = heatmapEl("div");
+    renderHeatmap(heatmapHarness("contribution", "2026-11-20", store).view as never, plain as never);
+    assert.ok(!labelsOf(plain).includes(t("专注分钟")), "未选中时明细不出现专注分钟（明细确实跟随指标）");
+
+    const focusRoot = heatmapEl("div");
+    renderHeatmap(heatmapHarness("focusMinutes", "2026-11-20", store).view as never, focusRoot as never);
+    const labels = labelsOf(focusRoot);
+    assert.ok(labels.includes(t("专注分钟")), `明细必须包含所选指标，实际：${labels.join(" / ")}`);
+    const item = collectFake(focusRoot).find(
+      (node) => node.classes.has("sd-day-item") && node.children.some((child) => child.text === t("专注分钟"))
+    );
+    assert.ok(item, "专注分钟必须占一行明细");
+    assert.ok(
+      item.children.some((child) => child.tag === "strong" && child.text === "25"),
+      "专注分钟一行要带当日数值"
+    );
+  } finally {
+    setLocale(previous);
+  }
+});
+
+test("rebuildHistory：与实时统计同口径——单次写入套 wordsPerWriteCap，小时按文件 mtime 归档", async () => {
+  const ctime = new Date("2026-11-01T10:00:00Z").getTime();
+  // 与 ctime 相差 12.5 小时：任何时区下都落在不同小时，能验证归档用的是 mtime 而非 ctime。
+  const mtime = new Date("2026-11-01T22:30:00Z").getTime();
+  const body = "---\ncreated: 2026-11-01\n---\n" + "词".repeat(1000);
+  const files = [{ path: "notes/a.md", parent: { path: "notes" }, stat: { ctime, mtime }, body }];
+  const vault = {
+    getMarkdownFiles: () => files.map((file) => ({ ...file })),
+    cachedRead: async (file: { path: string }) => files.find((item) => item.path === file.path)?.body ?? "",
+  };
+  const days: Record<string, DayRecord> = {};
+  const store = {
+    settings: settings({ wordsPerWriteCap: 300 }),
+    data: { days },
+    updateDay: (key: string, cb: (record: DayRecord) => void) => {
+      const record = days[key] ?? createEmptyDay();
+      cb(record);
+      days[key] = record;
+    },
+    recomputeContributions: () => {},
+  };
+
+  const result = await rebuildHistory(store as never, vault as never);
+  const record = days["2026-11-01"];
+  assert.ok(countWords(body) > 300, "构造的笔记必须超过封顶上限");
+  assert.equal(record.wordsAdded, 300, "重建必须套用单次写入封顶，否则与实时统计对不上");
+  assert.equal(record.capturedWords, capturedPortion(300), "捕获按封顶后的词数计算");
+  assert.equal(record.hourlyWords[new Date(mtime).getHours()], 300, "小时归档用文件 mtime（事件时刻的近似）");
+  assert.equal(record.hourlyWords[new Date(ctime).getHours()], 0, "不得再按 ctime 归档");
+  assert.equal(record.folderWords["notes"], 300, "目录分布同样按封顶后的词数");
+  assert.equal(result.words, 300);
+  assert.equal(result.filledDays, 1);
+});
+
+test("rebuildHistory：已有部分数据的天只补空分布字段，不覆盖已有计数", async () => {
+  const stamp = new Date("2026-11-05T10:00:00Z").getTime();
+  const body = (key: string): string => `---\ncreated: ${key}\n---\n你好世界`;
+  const files = [
+    { path: "notes/existing.md", parent: { path: "notes" }, stat: { ctime: stamp, mtime: stamp }, body: body("2026-11-05") },
+    { path: "notes/kept.md", parent: { path: "notes" }, stat: { ctime: stamp, mtime: stamp }, body: body("2026-11-06") },
+  ];
+  const vault = {
+    getMarkdownFiles: () => files.map((file) => ({ ...file })),
+    cachedRead: async (file: { path: string }) => files.find((item) => item.path === file.path)?.body ?? "",
+  };
+  const keptHourly = Array.from({ length: 24 }, (_, hour) => (hour === 3 ? 5 : 0));
+  const days: Record<string, DayRecord> = {
+    // 11-05：有计数但分布字段全空 → 只补分布。
+    "2026-11-05": { ...createEmptyDay(), wordsAdded: 999, notesCreated: 9, edits: 3, tasksCompleted: 2, focusMinutes: 25 },
+    // 11-06：分布字段已有数据 → 一个字节都不动。
+    "2026-11-06": { ...createEmptyDay(), wordsAdded: 500, hourlyWords: keptHourly, folderWords: { old: 7 }, capturedWords: 7 },
+  };
+  const store = {
+    settings: settings(),
+    data: { days },
+    updateDay: (key: string, cb: (record: DayRecord) => void) => {
+      const record = days[key] ?? createEmptyDay();
+      cb(record);
+      days[key] = record;
+    },
+    recomputeContributions: () => {},
+  };
+
+  const result = await rebuildHistory(store as never, vault as never);
+  const words = countWords(body("2026-11-05"));
+  const hour = new Date(stamp).getHours();
+
+  // 已有计数一个字都不能改。
+  assert.equal(days["2026-11-05"].wordsAdded, 999, "已有新增词不得被覆盖");
+  assert.equal(days["2026-11-05"].notesCreated, 9, "已有新建笔记数不得被覆盖");
+  assert.equal(days["2026-11-05"].edits, 3, "编辑会话是过程数据，重建不得抹掉");
+  assert.equal(days["2026-11-05"].tasksCompleted, 2);
+  assert.equal(days["2026-11-05"].focusMinutes, 25);
+  // 空着的分布字段要补上。
+  assert.equal(days["2026-11-05"].hourlyWords[hour], words, "空的小时分布应补齐");
+  assert.equal(days["2026-11-05"].folderWords["notes"], words, "空的目录分布应补齐");
+  assert.equal(result.filledDays, 0, "没有任何一天是空白天，不写计数");
+  assert.equal(result.backfilledDays, 1, "只有 11-05 需要补分布");
+
+  // 分布已完整的天不得被重建结果改写。
+  assert.deepEqual(days["2026-11-06"].hourlyWords, keptHourly, "已有分布不得被覆盖");
+  assert.deepEqual(days["2026-11-06"].folderWords, { old: 7 }, "已有目录分布不得被覆盖");
+  assert.equal(days["2026-11-06"].capturedWords, 7);
+  assert.equal(days["2026-11-06"].wordsAdded, 500);
 });
 

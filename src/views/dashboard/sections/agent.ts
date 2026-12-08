@@ -11,7 +11,7 @@ import { t, tf } from "../../../i18n";
 import { pendingChangeRows, reviewedChangeRows, toolDisplayName } from "../review-queue";
 import { isAgentTodoMemo } from "../../../features/memo";
 import type { DashboardView } from "../../dashboard-view";
-import { agentLabel, auditEmptyCard } from "./agent-common";
+import { agentLabel, agentEmptyHint, auditEmptyCard, resolveChangeSnapshot } from "./agent-common";
 import { renderDrafts } from "./agent-drafts";
 import { renderPendingWrites, renderUnregisteredSources } from "./agent-pending";
 import { renderChangeTimeline } from "./agent-timeline";
@@ -42,7 +42,7 @@ export function renderAgentHub(view: DashboardView, root: HTMLElement): void {
   strip.createSpan({
     cls: "sd-audit-strip-open",
     text: drafts + pending + changes + tasks === 0
-      ? t("Agent 写入会在这里等待你的审查。")
+      ? agentEmptyHint(view.plugin.store.settings.agentWorkMode)
       : t("在下方卡片中逐条审查"),
   });
 
@@ -88,7 +88,7 @@ export function renderAgentChanges(view: DashboardView, root: HTMLElement): void
   const card = root.createDiv({ cls: "sd-card" });
   const head = card.createDiv({ cls: "sd-card-head" });
   head.createDiv({ cls: "sd-card-title", text: tf("变更历史 · {n}", { n: historyRows.length }) });
-  head.createDiv({ cls: "sd-card-sub", text: t("已审查的写入在此回看差异或恢复，不计入待审。") });
+  head.createDiv({ cls: "sd-card-sub", text: t("已审查的写入在此回看差异或回退，不计入待审。") });
   const toggle = head.createEl("button", {
     text: expanded ? t("收起历史") : tf("展开历史({n})", { n: historyRows.length }),
   });
@@ -102,7 +102,7 @@ export function renderAgentChanges(view: DashboardView, root: HTMLElement): void
 }
 
 /** 渲染一组变更行（待审或已审查共用）。 */
-function renderChangeRows(
+export function renderChangeRows(
   view: DashboardView,
   list: HTMLElement,
   rows: Array<{ call: (typeof view.plugin.store.data.toolCalls)[number]; missing: boolean; reviewed?: boolean }>
@@ -111,6 +111,8 @@ function renderChangeRows(
     view.plugin,
     rows.filter((row) => !row.missing).map((row) => row.call.path)
   );
+  const decisions = view.plugin.store.data.writeDecisions ?? [];
+  const snapshotEnabled = view.plugin.store.settings.enableAuditSnapshot !== false;
   for (const { call, missing, reviewed } of rows) {
     const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit" });
     row.createSpan({ text: `${localStamp(call.time).slice(5)} · ${toolDisplayName(call.tool)}`, attr: { title: call.path } });
@@ -119,7 +121,7 @@ function renderChangeRows(
       actions.createSpan({
         cls: "sd-audit-badge is-done",
         text: t("已审查"),
-        attr: { title: t("审批已完成，无需操作；这里只作变更记录，差异/恢复可事后回溯") },
+        attr: { title: t("审批已完成，无需操作；这里只作变更记录，差异/回退可事后回溯") },
       });
     }
     if (missing) {
@@ -142,9 +144,28 @@ function renderChangeRows(
     actions.createSpan({ cls: "sd-audit-badge", text: type });
     const open = actions.createEl("button", { text: file.basename, cls: "sd-audit-open" });
     open.onclick = () => void view.plugin.app.workspace.openLinkText(call.path, "", false);
-    if (backups.length > 0) {
-      actions.createEl("button", { text: tf("差异({n})", { n: backups.length }) }).onclick = () => {
-        const snapshot = readBackupResult(view.plugin, backups[0].name);
+    // 关闭「修改前存快照」时回退必然失败（backupNote 返回空串、restoreBackup 直接抛错），
+    // 这时不给按钮，只说明原因，避免用户点一个注定报错的入口。
+    if (!snapshotEnabled) {
+      actions.createSpan({ cls: "sd-audit-badge is-stale", text: t("已关闭修改前存快照，回退不可用") });
+      if (!reviewed) {
+        actions.createEl("button", { text: t("标记已审查") }).onclick = () => {
+          view.plugin.store.reviewChange(reviewKeyOf(call), "kept");
+          new Notice(t("已标记为已审查"));
+          view.render();
+        };
+      }
+      continue;
+    }
+    const resolved = resolveChangeSnapshot(call, decisions, backups);
+    if (resolved) {
+      const fallbackTitle = resolved.own ? undefined : t("该路径最近一次快照");
+      const revertNotice = resolved.own ? t("已回退到写入前的版本") : t("已回退到该路径最近一次快照");
+      actions.createEl("button", {
+        text: tf("差异({n})", { n: resolved.count }),
+        ...(fallbackTitle ? { attr: { title: fallbackTitle } } : {}),
+      }).onclick = () => {
+        const snapshot = readBackupResult(view.plugin, resolved.name);
         if (!snapshot.ok) {
           new Notice(
             snapshot.reason === "missing"
@@ -156,16 +177,16 @@ function renderChangeRows(
         void view.plugin.app.vault.read(file).then((current) => {
           new DiffModal(
             view.plugin.app,
-            `${file.basename} · ${t("变更对比")}`,
+            `${file.basename} · ${t("差异")}`,
             snapshot.content,
             current,
             async () => {
-              await restoreBackup(view.plugin, file, backups[0].name, {
+              await restoreBackup(view.plugin, file, resolved.name, {
                 tool: "restore_backup",
                 agent: "user",
               });
               view.plugin.store.reviewChange(reviewKeyOf(call), "reverted");
-              new Notice(t("已回退到写入前的版本"));
+              new Notice(revertNotice);
               view.render();
             },
             () => {
@@ -178,12 +199,15 @@ function renderChangeRows(
               agent: call.agent,
               tool: call.tool,
               time: localStamp(call.time),
-              snapshotId: backups[0].name,
+              snapshotId: resolved.name,
             }
           ).open();
         }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
       };
-      actions.createEl("button", { text: t("回退") }).onclick = () => {
+      actions.createEl("button", {
+        text: t("回退"),
+        ...(fallbackTitle ? { attr: { title: fallbackTitle } } : {}),
+      }).onclick = () => {
         void (async () => {
           const ok = await confirmAction(
             view.plugin.app,
@@ -191,12 +215,12 @@ function renderChangeRows(
           );
           if (!ok) return;
           try {
-            await restoreBackup(view.plugin, file, backups[0].name, {
+            await restoreBackup(view.plugin, file, resolved.name, {
               tool: "restore_backup",
               agent: "user",
             });
             view.plugin.store.reviewChange(reviewKeyOf(call), "reverted");
-            new Notice(t("已回退到最近快照"));
+            new Notice(revertNotice);
             view.render();
           } catch (error) {
             new Notice(`${t("回退失败")}: ${error instanceof Error ? error.message : String(error)}`);

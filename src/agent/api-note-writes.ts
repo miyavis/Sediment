@@ -4,7 +4,7 @@
 import { TFile } from "obsidian";
 import { tf } from "../i18n";
 import { countWords } from "../tracker";
-import { dateKey, dailyNotePath } from "../utils/dates";
+import { dateKey, dailyNotePath, isValidDateKey, parseKey } from "../utils/dates";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
 import { safeAgentPath } from "./api";
 import { ApiError } from "./errors";
@@ -84,18 +84,24 @@ export const noteWriteMethods: NoteWriteMethods = {
   },
 
   async addMemo(this: AgentApi, text, tags = [], sourcePath?, sourceLine?, bypassConfirm = false, meta?: WriteMeta) {
-    const daily = dailyNotePath(this.plugin.store.settings, new Date());
-    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof TFile;
+    // 重放用挂起时固化的日期与路径：跨零点采纳不能写进第二天的日记。
+    const today = meta?.date && isValidDateKey(meta.date) ? meta.date : dateKey(new Date());
+    const daily = meta?.path ?? dailyNotePath(this.plugin.store.settings, parseKey(today));
+    const abstract = this.vault.getAbstractFileByPath(daily);
+    const dailyExists = abstract instanceof TFile;
     this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
     if (!bypassConfirm && this.isConfirmMode()) {
+      const before = dailyExists ? await this.vault.read(abstract) : "";
       const tagStr = tags.length ? `\n标签：${tags.map((tag) => `#${String(tag).replace(/^#/, "")}`).join(" ")}` : "";
       return this.holdForConfirm(
-        "add_memo", daily, "memo", { text, tags, sourcePath, sourceLine }, "",
+        "add_memo", daily, "memo", { text, tags, sourcePath, sourceLine, path: daily, date: today }, before,
         tf("记一条速记到 {path}", { path: daily }) + `\n${String(text ?? "").trim()}${tagStr}`, meta
       );
     }
+    // 条目式写入同样要可回退：落盘前给已存在的日记建快照。
+    if (dailyExists) this.backupNote(daily, await this.vault.read(abstract), meta);
     return this.plugin.memos.add(
-      text, tags, sourcePath ? { path: sourcePath, line: sourceLine ?? 1 } : undefined
+      text, tags, sourcePath ? { path: sourcePath, line: sourceLine ?? 1 } : undefined, { date: today }
     );
   },
 };

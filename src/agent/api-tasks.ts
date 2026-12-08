@@ -3,7 +3,7 @@
 
 import { TFile } from "obsidian";
 import { t, tf } from "../i18n";
-import { dailyNotePath, parseKey } from "../utils/dates";
+import { dateKey, dailyNotePath, isValidDateKey, parseKey } from "../utils/dates";
 import { toggleCheckboxLine } from "../features/tasks";
 import { isPathAllowedByMode } from "./access";
 import type { MemoRecord } from "../types";
@@ -37,12 +37,15 @@ export const taskMethods: TaskMethods = {
     assertLine(line);
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "patch");
+    const file = this.vault.getAbstractFileByPath(safe);
+    const exists = file instanceof TFile;
     if (!bypassConfirm && this.isConfirmMode()) {
-      const file = this.vault.getAbstractFileByPath(safe);
-      const before = file instanceof TFile ? await this.vault.read(file) : "";
+      const before = exists ? await this.vault.read(file) : "";
       const after = before.split("\n").map((item, index) => (index === line - 1 ? toggleCheckboxLine(item) : item)).join("\n");
       return this.holdForConfirm("complete_task", safe, "task_complete", { path: safe, line }, before, after, meta);
     }
+    // 勾选同样要可回退：落盘前给已存在的笔记建快照（新建目标没有可回退的原文）。
+    if (exists) this.backupNote(safe, await this.vault.read(file), meta);
     this.plugin.tracker.markAgentWrite(safe);
     await this.plugin.tasks.complete(safe, line);
     return { ok: true as const };
@@ -52,49 +55,65 @@ export const taskMethods: TaskMethods = {
     assertLine(line);
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
-    const daily = dailyNotePath(this.plugin.store.settings, new Date());
-    const dailyExists = this.vault.getAbstractFileByPath(daily) instanceof TFile;
+    // 重放用挂起时固化的日期与路径：跨零点采纳必须写回挂起那天的日记。
+    const today = meta?.date && isValidDateKey(meta.date) ? meta.date : dateKey(new Date());
+    const daily = meta?.path ?? dailyNotePath(this.plugin.store.settings, parseKey(today));
+    const dailyAbstract = this.vault.getAbstractFileByPath(daily);
+    const dailyExists = dailyAbstract instanceof TFile;
     this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
     if (!bypassConfirm && this.isConfirmMode()) {
       const tasks = await this.plugin.tasks.list("all");
       const task = tasks.find((item) => item.path === safe && item.line === line);
       if (!task) throw new ApiError("NOT_FOUND", tf("找不到待办：{path}:{line}", { path: safe, line }), 404);
+      const before = dailyExists ? await this.vault.read(dailyAbstract) : "";
       return this.holdForConfirm(
         "delegate_task", daily, "memo",
-        { text: task.text, tags: ["to-agent"], sourcePath: safe, sourceLine: line },
-        "", tf("记一条速记到 {path}", { path: daily }) + `\n${task.text}\n标签：#to-agent`, meta
+        { text: task.text, tags: ["to-agent"], sourcePath: safe, sourceLine: line, path: daily, date: today },
+        before,
+        tf("记一条速记到 {path}", { path: daily }) + `\n${task.text}\n标签：#to-agent`, meta
       );
     }
-    return { id: await this.plugin.tasks.delegate(safe, line) };
+    // 委派会往日记追加速记：落盘前给已存在的日记建快照。
+    if (dailyExists) this.backupNote(daily, await this.vault.read(dailyAbstract), meta);
+    return { id: await this.plugin.tasks.delegate(safe, line, today) };
   },
 
   async snapshotTasks(this: AgentApi, bypassConfirm = false, meta?: WriteMeta) {
     const settings = this.plugin.store.settings;
-    const now = new Date();
-    const path = dailyNotePath(settings, now);
-    const dailyExists = this.vault.getAbstractFileByPath(path) instanceof TFile;
+    // 重放用挂起时固化的日期与路径：跨零点采纳必须写回挂起那天的日记。
+    const today = meta?.date && isValidDateKey(meta.date) ? meta.date : dateKey(new Date());
+    const date = parseKey(today);
+    const path = meta?.path ?? dailyNotePath(settings, date);
+    const abstract = this.vault.getAbstractFileByPath(path);
+    const dailyExists = abstract instanceof TFile;
     this.assertPathAllowed(path, dailyExists ? "patch" : "create");
     const accessible = (target: string): boolean => isPathAllowedByMode(target, settings);
     if (!bypassConfirm && this.isConfirmMode()) {
-      const overdue = await this.plugin.tasks.list("overdue", { accessible });
+      const overdue = await this.plugin.tasks.list("overdue", { accessible, date });
       const summary = overdue.length
         ? tf("将 {n} 条遗留待办写入 {path}", { n: overdue.length, path })
         : t("没有需要记录的遗留待办");
-      return this.holdForConfirm("snapshot_tasks", path, "task_snapshot", {}, "", summary, meta);
+      const before = dailyExists ? await this.vault.read(abstract) : "";
+      return this.holdForConfirm("snapshot_tasks", path, "task_snapshot", { path, date: today }, before, summary, meta);
     }
-    return { count: await this.plugin.tasks.snapshot({ accessible, date: now }) };
+    // 遗留待办快照会改写日记：落盘前给已存在的日记建快照。
+    if (dailyExists) this.backupNote(path, await this.vault.read(abstract), meta);
+    return { count: await this.plugin.tasks.snapshot({ accessible, date }) };
   },
 
   async claimAgentTask(this: AgentApi, id: string, bypassAccess = false, meta?: WriteMeta) {
     const memo = this.plugin.store.data.memos.find((item) => item.id === id);
     if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
     if (!memo.tags.includes("to-agent")) throw new ApiError("INVALID_INPUT", tf("速记 {id} 不是待办任务", { id }), 400);
+    const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
+    const abstract = this.vault.getAbstractFileByPath(target);
+    const exists = abstract instanceof TFile;
     if (!bypassAccess) {
-      const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
       this.assertPathAllowed(target, "patch");
       if (!meta?.hold && !meta?.replay && this.isConfirmMode()) {
+        const before = exists ? await this.vault.read(abstract) : "";
         return this.holdForConfirm(
-          "claim_agent_task", target, "claim_agent_task", { id }, "",
+          "claim_agent_task", target, "claim_agent_task", { id, path: target, date: memo.date }, before,
           tf("认领 Agent 任务：{text}", { text: memo.text }), meta
         );
       }
@@ -102,6 +121,8 @@ export const taskMethods: TaskMethods = {
     memo.tags = memo.tags.filter((tag) => tag !== "to-agent");
     if (!memo.tags.includes("agent-in-progress")) memo.tags.push("agent-in-progress");
     this.plugin.store.scheduleSave();
+    // 改标签会重写日记里的速记行：落盘前给已存在的日记建快照。
+    if (exists) this.backupNote(target, await this.vault.read(abstract), meta);
     await this.plugin.memos.syncTags(memo);
     return memo;
   },
@@ -111,12 +132,15 @@ export const taskMethods: TaskMethods = {
     if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
     // resultPath 只是结果引用（可为 .json/.png 等），按库内路径口径校验，拒绝越界/系统目录与不可见字符。
     const safeResultPath = resultPath ? safeAgentReferencePath(resultPath, this.vault.configDir) : undefined;
+    const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
+    const abstract = this.vault.getAbstractFileByPath(target);
+    const exists = abstract instanceof TFile;
     if (!bypassAccess) {
-      const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
       this.assertPathAllowed(target, "patch");
       if (!meta?.hold && !meta?.replay && this.isConfirmMode()) {
+        const before = exists ? await this.vault.read(abstract) : "";
         return this.holdForConfirm(
-          "complete_agent_task", target, "complete_agent_task", { id, resultPath }, "",
+          "complete_agent_task", target, "complete_agent_task", { id, resultPath, path: target, date: memo.date }, before,
           tf("完成 Agent 任务：{text}", { text: memo.text }), meta
         );
       }
@@ -126,6 +150,8 @@ export const taskMethods: TaskMethods = {
     memo.converted = true;
     if (safeResultPath) memo.resultPath = safeResultPath;
     this.plugin.store.scheduleSave();
+    // 改标签会重写日记里的速记行：落盘前给已存在的日记建快照。
+    if (exists) this.backupNote(target, await this.vault.read(abstract), meta);
     await this.plugin.memos.syncTags(memo);
     return memo;
   },

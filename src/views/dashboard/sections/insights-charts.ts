@@ -189,9 +189,8 @@ export function renderHeatmap(view: DashboardView, root: HTMLElement): void {
       attr: { title: t(metric.hint) },
     });
     button.onclick = () => {
+      // 页签选择只留在视图内存态：写回设置会让「设置里的默认指标」被上次的选择覆盖。
       view.metric = metric.key;
-      view.plugin.store.settings.heatmapMetric = metric.key;
-      void view.plugin.saveSettings();
       view.render();
     };
   }
@@ -298,18 +297,24 @@ export function renderHeatmap(view: DashboardView, root: HTMLElement): void {
     const day = store.getDay(view.selected);
     const detail = card.createDiv({ cls: "sd-day-detail" });
     detail.createDiv({ cls: "sd-day-head", text: view.selected });
-    const rows: Array<[string, number]> = [
-      ["贡献分", day.contribution],
-      ["新增词", day.wordsAdded],
-      ["AI 新增词", day.aiWordsAdded],
-      ["编辑会话", day.edits],
-      ["新建笔记", day.notesCreated],
-      ["完成任务", day.tasksCompleted],
+    const rows: Array<{ key: string; label: string; value: number }> = [
+      { key: "contribution", label: "贡献分", value: day.contribution },
+      { key: "wordsAdded", label: "新增词", value: day.wordsAdded },
+      { key: "aiWordsAdded", label: "AI 新增词", value: day.aiWordsAdded },
+      { key: "edits", label: "编辑会话", value: day.edits },
+      { key: "notesCreated", label: "新建笔记", value: day.notesCreated },
+      { key: "tasksCompleted", label: "完成任务", value: day.tasksCompleted },
     ];
-    for (const [label, value] of rows) {
-      const item = detail.createDiv({ cls: "sd-day-item" });
-      item.createDiv({ cls: "sd-detail-label", text: t(label) });
-      item.createEl("strong", { text: String(value) });
+    // 明细跟随所选指标：固定六项里没有的指标（如「专注分钟」）按 METRICS 的口径补一行，
+    // 免得热力图选中某个指标后，明细面板里根本读不到它的数值。
+    if (!rows.some((row) => row.key === view.metric)) {
+      const def = METRICS.find((metric) => metric.key === view.metric);
+      rows.push({ key: view.metric, label: def?.label ?? view.metric, value: Number(day[view.metric]) || 0 });
+    }
+    for (const row of rows) {
+      const item = detail.createDiv({ cls: "sd-day-item", attr: { "data-metric": row.key } });
+      item.createDiv({ cls: "sd-detail-label", text: t(row.label) });
+      item.createEl("strong", { text: String(row.value) });
     }
   }
 }

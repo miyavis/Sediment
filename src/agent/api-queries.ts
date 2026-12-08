@@ -6,6 +6,7 @@ import { buildWeeklyReview } from "../features/review";
 import { buildChangeTimeline } from "../features/change-timeline";
 import type { DayRecord, MemoRecord, ToolCallRecord, WorkLogRecord } from "../types";
 import { isActiveDay } from "../types";
+import { currentActiveStreak } from "../features/streak";
 import { addDays, dateKey, lastNDays, parseKey } from "../utils/dates";
 import { readBackupResult, restoreBackup } from "../features/audit";
 import { normalizeFolder } from "../utils/vault";
@@ -40,21 +41,19 @@ export interface QueryMethods {
 
 export const queryMethods: QueryMethods = {
   getStats(this: AgentApi, days = 30): Array<DayRecord & { date: string }> {
+    this.assertOperation("read");
     const count = Math.max(1, Math.min(days, 370));
     return lastNDays(count).map((date) => ({ date, ...this.plugin.store.getDay(date) }));
   },
 
   getToday(this: AgentApi): TodaySnapshot {
+    this.assertOperation("read");
     const store = this.plugin.store;
     const date = dateKey(new Date());
     const day = store.getDay(date);
-    let streak = 0;
-    let cursor = new Date();
-    if (!isActiveDay(store.getDay(dateKey(cursor)))) cursor = new Date(cursor.getTime() - 86400000);
-    while (isActiveDay(store.getDay(dateKey(cursor))) && streak < 400) {
-      streak += 1;
-      cursor = new Date(cursor.getTime() - 86400000);
-    }
+    // 连续天数与看板/战报共用同一实现（features/streak）：这里不再自己往回减 24 小时，
+    // 否则夏令时回拨日会把同一天重复计入。
+    const streak = currentActiveStreak((key) => store.getDay(key));
     const todayMemos = store.data.memos.filter((memo) => memo.date === date);
     return {
       date,
@@ -111,6 +110,7 @@ export const queryMethods: QueryMethods = {
   },
 
   getToolActivity(this: AgentApi) {
+    this.assertOperation("read");
     const byTool: Record<string, number> = {};
     const byAgent: Record<string, number> = {};
     for (const call of this.plugin.store.data.toolCalls) {
@@ -121,15 +121,27 @@ export const queryMethods: QueryMethods = {
       total: this.plugin.store.data.toolCalls.length,
       byTool,
       byAgent,
-      recent: this.plugin.store.data.toolCalls.slice(0, 20),
+      // recent 带路径：越权路径的调用行必须过滤掉，而不是整体 403。
+      recent: this.plugin.store.data.toolCalls
+        .filter((call) => this.isReadablePath(call.path))
+        .slice(0, 20),
     };
   },
 
   getChangeTimeline(this: AgentApi, limit = 50, agent?: string, path?: string) {
-    return buildChangeTimeline(this.plugin.store.data, { limit, agent, path });
+    this.assertOperation("read");
+    // 先按放大后的条数取事件，过滤掉越权路径后再截回请求条数，避免过滤后结果被掏空。
+    const events = buildChangeTimeline(this.plugin.store.data, {
+      limit: limit > 0 ? limit * 4 : limit,
+      agent,
+      path,
+    });
+    const readable = events.filter((event) => this.isReadablePath(event.path));
+    return limit > 0 ? readable.slice(0, limit) : readable;
   },
 
   getCategories(this: AgentApi) {
+    this.assertOperation("read");
     const counts: Record<string, number> = {};
     const base = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
     for (const file of this.vault.getMarkdownFiles()) {
@@ -145,6 +157,7 @@ export const queryMethods: QueryMethods = {
   },
 
   getPomodoro(this: AgentApi) {
+    this.assertOperation("read");
     return this.plugin.pomodoro.state();
   },
 
@@ -159,20 +172,33 @@ export const queryMethods: QueryMethods = {
   },
 
   getMemos(this: AgentApi, limit = 20): MemoRecord[] {
-    return this.plugin.store.data.memos.slice(0, Math.max(1, Math.min(limit, 200)));
+    this.assertOperation("read");
+    return this.plugin.store.data.memos
+      // 速记可能带来源/产出笔记路径：任一路径越权即整条过滤，不泄露路径与正文。
+      .filter(
+        (memo) =>
+          this.isReadablePath(memo.sourcePath ?? "") && this.isReadablePath(memo.resultPath ?? "")
+      )
+      .slice(0, Math.max(1, Math.min(limit, 200)));
   },
 
   getBacklog(this: AgentApi) {
+    this.assertOperation("read");
     return { count: this.plugin.store.data.memos.filter((memo) => !memo.converted && !memo.archived).length };
   },
 
   listWorkLogs(this: AgentApi, days = 7): WorkLogRecord[] {
+    this.assertOperation("read");
     const count = Math.max(1, Math.min(days, 370));
     const since = dateKey(addDays(new Date(), -(count - 1)));
-    return this.plugin.store.data.workLogs.filter((log) => log.date >= since);
+    return this.plugin.store.data.workLogs
+      .filter((log) => log.date >= since)
+      // 涉及越权文件的工作日志整条过滤：日志正文与文件清单都不得外泄。
+      .filter((log) => (log.files ?? []).every((file) => this.isReadablePath(file)));
   },
 
   getDailyContext(this: AgentApi, days = 7): DailyContext {
+    this.assertOperation("read");
     return {
       generatedAt: dateKey(new Date()),
       today: this.getToday(),
@@ -181,19 +207,28 @@ export const queryMethods: QueryMethods = {
       memos: this.getMemos(10),
       notes: this.listNotes("", 10),
       agentTasks: this.plugin.store.data.memos.filter(
-        (memo) => memo.tags.includes("to-agent") && !memo.converted && !memo.archived
+        (memo) =>
+          memo.tags.includes("to-agent") &&
+          !memo.converted &&
+          !memo.archived &&
+          this.isReadablePath(memo.sourcePath ?? "") &&
+          this.isReadablePath(memo.resultPath ?? "")
       ),
       pendingWrites: (this.plugin.store.data.pendingWrites ?? []).length,
     };
   },
 
   generateWeeklyReview(this: AgentApi, date?: string) {
+    this.assertOperation("read");
     const anchor = date ? parseKey(date) : new Date();
     return { date: dateKey(anchor), markdown: buildWeeklyReview(this.plugin.store, anchor) };
   },
 
   getAgentChanges(this: AgentApi, limit = 20) {
-    return this.plugin.store.data.snapshots.slice(0, Math.max(1, Math.min(limit, 100)));
+    this.assertOperation("read");
+    return this.plugin.store.data.snapshots
+      .filter((snapshot) => this.isReadablePath(snapshot.path))
+      .slice(0, Math.max(1, Math.min(limit, 100)));
   },
 
   async revertAgentChange(this: AgentApi, snapshotId: string, meta?: WriteMeta) {
