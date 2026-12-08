@@ -8,6 +8,11 @@ function tomlString(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
+/** id 拼进正则前转义，避免 "." 等字符被当成通配符。 */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /** 移除 TOML 中已有的 [mcp_servers.<id>] 及其子表（到下一个顶格 [ 段或文件尾）。 */
 function stripTomlSection(raw: string, id: string): string {
   const lines = raw.split("\n");
@@ -76,7 +81,7 @@ export function upsertYamlServer(raw: string, id: string, entry: {
 }): string {
   const lines = raw.split("\n");
   const out: string[] = [];
-  const idRe = new RegExp(`^(\\s*)${id}\\s*:`);
+  const idRe = new RegExp(`^(\\s*)${escapeRegExp(id)}\\s*:`);
   let i = 0;
   let serversIndent: string | null = null;
   let done = false;
@@ -123,7 +128,7 @@ export function upsertYamlServer(raw: string, id: string, entry: {
 }
 
 export function hasYamlServer(raw: string, id: string): boolean {
-  return raw.split("\n").some((line) => new RegExp(`^\\s*${id}\\s*:`).test(line));
+  return raw.split("\n").some((line) => new RegExp(`^\\s*${escapeRegExp(id)}\\s*:`).test(line));
 }
 
 /** 从 TOML 移除 [mcp_servers.<id>] 段。 */
@@ -131,20 +136,41 @@ export function removeTomlServer(raw: string, id: string): string {
   return stripTomlSection(raw, id);
 }
 
-/** 从 YAML 的 mcp_servers 段移除 <id> 条目（含其子行）。 */
+/** 从 YAML 的 mcp_servers 段移除 <id> 条目（含其子行）；其他段的同名键不动。 */
 export function removeYamlServer(raw: string, id: string): string {
   const lines = raw.split("\n");
   const out: string[] = [];
-  const idRe = new RegExp(`^(\\s*)${id}\\s*:`);
+  const idRe = new RegExp(`^(\\s*)${escapeRegExp(id)}\\s*:`);
+  const indentOf = (line: string): number => /^(\s*)/.exec(line)?.[1].length ?? 0;
   let i = 0;
+  let inside = false;
+  let serversIndent = 0;
+  let childIndent: number | null = null;
   while (i < lines.length) {
     const line = lines[i];
-    const idMatch = line.match(idRe);
-    if (idMatch) {
-      const indent = idMatch[1].length;
+    if (!inside) {
+      const header = line.match(/^(\s*)mcp_servers\s*:\s*/);
+      if (header) {
+        inside = true;
+        serversIndent = header[1].length;
+        childIndent = null;
+      }
+      out.push(line);
       i += 1;
-      while (i < lines.length && (lines[i].trim() === "" ||
-             ((/^(\s*)/.exec(lines[i])?.[1].length ?? 0) > indent))) i += 1;
+      continue;
+    }
+    const blank = line.trim() === "";
+    // 段结束：遇到同缩进或更浅的非空行，回到外层重新处理该行。
+    if (!blank && indentOf(line) <= serversIndent) {
+      inside = false;
+      continue;
+    }
+    if (!blank && childIndent === null) childIndent = indentOf(line);
+    const idMatch = line.match(idRe);
+    if (idMatch && childIndent !== null && idMatch[1].length === childIndent) {
+      i += 1;
+      // 连同更深缩进的子行与空行一起删除。
+      while (i < lines.length && (lines[i].trim() === "" || indentOf(lines[i]) > childIndent)) i += 1;
       continue;
     }
     out.push(line);

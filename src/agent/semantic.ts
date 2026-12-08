@@ -270,7 +270,15 @@ export class SemanticIndex {
       }
     }
     for (const file of files) {
-      const text = (await this.plugin.app.vault.cachedRead(file)).slice(0, 2000);
+      let text: string;
+      try {
+        text = (await this.plugin.app.vault.cachedRead(file)).slice(0, 2000);
+      } catch {
+        // 扫描期间被删/移的文件只跳过自身：清掉旧向量，避免继续命中已失效内容。
+        this.embeddingVectors.delete(file.path);
+        this.embeddingCache.delete(file.path);
+        continue;
+      }
       const hash = hashText(text);
       const cached = this.embeddingCache.get(file.path);
       if (cached && cached.hash === hash) {

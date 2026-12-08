@@ -229,8 +229,18 @@ export const reviewMethods: ReviewMethods = {
       this.settlePendingCall(record, true);
       // 恢复类写入已由 restoreBackup 记录带 snapshotId 的决定，这里不再重复。
       if (record.request.kind !== "revert_agent_change") {
+        // record.after 是挂起时的预览（可能被截断）；审计哈希必须取实际落盘内容。
+        let afterHash = contentHash(record.after);
+        const landed = this.vault.getAbstractFileByPath(record.path);
+        if (landed instanceof TFile) {
+          try {
+            afterHash = contentHash(await this.vault.read(landed));
+          } catch {
+            // 读回失败不阻断审批结果；退回预览哈希，决定记录仍会留下。
+          }
+        }
         this.plugin.store.recordWriteDecision?.(
-          { ...record, afterHash: contentHash(record.after) },
+          { ...record, afterHash },
           "approved",
           record.source === "bridge" ? "user_approved" : undefined
         );

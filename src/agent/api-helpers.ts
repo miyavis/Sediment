@@ -92,6 +92,8 @@ export function applyFrontmatterUpdate(text: string, updates: Record<string, unk
   }
   const block = start >= 0 ? lines.slice(start, end) : [];
   for (const [key, value] of Object.entries(updates)) {
+    // undefined 无法序列化成合法 YAML，写成字面量 "undefined" 会破坏 frontmatter。
+    if (value === undefined) continue;
     const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const targetIndex = block.findIndex((line) => new RegExp(`^${escaped}\\s*:`).test(line));
     const replacement = Array.isArray(value)

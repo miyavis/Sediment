@@ -131,6 +131,8 @@ export const EN: Record<string, string> = {
   "速记写入日记失败，已保留输入，请重试": "Failed to write the memo to the daily note. Your input is kept; please retry.",
   "速记已更新": "Memo updated",
   "速记已删除": "Memo deleted",
+  "速记不存在：{id}": "Memo not found: {id}",
+  "速记 {id} 不是待办任务": "Memo {id} is not an agent task",
   "未找到日记中对应条目，速记已更新但日记未同步": "No matching daily-note entry found; memo updated but the daily note was not synced",
   "未找到日记中对应条目，仅删除了速记记录": "No matching daily-note entry found; only the memo record was deleted",
   "内容为空，未保存": "Empty content; not saved",

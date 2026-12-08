@@ -206,6 +206,25 @@ test("终审 1：claimAgentTask/completeAgentTask 日记路径过 patch 门禁�
   assert.equal(humanSync, 2, "人用面两次操作都正常同步日记标签");
 });
 
+test("claim/completeAgentTask：不存在或非任务速记返回带状态码的 ApiError", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto" });
+  await assert.rejects(ctx.api.claimAgentTask("missing"), (error) => {
+    const e = asApiError(error);
+    return e.code === "NOT_FOUND" && e.status === 404;
+  });
+  ctx.store.data.memos.push({
+    id: "plain", date: dateKey(new Date()), time: "00:00", text: "普通速记", tags: [], converted: false,
+  });
+  await assert.rejects(ctx.api.claimAgentTask("plain"), (error) => {
+    const e = asApiError(error);
+    return e.code === "INVALID_INPUT" && e.status === 400;
+  });
+  await assert.rejects(ctx.api.completeAgentTask("missing"), (error) => {
+    const e = asApiError(error);
+    return e.code === "NOT_FOUND" && e.status === 404;
+  });
+});
+
 test("终审 2：recordWorkLog 目标已存在按 patch 过门禁——draft 档第二次被拒且不改动既有日志", async () => {
   const draftFlags = { agentAllowRead: true, agentAllowCreate: true, agentAllowPatch: false, agentAllowOverwrite: false };
   const ctx = fakeConfirmPlugin({ agentWorkMode: "draft", ...draftFlags });

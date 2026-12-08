@@ -120,7 +120,7 @@ import { TFileWithPath, day, settings, accessSettings, fakeStore, LayoutFn, layo
 import { readBackup, restoreBackup } from "../../src/features/audit";
 import { assertNoExternalSymlink } from "../../src/agent/api";
 import { findSection, applyFrontmatterUpdate } from "../../src/agent/api-helpers";
-import { removeTomlServer, removeYamlServer } from "../../src/agent/config-formats";
+import { hasYamlServer, removeTomlServer, removeYamlServer } from "../../src/agent/config-formats";
 import { installAgentsGuide, AGENTS_GUIDE } from "../../src/features/agents-guide";
 
 // 内嵌规则须与 examples/AGENTS.md 正文一致（去掉 HTML 注释块后）。
@@ -787,6 +787,21 @@ test("config-formats：removeTomlServer/removeYamlServer 精确移除目标段�
   assert.doesNotMatch(yamlOut2, /^  sediment:$/m);
 });
 
+test("config-formats：removeYamlServer 只删 mcp_servers 段内条目，id 按字面量匹配（F2）", () => {
+  const yaml = "tools:\n  sediment:\n    value: 1\nmcp_servers:\n  sediment:\n    command: node\n  keep:\n    command: y\n";
+  const out = removeYamlServer(yaml, "sediment");
+  assert.match(out, /tools:\n  sediment:/, "其他段的同名键不得误删");
+  assert.doesNotMatch(out, /mcp_servers:\n  sediment:/);
+  assert.match(out, /keep:/);
+
+  const dotted = "mcp_servers:\n  sed.ment:\n    command: x\n  sedXment:\n    command: y\n";
+  const out2 = removeYamlServer(dotted, "sed.ment");
+  assert.doesNotMatch(out2, /sed\.ment/);
+  assert.match(out2, /sedXment/, "id 中的 . 不得当通配符");
+  assert.equal(hasYamlServer(dotted, "sed.ment"), true);
+  assert.equal(hasYamlServer("  sedXment:\n", "sed.ment"), false);
+});
+
 test("exportData：同名文件冲突时递增 -2/-3 不覆盖（F11）", async () => {
   const existing = new Set<string>();
   const created: string[] = [];
@@ -828,6 +843,20 @@ test("api-helpers：applyFrontmatterUpdate 数组/标量/新建（F6）", () => 
   const noFm = applyFrontmatterUpdate("正文内容", { status: "draft" });
   assert.match(noFm, /^---\nstatus: "draft"\n---\n/);
   assert.throws(() => applyFrontmatterUpdate("---\ntitle: x\n正文", { a: 1 }), /未闭合/);
+});
+
+test("api-helpers：applyFrontmatterUpdate 跳过 undefined，不写出非法 frontmatter（F6）", () => {
+  const text = "---\ntitle: old\ntags:\n  - a\n---\n正文";
+  const updated = applyFrontmatterUpdate(text, {
+    title: undefined,
+    tags: undefined,
+    extra: undefined,
+    status: "draft",
+  });
+  assert.match(updated, /title: old/, "undefined 不得覆盖既有值");
+  assert.match(updated, /tags:\n  - a/);
+  assert.doesNotMatch(updated, /undefined/);
+  assert.match(updated, /status: "draft"/);
 });
 
 test("audit：restoreBackup 成功恢复内容；快照缺失不得清空笔记（F1）", async () => {
@@ -1443,6 +1472,7 @@ test("redactConfigBackup：JSON / TOML / YAML 备份均移除 SEDIMENT_TOKEN", (
   );
   assert.doesNotMatch(redactConfigBackup('SEDIMENT_TOKEN = "abc12345"'), /abc12345/);
   assert.doesNotMatch(redactConfigBackup("SEDIMENT_TOKEN: abc12345"), /abc12345/);
+  assert.doesNotMatch(redactConfigBackup("SEDIMENT_TOKEN = abc12345"), /abc12345/);
 });
 
 test("Store.listDataBackups：只列备份目录内 data 快照，按时间倒序", async () => {

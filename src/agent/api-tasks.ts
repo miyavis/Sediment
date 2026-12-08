@@ -87,8 +87,8 @@ export const taskMethods: TaskMethods = {
 
   async claimAgentTask(this: AgentApi, id: string, bypassAccess = false, meta?: WriteMeta) {
     const memo = this.plugin.store.data.memos.find((item) => item.id === id);
-    if (!memo) throw new Error(`速记不存在：${id}`);
-    if (!memo.tags.includes("to-agent")) throw new Error(`速记 ${id} 不是待办任务`);
+    if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
+    if (!memo.tags.includes("to-agent")) throw new ApiError("INVALID_INPUT", tf("速记 {id} 不是待办任务", { id }), 400);
     if (!bypassAccess) {
       const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
       this.assertPathAllowed(target, "patch");
@@ -108,7 +108,7 @@ export const taskMethods: TaskMethods = {
 
   async completeAgentTask(this: AgentApi, id: string, resultPath?: string, bypassAccess = false, meta?: WriteMeta) {
     const memo = this.plugin.store.data.memos.find((item) => item.id === id);
-    if (!memo) throw new Error(`速记不存在：${id}`);
+    if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
     if (!bypassAccess) {
       const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
       this.assertPathAllowed(target, "patch");

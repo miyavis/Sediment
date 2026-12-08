@@ -277,6 +277,23 @@ test("H7：语义检索遵守白名单模式，越权文档不出现在结果与
   assert.ok(!paths.includes("私有/乙.md"), "白名单外文档必须被过滤");
 });
 
+test("语义索引：单个文件读取失败只跳过该文件，embedding 结果仍可用", async () => {
+  const { plugin } = fakeSemanticPlugin(
+    { "知识/good.md": "apple 配置说明", "知识/bad.md": "banana 私密" },
+    { semanticEngine: "embedding", embeddingEndpoint: "http://127.0.0.1:11434", embeddingModel: "test" }
+  );
+  const vault = (plugin as any).app.vault as { cachedRead: (file: { path: string }) => Promise<string> };
+  const original = vault.cachedRead.bind(vault);
+  vault.cachedRead = async (file) => {
+    if (file.path === "知识/bad.md") throw new Error("ENOENT");
+    return original(file);
+  };
+  const index = new SemanticIndex(plugin, fakeEmbed);
+  const hits = await index.search("apple", 10);
+  assert.deepEqual(hits.map((hit) => hit.path), ["知识/good.md"]);
+  assert.equal(hits[0].matchSource, "embedding", "单文件读失败不应让整库回退 TF-IDF");
+});
+
 test("addKnowledge：frontmatter 值中的换行被单行化，防注入（3.3）", async () => {
   const created: Array<{ path: string; content: string }> = [];
   const plugin = {
@@ -653,6 +670,17 @@ test("writeNote：auto 档知识目录直写也带来源属性", async () => {
   const ctx = fakeConfirmPlugin({ agentWorkMode: "auto", knowledgeFolder: "knowledge" });
   await ctx.api.writeNote("knowledge/项目/z.md", "内容", "create");
   assert.match(ctx.files.get("knowledge/项目/z.md") ?? "", /source: "agent"/);
+});
+
+test("approvePendingWrite：决定里的 afterHash 取实际落盘内容，不用截断预览", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" });
+  const big = "长".repeat(300_000);
+  const held = (await ctx.api.writeNote("notes/big.md", big, "create")) as HoldResult;
+  assert.ok(ctx.pendingWrites[0].after.length < big.length, "超过上限的预览应被截断");
+  await ctx.api.approvePendingWrite(pendingIdOf(held));
+  const decision = ctx.store.data.writeDecisions.at(-1);
+  assert.ok(decision, "采纳后必须留下审批决定");
+  assert.equal(decision.afterHash, contentHash(ctx.files.get("notes/big.md") ?? ""));
 });
 
 test("confirm 档：patchNote 挂起并保留 before/after 预览，采纳后写入", async () => {

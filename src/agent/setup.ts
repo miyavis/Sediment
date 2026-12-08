@@ -96,7 +96,7 @@ export function detectAgents(): AgentTarget[] {
 export function redactConfigBackup(raw: string): string {
   return String(raw ?? "")
     .replace(/("?SEDIMENT_TOKEN"?\s*[:=]\s*)(["'])([^"']*)\2/g, "$1$2[REDACTED]$2")
-    .replace(/(SEDIMENT_TOKEN\s*:\s*)([^\s"',}\]]+)/g, "$1[REDACTED]");
+    .replace(/(SEDIMENT_TOKEN\s*[:=]\s*)([^\s"',}\]]+)/g, "$1[REDACTED]");
 }
 
 function stripComments(raw: string): string {

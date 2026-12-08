@@ -18,6 +18,12 @@
 - 贡献分计算必须显式传入设置；CJK 字数统计覆盖扩展区与兼容区；Diff 增加单边行数上限，避免超长文件冻结审批弹窗
 - 导出盐改用 CSPRNG，且不再随审计包导出；Agent 用量淘汰按键名删除，不再误删最新键
 - MCP 冒烟新增非法枚举、隐式必填与路径穿越断言
+- 待审写入采纳后，审批决定的 afterHash 取实际落盘内容，预览截断不再污染审计记录
+- frontmatter 更新跳过 undefined 字段，不再写出 `key: undefined` 的非法属性
+- 认领/完成速记时，速记不存在返回 404、非任务速记返回 400，不再以 500 返回
+- 语义索引的向量化阶段单篇读取失败只跳过该文件，其余笔记仍走 embedding 结果
+- 一键配置移除 YAML 条目限定在 mcp_servers 段内，其他段同名键不再误删；服务器 id 按字面量匹配
+- 客户端配置备份脱敏覆盖未加引号的 `SEDIMENT_TOKEN = value` 写法
 
 ### 工程
 - 版本同步只替换 package-lock 根包版本，不再按缩进误改依赖版本；同步脚本路径改为相对脚本自身解析
@@ -40,6 +46,12 @@
 - Contribution scoring now requires explicit settings; CJK counting covers extension blocks; diff gains a per-side line cap to avoid freezing the approval dialog.
 - Export salts use a CSPRNG and are no longer shipped inside audit bundles; agent-usage pruning removes the evicted key by name.
 - The MCP smoke test adds assertions for invalid enums, implicit required arguments, and path traversal.
+- Approval decisions now hash the actually landed content, so a truncated preview no longer pollutes the audit record.
+- Frontmatter updates skip `undefined` fields instead of writing an invalid `key: undefined` property.
+- Claiming or completing a missing memo returns 404, and a non-task memo returns 400, instead of 500.
+- A per-file read failure during embedding build skips only that file; the remaining notes still use embedding results.
+- Removing a YAML entry during one-click setup is scoped to the `mcp_servers` section, and server ids are matched literally.
+- Config backup redaction also covers the unquoted `SEDIMENT_TOKEN = value` form.
 
 #### Engineering
 - Version sync only rewrites the root package version in package-lock instead of matching by indentation; sync scripts resolve paths relative to themselves.
