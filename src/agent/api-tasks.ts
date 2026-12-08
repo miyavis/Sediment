@@ -7,7 +7,7 @@ import { dailyNotePath, parseKey } from "../utils/dates";
 import { toggleCheckboxLine } from "../features/tasks";
 import { isPathAllowedByMode } from "./access";
 import type { MemoRecord } from "../types";
-import { ApiError, safeAgentPath } from "./api";
+import { ApiError, safeAgentPath, safeAgentReferencePath } from "./api";
 import type { AgentApi, WithPending, AgentPendingResult, WriteMeta } from "./api";
 
 export interface TaskMethods {
@@ -109,8 +109,8 @@ export const taskMethods: TaskMethods = {
   async completeAgentTask(this: AgentApi, id: string, resultPath?: string, bypassAccess = false, meta?: WriteMeta) {
     const memo = this.plugin.store.data.memos.find((item) => item.id === id);
     if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
-    // resultPath 只是结果引用，但会进入审计与导出：按库内路径口径校验，拒绝越界/系统目录写法。
-    const safeResultPath = resultPath ? safeAgentPath(resultPath, this.vault.configDir) : undefined;
+    // resultPath 只是结果引用（可为 .json/.png 等），按库内路径口径校验，拒绝越界/系统目录与不可见字符。
+    const safeResultPath = resultPath ? safeAgentReferencePath(resultPath, this.vault.configDir) : undefined;
     if (!bypassAccess) {
       const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
       this.assertPathAllowed(target, "patch");

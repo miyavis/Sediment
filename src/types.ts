@@ -107,6 +107,8 @@ export interface SnapshotRecord {
   time: string;
   tool: string;
   agent: string;
+  /** 创建时笔记内容为空。空文件本身无法区分「本来就是空的」与「被截断」，靠此标记放行恢复。 */
+  empty?: boolean;
 }
 
 /**

@@ -118,7 +118,7 @@ import {
   parseBridgeProposal,
 } from "../../src/agent/bridge-schema";
 import { TFileWithPath, day, settings, accessSettings, fakeStore, LayoutFn, layoutFn, fakeSetupPlugin, openCodeTarget, fakeVault, fakePluginWith, fakeAgentPlugin, TFileStub, asApiError, HoldResult, memoryVault, fakeConfirmPlugin, pendingIdOf, newTFile, noticeMessages, fakeClock, trackerHarness, pomodoroHarness, memoryStorage, memoHarness, rawHttp, seedAgentMemo, pendingRecord, fakeHealthPlugin, fakeSemanticPlugin, fakeEmbed, migrationHarness, fakeBridgeHarness, proposalPath, decisionPath } from "../helpers";
-import { readBackup, restoreBackup } from "../../src/features/audit";
+import { readBackup, readBackupResult, restoreBackup } from "../../src/features/audit";
 import { assertNoExternalSymlink } from "../../src/agent/api";
 import { findSection, applyFrontmatterUpdate } from "../../src/agent/api-helpers";
 import { hasYamlServer, removeTomlServer, removeYamlServer, upsertYamlServer } from "../../src/agent/config-formats";
@@ -981,6 +981,61 @@ test("audit：restoreBackup 成功恢复内容；快照缺失不得清空笔记�
       /恢复副本创建失败/
     );
     assert.equal(written, before);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("audit：已知空内容快照可恢复为空；未登记的空文件仍按损坏中止", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-audit-empty-"));
+  try {
+    const backupDir = path.join(tmp, "backups");
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, "known-empty"), "", "utf8");
+    fs.writeFileSync(path.join(backupDir, "unmarked-empty"), "", "utf8");
+    let written = "当前内容";
+    const vault = {
+      configDir: ".obsidian",
+      adapter: { getFullPath: () => backupDir },
+      read: async () => "当前内容",
+      process: async (_f: unknown, cb: (data: string) => string) => { written = cb("当前内容"); },
+    } as never;
+    const data = { snapshots: [] as Array<Record<string, unknown>> };
+    const plugin = {
+      app: { vault },
+      store: { recordWriteDecision() {}, data },
+      agentApi: { backupNote: () => "rollback-empty" },
+    } as never;
+    const file = new (TFile as unknown as new (path: string) => TFile)("notes/empty.md");
+
+    // 没有任何索引标记的空文件仍视为被截断，拒绝恢复（不用空内容清空笔记）。
+    await assert.rejects(() => restoreBackup(plugin, file, "unmarked-empty"), /内容为空或已损坏/);
+    assert.equal(written, "当前内容");
+
+    // 创建时就登记为空的快照：允许恢复为空（回退副本正是这种场景）。
+    data.snapshots.push({
+      id: "known-empty", path: "notes/empty.md", time: new Date().toISOString(),
+      tool: "", agent: "user", empty: true,
+    });
+    await restoreBackup(plugin, file, "known-empty");
+    assert.equal(written, "");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("audit：backupNote 对空内容记录 empty 标记，回退副本可再恢复", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-audit-backup-note-"));
+  try {
+    const backupDir = path.join(tmp, "backups");
+    const ctx = fakeConfirmPlugin({ enableAuditSnapshot: true });
+    (ctx.plugin.app.vault as unknown as { adapter: unknown }).adapter = {
+      getFullPath: () => backupDir,
+    };
+    const id = ctx.api.backupNote("notes/empty.md", "");
+    assert.ok(id, "空内容也要落一份可用于回退的快照");
+    assert.equal(ctx.store.data.snapshots.find((snapshot) => snapshot.id === id)?.empty, true);
+    assert.deepEqual(readBackupResult(ctx.plugin as never, id), { ok: true, content: "" });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

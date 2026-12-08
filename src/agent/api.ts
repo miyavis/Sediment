@@ -145,6 +145,15 @@ export interface WriteMeta {
 
 /** 阻止路径逃逸出库外；configDir 由调用方从 Vault#configDir 传入，不再假定固定目录名。 */
 export function safeAgentPath(input: string, configDir: string): string {
+  return safeVaultPath(input, configDir, true);
+}
+
+/** 只读引用路径（如任务结果文件）：同样拒绝越界与系统目录，但不强制 .md 扩展名。 */
+export function safeAgentReferencePath(input: string, configDir: string): string {
+  return safeVaultPath(input, configDir, false);
+}
+
+function safeVaultPath(input: string, configDir: string, requireMarkdown: boolean): string {
   const raw = String(input ?? "");
   if (raw.length > 1024) throw new ApiError("INVALID_INPUT", "路径过长，最多 1024 字符");
   const path = normalizePath(raw)
@@ -166,7 +175,7 @@ export function safeAgentPath(input: string, configDir: string): string {
   if (inConfig || lower === ".git" || lower.startsWith(".git/")) {
     throw new ApiError("FORBIDDEN", "系统目录禁止访问");
   }
-  if (!lower.endsWith(".md")) throw new ApiError("INVALID_EXTENSION", "只支持 .md 笔记");
+  if (requireMarkdown && !lower.endsWith(".md")) throw new ApiError("INVALID_EXTENSION", "只支持 .md 笔记");
   return path;
 }
 
@@ -295,6 +304,7 @@ export class AgentApi {
         time: new Date().toISOString(),
         tool: meta?.tool ?? "",
         agent: meta?.agent ?? "agent",
+        empty: content === "",
       });
       return id;
     } catch (error) {

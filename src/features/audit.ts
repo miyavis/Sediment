@@ -65,8 +65,13 @@ export function readBackupResult(plugin: SedimentPlugin, name: string): BackupRe
   if (!fileExists(file)) return { ok: false, reason: "missing" };
   try {
     const content = readTextFile(file, "utf8");
-    // 空文件通常是被截断/写坏的快照；把它当成空笔记恢复会清空整篇笔记。
-    if (content === "") return { ok: false, reason: "corrupt" };
+    // 空文件默认是被截断/写坏的快照；只有创建时就登记为空的快照才允许按空笔记恢复。
+    // 这样「恢复前内容本来为空」的回退副本可用，又不把截断文件当成空笔记清空正文。
+    if (content === "") {
+      const knownEmpty =
+        plugin.store?.data?.snapshots?.some((snapshot) => snapshot.id === name && snapshot.empty === true) ?? false;
+      if (!knownEmpty) return { ok: false, reason: "corrupt" };
+    }
     return { ok: true, content };
   } catch {
     return { ok: false, reason: "read-failed" };

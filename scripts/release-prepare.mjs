@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { finalizeChangelog } from "./release-changelog.mjs";
 
 /** 发版准备：把 CHANGELOG 的 [Unreleased] 定稿为版本号，并更新版本源 package.json。 */
 // 版本必须纯数字 x.y.z：社区目录按 manifest 版本匹配 Release，带 v 的前缀会导致无法分发。
@@ -10,34 +11,18 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) {
 
 const changelogPath = "CHANGELOG.md";
 let changelog = readFileSync(changelogPath, "utf8");
-if (changelog.includes(`## [${version}]`)) {
-  console.log(`CHANGELOG already contains ${version}, skip heading update`);
-} else {
-  const today = new Date().toISOString().slice(0, 10);
-  let updated = changelog.replace(
-    /^## \[Unreleased\]$/m,
-    `## [${version}] - ${today}`
-  );
-  if (updated === changelog) {
-    // 没有 [Unreleased]：在第一个版本标题前自动补一个空段再定稿。
-    // 这样即便上次发版后新增了 commit 但没写 [Unreleased]，也能正常发版。
-    const firstHeading = updated.search(/^## \[/m);
-    if (firstHeading < 0) {
-      console.error("CHANGELOG.md 中找不到任何版本标题，无法自动插入 [Unreleased]");
-      process.exit(1);
-    }
-    updated =
-      updated.slice(0, firstHeading) +
-      "## [Unreleased]\n\n" +
-      updated.slice(firstHeading);
-    updated = updated.replace(
-      /^## \[Unreleased\]$/m,
-      `## [${version}] - ${today}`
-    );
-    console.log("CHANGELOG 缺少 [Unreleased]，已自动插入空段");
+try {
+  const result = finalizeChangelog(changelog, version);
+  if (result.changed) {
+    changelog = result.changelog;
+    writeFileSync(changelogPath, changelog, "utf8");
+  } else {
+    console.log(`CHANGELOG already contains ${version}, skip heading update`);
   }
-  changelog = updated;
-  writeFileSync(changelogPath, changelog, "utf8");
+} catch (error) {
+  // 缺 [Unreleased] 属于内容缺失，不能自动补空段（会被 verify-release 判成空 Release Notes）。
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
 }
 
 const pkgPath = "package.json";

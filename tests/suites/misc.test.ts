@@ -74,6 +74,7 @@ import { aggregateStrata, listMonths, recentStrataRange } from "../../src/utils/
 import { logError } from "../../src/utils/log-error";
 import { getLocale, localeFromPersisted, setLocale, t, tf } from "../../src/i18n";
 import { findViolations, stripComments } from "../../scripts/lint-i18n.mjs";
+import { finalizeChangelog } from "../../scripts/release-changelog.mjs";
 import {
   inferCategory,
   isOperationAllowed,
@@ -221,6 +222,42 @@ test("completeAgentTask：resultPath 越界写法被拒，合法路径归一化�
   );
   const done = (await ctx.api.completeAgentTask("m1", "/知识/产出.md", true)) as MemoRecord;
   assert.equal(done.resultPath, "知识/产出.md", "前导斜杠归一化后记录");
+});
+
+test("completeAgentTask：非 .md 结果引用可完成，越界写法仍被拒", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto" });
+  seedAgentMemo(ctx);
+  const done = (await ctx.api.completeAgentTask("m1", "reports/结果.json", true)) as MemoRecord;
+  assert.equal(done.resultPath, "reports/结果.json", "结果引用不应被强制改成 .md");
+  assert.ok(done.tags.includes("agent-done"));
+  assert.equal(done.converted, true);
+
+  const denied = fakeConfirmPlugin({ agentWorkMode: "auto" });
+  seedAgentMemo(denied);
+  await assert.rejects(denied.api.completeAgentTask("m1", "../out.json", true), (error) => {
+    const e = asApiError(error);
+    return e.code === "FORBIDDEN";
+  });
+  await assert.rejects(denied.api.completeAgentTask("m1", ".obsidian/out.json", true), (error) => {
+    const e = asApiError(error);
+    return e.code === "FORBIDDEN";
+  });
+});
+
+test("发版准备：缺少 [Unreleased] 时显式失败，不再自动生成空版本段", () => {
+  assert.throws(
+    () => finalizeChangelog("# 更新记录\n\n## [1.2.0] - 2026-01-01\n\n- 条目\n", "1.3.0"),
+    /Unreleased/,
+    "缺 [Unreleased] 应报错，而不是插空段后交给 verifier 拦下"
+  );
+
+  const result = finalizeChangelog("# 更新记录\n\n## [Unreleased]\n\n- 条目\n", "1.3.0", "2026-12-08");
+  assert.equal(result.changed, true);
+  assert.match(result.changelog, /## \[1\.3\.0\] - 2026-12-08/);
+  assert.doesNotMatch(result.changelog, /Unreleased/);
+
+  const again = finalizeChangelog(result.changelog, "1.3.0", "2026-12-09");
+  assert.equal(again.changed, false, "已定稿的版本重复执行应保持幂等");
 });
 
 test("claim/completeAgentTask：不存在或非任务速记返回带状态码的 ApiError", async () => {

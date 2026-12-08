@@ -381,6 +381,20 @@ test("M1：addKnowledge 非法 category 回退默认分类并说明", async () =
   assert.equal(created.length, 2, "两次调用都应真实落盘");
 });
 
+test("addKnowledge：绝对路径与盘符显式拒绝，不被 normalizeFolder 静默改写", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto" });
+  for (const folder of ["/绝对/路径", "C:/绝对/路径", "C:\\绝对\\路径"]) {
+    await assert.rejects(
+      ctx.api.addKnowledge({ title: "x", content: "y", folder }),
+      (error) => {
+        const e = asApiError(error);
+        return e.code === "FORBIDDEN" && e.status === 403;
+      }
+    );
+  }
+  assert.equal(ctx.files.size, 0, "被拒时不得落盘");
+});
+
 test("令牌比较：SHA-256 定长 + timingSafeEqual，长度不等不抛异常", () => {
   assert.equal(tokensMatch("secret-token", "secret-token"), true);
   assert.equal(tokensMatch("secret-token", "secret-tokeX"), false);

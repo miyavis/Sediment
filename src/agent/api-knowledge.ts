@@ -103,9 +103,15 @@ export const knowledgeMethods: KnowledgeMethods = {
         ? this.inferCategory(title, String(input.content ?? ""), tags)
         : categories[0]) ||
       t("未分类");
-    // 反斜杠与 . / .. 段一律拒绝：不把越界写法静默改写成别的目录（normalizeFolder 会解析，但这里要明确报错）。
+    // 绝对路径、盘符、反斜杠与 . / .. 段一律拒绝：不把越界写法静默改写成别的目录
+    // （normalizeFolder 会剥前导斜杠、解析 ..，但这里要明确报错而不是悄悄换目标）。
     const rawSub = String(input.folder ?? "");
-    if (rawSub.includes("\\") || rawSub.split("/").some((part) => part === "." || part === "..")) {
+    if (
+      rawSub.includes("\\") ||
+      rawSub.startsWith("/") ||
+      /^[A-Za-z]:/.test(rawSub) ||
+      rawSub.split("/").some((part) => part === "." || part === "..")
+    ) {
       throw new ApiError("FORBIDDEN", t("知识笔记目标路径不合法"), 403);
     }
     const sub = normalizeFolder(rawSub).split("/").filter((part) => part && part !== "." && part !== "..").join("/");
