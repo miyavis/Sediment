@@ -1817,6 +1817,16 @@ test("语义检索分词：支持中文、英文和混合语言", () => {
   assert.ok(tokenizeSemanticText("TF-IDF").includes("tf"));
 });
 
+test("语义检索分词：CJK 按 Unicode 脚本属性切分，扩展区生僻字也能召回", () => {
+  // 𠮷（U+20BB7）、𠀀（U+20000）在 [\u3400-\u9fff] 之外，旧口径会整段漏掉。
+  const tokens = tokenizeSemanticText("𠮷野家的𠀀");
+  assert.ok(tokens.includes("𠮷野"), "扩展 B 区汉字应参与二元切分");
+  assert.ok(tokens.includes("野家"), "同一段内的常用字仍正常切分");
+  assert.ok(tokenizeSemanticText("𠀀").includes("𠀀"), "单字生僻字按单字入词");
+  const lone = tokens.filter((token) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(token));
+  assert.deepEqual(lone, [], "切分不得把代理对拆成孤立代理项");
+});
+
 test("幂等键：相同工具/调用者/参数稳定，参数变化则变化", () => {
   const first = idempotencyKey("write_note", "qoder", { path: "a.md", content: "x" });
   const second = idempotencyKey("write_note", "qoder", { content: "x", path: "a.md" });

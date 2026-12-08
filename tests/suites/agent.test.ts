@@ -264,7 +264,7 @@ test("P1-3：回滚空笔记的挂起项目标必须存在，不能按空 before
 });
 
 test("H7：语义检索遵守白名单模式，越权文档不出现在结果与摘要里", async () => {
-  const files = [new TFileStub("知识/甲.md"), new TFileStub("私有/乙.md")];
+  const files = [new TFileWithPath("知识/甲.md"), new TFileWithPath("私有/乙.md")];
   const texts: Record<string, string> = {
     "知识/甲.md": "这是关于配置管理的笔记",
     "私有/乙.md": "私密内容：配置了秘密参数",
@@ -280,7 +280,7 @@ test("H7：语义检索遵守白名单模式，越权文档不出现在结果与
     app: {
       vault: {
         getMarkdownFiles: () => files,
-        cachedRead: async (file: TFileStub) => texts[file.path] ?? "",
+        cachedRead: async (file: TFile) => texts[file.path] ?? "",
         getAbstractFileByPath: (p: string) => files.find((f) => f.path === p) ?? null,
       },
       metadataCache: { getFileCache: () => undefined },
@@ -741,6 +741,31 @@ test("approvePendingWrite：决定里的 afterHash 取实际落盘内容，不�
   const decision = ctx.store.data.writeDecisions.at(-1);
   assert.ok(decision, "采纳后必须留下审批决定");
   assert.equal(decision.afterHash, contentHash(ctx.files.get("notes/big.md") ?? ""));
+});
+
+test("approvePendingWrite：采纳决定带上重放时生成的快照 id，时间线可回看", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm", enableAuditSnapshot: false }, { "notes/a.md": "line1\n" });
+  const held = (await ctx.api.patchNote({ path: "notes/a.md", find: "line1", content: "LINE-A" })) as HoldResult;
+  const id = pendingIdOf(held);
+  // 重放时的备份由本测试登记，等价于开启审计快照后的真实行为。
+  ctx.api.backupNote = (path: string) => {
+    const snapshotId = `snap-${path}`;
+    ctx.store.addSnapshot({ id: snapshotId, path, time: new Date().toISOString(), tool: "patch_note", agent: "agent" });
+    return snapshotId;
+  };
+  await ctx.api.approvePendingWrite(id);
+  assert.equal(ctx.files.get("notes/a.md"), "LINE-A\n");
+  const decisions = (ctx.store as unknown as { data: { writeDecisions: Array<{ snapshotId?: string }> } }).data.writeDecisions;
+  assert.equal(decisions[0]?.snapshotId, "snap-notes/a.md", "采纳决定必须挂上本次重放生成的快照");
+});
+
+test("approvePendingWrite：重放未产生新快照时不挂历史快照 id", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm", enableAuditSnapshot: false }, { "notes/a.md": "line1\n" });
+  ctx.store.addSnapshot({ id: "old-snap", path: "notes/a.md", time: "2026-01-01T00:00:00.000Z", tool: "patch_note", agent: "agent" });
+  const held = (await ctx.api.patchNote({ path: "notes/a.md", find: "line1", content: "LINE-A" })) as HoldResult;
+  await ctx.api.approvePendingWrite(pendingIdOf(held));
+  const decisions = (ctx.store as unknown as { data: { writeDecisions: Array<{ snapshotId?: string }> } }).data.writeDecisions;
+  assert.equal(decisions[0]?.snapshotId, undefined, "本次没建快照就不能挂旧快照");
 });
 
 test("confirm 档：patchNote 挂起并保留 before/after 预览，采纳后写入", async () => {

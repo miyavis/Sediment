@@ -189,6 +189,8 @@ export const reviewMethods: ReviewMethods = {
         .map((p) => p.id);
       this.plugin.store.exemptFromStale(siblings);
       let replayFailed = false;
+      // 重放会为本次落盘建快照；记下已有 id，才能把「本次新建的那条」挂到审批决定上。
+      const snapshotsBefore = new Set((this.plugin.store.data.snapshots ?? []).map((snapshot) => snapshot.id));
       try {
         await this.replayPending(record.request, record.agent);
       } catch (error) {
@@ -230,6 +232,10 @@ export const reviewMethods: ReviewMethods = {
       this.settlePendingCall(record, true);
       // 恢复类写入已由 restoreBackup 记录带 snapshotId 的决定，这里不再重复。
       if (record.request.kind !== "revert_agent_change") {
+        // 重放期间为该笔记新建的快照（索引最新在前）；没新建就不挂旧快照。
+        const snapshotId = (this.plugin.store.data.snapshots ?? []).find(
+          (snapshot) => !snapshotsBefore.has(snapshot.id) && snapshot.path === record.path
+        )?.id;
         // record.after 是挂起时的预览（可能被截断）；审计哈希必须取实际落盘内容。
         let afterHash = contentHash(record.after);
         const landed = this.vault.getAbstractFileByPath(record.path);
@@ -241,7 +247,7 @@ export const reviewMethods: ReviewMethods = {
           }
         }
         this.plugin.store.recordWriteDecision?.(
-          { ...record, afterHash },
+          { ...record, afterHash, snapshotId },
           "approved",
           record.source === "bridge" ? "user_approved" : undefined
         );

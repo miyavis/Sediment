@@ -40,7 +40,7 @@ import {
   localStamp,
   isSameLocalDay,
 } from "../../src/utils/dates";
-import { countWords, countCheckedTasks, noteDateKey, Tracker } from "../../src/tracker";
+import { countWords, countCheckedTasks, noteDateKey, capturedPortion, Tracker } from "../../src/tracker";
 import { PomodoroManager, type PomodoroStorage } from "../../src/features/pomodoro";
 import { MemoManager } from "../../src/features/memo";
 import { buildWeeklyReview } from "../../src/features/review";
@@ -879,8 +879,8 @@ test("SemanticIndex：禁止标签的笔记不进语义索引（F7）", async ()
     return {
       store: new Map(Object.entries(files)),
       vault: {
-        getMarkdownFiles: () => Object.keys(files).map((p) => ({ path: p, basename: p })),
-        getAbstractFileByPath: (p: string) => (files[p] !== undefined ? { path: p } : null),
+        getMarkdownFiles: () => Object.keys(files).map((p) => new TFileWithPath(p)),
+        getAbstractFileByPath: (p: string) => (files[p] !== undefined ? new TFileWithPath(p) : null),
         cachedRead: async (f: { path: string }) => files[f.path] ?? "",
       },
     };
@@ -906,8 +906,8 @@ test("P1-4：索引建好后新增禁止标签，查询结果立即排除该笔�
   const files: Record<string, string> = { "secret.md": "apple secret", "ok.md": "apple normal" };
   const fileTags: Record<string, string[]> = {};
   const vault = {
-    getMarkdownFiles: () => Object.keys(files).map((p) => ({ path: p, basename: p })),
-    getAbstractFileByPath: (p: string) => (files[p] !== undefined ? { path: p, basename: p } : null),
+    getMarkdownFiles: () => Object.keys(files).map((p) => new TFileWithPath(p)),
+    getAbstractFileByPath: (p: string) => (files[p] !== undefined ? new TFileWithPath(p) : null),
     cachedRead: async (f: { path: string }) => files[f.path] ?? "",
   };
   const plugin = {
@@ -1007,7 +1007,7 @@ test("rebuildHistory：排除插件目录/Agent 笔记，只填空日期（F3）
     settings: { ...DEFAULT_SETTINGS },
     data: { days },
     updateDay: (key: string, cb: (d: any) => void) => {
-      const d = days[key] ?? { wordsAdded: 0, notesCreated: 0, edits: 0, tasksCompleted: 0, focusMinutes: 0, contribution: 0 };
+      const d = days[key] ?? createEmptyDay();
       cb(d);
       days[key] = d;
     },
@@ -1020,6 +1020,115 @@ test("rebuildHistory：排除插件目录/Agent 笔记，只填空日期（F3）
   assert.ok(days["2026-11-01"].notesCreated >= 1);
   assert.ok(!days["2026-11-02"] && !days["2026-11-03"] && !days["2026-11-04"]);
   assert.equal(result.skipped, 1, "读取失败的笔记计入 skipped（1.3）");
+});
+
+test("rebuildHistory：回填小时/目录/捕获分布，与 wordsAdded 同口径", async () => {
+  const ctime = new Date("2026-11-01T10:00:00Z").getTime();
+  const files = [
+    { path: "notes/a.md", parent: { path: "notes" }, stat: { ctime }, body: "---\ncreated: 2026-11-01\n---\n" + "词".repeat(250) },
+    { path: "notes/sub/b.md", parent: { path: "notes/sub" }, stat: { ctime }, body: "---\ncreated: 2026-11-01\n---\n短笔记" },
+    { path: "root.md", parent: null, stat: { ctime }, body: "---\ncreated: 2026-11-01\n---\n根目录笔记" },
+  ];
+  const vault = {
+    getMarkdownFiles: () => files.map((f) => ({ ...f })),
+    cachedRead: async (f: { path: string }) => files.find((x) => x.path === f.path)?.body ?? "",
+  };
+  const days: Record<string, any> = {};
+  const store = {
+    settings: { ...DEFAULT_SETTINGS },
+    data: { days },
+    updateDay: (key: string, cb: (d: any) => void) => {
+      const d = days[key] ?? createEmptyDay();
+      cb(d);
+      days[key] = d;
+    },
+    recomputeContributions: () => {},
+  };
+  const result = await rebuildHistory(store as never, vault as never);
+  const day = days["2026-11-01"];
+  const hour = new Date(ctime).getHours();
+  const wordsOf = (path: string) => countWords(files.find((f) => f.path === path)?.body ?? "");
+  assert.equal(result.words, day.wordsAdded);
+  assert.equal(day.hourlyWords[hour], day.wordsAdded, "全部字数落到 ctime 所在小时");
+  assert.equal(day.hourlyWords.reduce((a: number, b: number) => a + b, 0), day.wordsAdded, "小时分布合计等于当日字数");
+  const folderWords = day.folderWords as Record<string, number>;
+  assert.equal(folderWords["notes"], wordsOf("notes/a.md"));
+  assert.equal(folderWords["notes/sub"], wordsOf("notes/sub/b.md"));
+  assert.equal(folderWords["/"], wordsOf("root.md"), "根目录笔记按 / 归集");
+  assert.equal(
+    Object.values(folderWords).reduce((a, b) => a + b, 0),
+    day.wordsAdded,
+    "目录分布合计等于当日字数"
+  );
+  assert.equal(
+    day.capturedWords,
+    capturedPortion(wordsOf("notes/a.md")) + capturedPortion(wordsOf("notes/sub/b.md")) + capturedPortion(wordsOf("root.md")),
+    "捕获字数按 tracker 的 capturedPortion 口径逐篇累加"
+  );
+});
+
+test("rebuildHistory：并发读取笔记，读取峰值受限且统计与逐篇一致", async () => {
+  const ctime = new Date("2026-11-01T10:00:00Z").getTime();
+  const files = Array.from({ length: 24 }, (_, index) => ({
+    path: `notes/n${index}.md`,
+    parent: { path: "notes" },
+    stat: { ctime },
+    body: `---\ncreated: 2026-11-01\n---\n内容${index}`,
+  }));
+  let inFlight = 0;
+  let peak = 0;
+  const vault = {
+    getMarkdownFiles: () => files.map((f) => ({ ...f })),
+    cachedRead: async (f: { path: string }) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      inFlight -= 1;
+      return files.find((x) => x.path === f.path)?.body ?? "";
+    },
+  };
+  const days: Record<string, any> = {};
+  const store = {
+    settings: { ...DEFAULT_SETTINGS },
+    data: { days },
+    updateDay: (key: string, cb: (d: any) => void) => {
+      const d = days[key] ?? createEmptyDay();
+      cb(d);
+      days[key] = d;
+    },
+    recomputeContributions: () => {},
+  };
+  const result = await rebuildHistory(store as never, vault as never);
+  assert.equal(result.scanned, 24, "全部笔记都被统计");
+  assert.ok(peak > 1, `读取应并发进行（实际峰值 ${peak}）`);
+  assert.ok(peak <= 8, `并发读取需有上限，避免万级笔记一次性压垮（实际峰值 ${peak}）`);
+  assert.equal(days["2026-11-01"].notesCreated, 24);
+});
+
+test("发版准备：按脚本自身位置解析仓库根，仓库外调用不再 ENOENT", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-release-"));
+  try {
+    const scripts = path.join(tmp, "scripts");
+    const elsewhere = path.join(tmp, "elsewhere");
+    fs.mkdirSync(scripts, { recursive: true });
+    fs.mkdirSync(elsewhere, { recursive: true });
+    for (const name of ["release-prepare.mjs", "release-changelog.mjs"]) {
+      fs.copyFileSync(path.resolve(process.cwd(), "scripts", name), path.join(scripts, name));
+    }
+    fs.writeFileSync(path.join(tmp, "CHANGELOG.md"), "# 更新记录\n\n## [Unreleased]\n\n- 条目\n", "utf8");
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "demo", version: "1.2.0" }, null, 2) + "\n", "utf8");
+
+    const run = spawnSync(process.execPath, [path.join(scripts, "release-prepare.mjs"), "1.3.0"], {
+      cwd: elsewhere,
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, `仓库外调用应成功：${run.stderr ?? ""}`);
+    assert.match(fs.readFileSync(path.join(tmp, "CHANGELOG.md"), "utf8"), /## \[1\.3\.0\]/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "package.json"), "utf8")).version, "1.3.0");
+    assert.ok(!fs.existsSync(path.join(elsewhere, "CHANGELOG.md")), "不得在调用目录写文件");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("parseEmbedOptions：非法 metric/weeks 回退默认（F12）", () => {

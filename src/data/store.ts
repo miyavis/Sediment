@@ -43,8 +43,8 @@ export { DIAGNOSTICS_CAP };
 /** 插件生成的备份名（毫秒 + 随机后缀）；清理时只认这种格式，不碰用户自有 data-*.json。 */
 const BACKUP_NAME = /^data-\d{4}-\d{2}-\d{2}-\d{6}-\d{3}-[a-z0-9]{4}$/;
 
-/** 弹窗窗口兼容：Obsidian 环境用 window 计时器；纯 Node 测试环境回退到全局计时器。 */
-const timerHost = (typeof window === "undefined" ? globalThis : window) as unknown as Window;
+/** 弹窗窗口兼容：Obsidian 环境用 window 计时器；纯 Node 测试环境没有 window，退回全局计时器。 */
+const timerHost = (typeof window === "undefined" ? { setTimeout, clearTimeout } : window) as unknown as Window;
 const nodeSetTimeout = (fn: () => void, ms: number): number => timerHost.setTimeout(fn, ms);
 const nodeClearTimeout = (id: number): void => timerHost.clearTimeout(id);
 

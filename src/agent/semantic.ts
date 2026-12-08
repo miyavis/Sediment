@@ -57,10 +57,13 @@ for (const group of SYNONYM_GROUPS) {
 export function tokenizeSemanticText(text: string): string[] {
   const lower = text.toLowerCase();
   const tokens: string[] = [];
-  for (const run of lower.match(/[\u3400-\u9fff]+/g) ?? []) {
-    if (run.length === 1) tokens.push(run);
-    for (let index = 0; index < run.length - 1; index += 1) {
-      tokens.push(run.slice(index, index + 2));
+  // 与 tracker 的 \p{Script=Han} 计数口径一致：扩展区生僻字也必须进索引，否则检索漏召回。
+  for (const run of lower.match(/\p{Script=Han}+/gu) ?? []) {
+    // 按码点切分，避免把扩展区汉字的代理对从中间切开。
+    const chars = [...run];
+    if (chars.length === 1) tokens.push(chars[0]);
+    for (let index = 0; index < chars.length - 1; index += 1) {
+      tokens.push(chars[index] + chars[index + 1]);
     }
   }
   for (const word of lower.match(/[a-z0-9_]+/g) ?? []) {
@@ -189,7 +192,7 @@ export class SemanticIndex {
   /** 查询期门禁：索引可能在建好后才收紧标签/目录，逐条按当前设置复核。 */
   private pathAllowed(path: string): boolean {
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
-    return file != null && this.fileAllowed(file as TFile);
+    return file instanceof TFile && this.fileAllowed(file);
   }
 
   private async buildOnce(): Promise<void> {

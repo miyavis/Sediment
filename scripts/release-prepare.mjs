@@ -1,4 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { finalizeChangelog } from "./release-changelog.mjs";
 
 /** 发版准备：把 CHANGELOG 的 [Unreleased] 定稿为版本号，并更新版本源 package.json。 */
@@ -9,7 +11,9 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) {
   process.exit(1);
 }
 
-const changelogPath = "CHANGELOG.md";
+// 仓库根按脚本自身位置解析：在仓库外（CI 的其它工作目录、绝对路径调用）也能找到文件。
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const changelogPath = path.join(repoRoot, "CHANGELOG.md");
 let changelog = readFileSync(changelogPath, "utf8");
 try {
   const result = finalizeChangelog(changelog, version);
@@ -25,7 +29,7 @@ try {
   process.exit(1);
 }
 
-const pkgPath = "package.json";
+const pkgPath = path.join(repoRoot, "package.json");
 const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
 if (pkg.version !== version) {
   pkg.version = version;
