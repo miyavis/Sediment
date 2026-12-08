@@ -11,6 +11,7 @@ import { contentHash } from "../../src/utils/hash";
 import { configureAgent, configSnippet, isAgentConfigured, resolveBridgePath } from "../../src/agent/setup";
 import * as setupNs from "../../src/agent/setup";
 import { BRIDGE_SOURCE } from "../../src/agent/bridge-source";
+import { diagnosticExport } from "../../src/ui/diagnostics-pure";
 import {
   computeContribution,
   createEmptyDay,
@@ -22,6 +23,7 @@ import {
   type PendingWriteRecord,
   type PersistedPomodoro,
   type SedimentSettings,
+  type DiagnosticRecord,
 } from "../../src/types";
 import {
   dateKey,
@@ -759,6 +761,26 @@ test("SemanticIndex embedding：客户端失败自动回退 TF-IDF 并记诊断"
   assert.equal(hits.length, 1);
   assert.equal(hits[0].matchSource, "tf-idf");
   assert.ok(ctx.diagnostics.some((item) => /回退 TF-IDF/.test(item.message)));
+});
+
+test("诊断导出：只导出当前展示的前 100 条，超出时如实标注总数", () => {
+  const records: DiagnosticRecord[] = Array.from({ length: 105 }, (_, index) => ({
+    time: new Date(2026, 0, 1, 0, index).toISOString(),
+    category: "storage",
+    message: `m${index}`,
+  }));
+  const full = diagnosticExport(records);
+  assert.equal(full.exported, 100);
+  assert.equal(full.total, 105);
+  const parsed = JSON.parse(full.text) as DiagnosticRecord[];
+  assert.equal(parsed.length, 100);
+  assert.equal(parsed[99].message, "m99");
+  assert.equal(parsed[100], undefined, "未展示的记录不进入导出");
+
+  const short = diagnosticExport(records.slice(0, 3));
+  assert.equal(short.exported, 3);
+  assert.equal(short.total, 3);
+  assert.equal((JSON.parse(short.text) as DiagnosticRecord[]).length, 3);
 });
 
 test("SemanticIndex embedding：增量缓存只 embed 变化文件", async () => {

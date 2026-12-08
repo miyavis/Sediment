@@ -469,6 +469,36 @@ test("只读接口：禁止标签笔记不得经元数据 / 图谱接口泄露",
   assert.throws(() => ctx.api.getGraphNeighbors("笔记/secret.md"), /禁止访问的标签/);
 });
 
+test("只读接口：目标不存在返回 NOT_FOUND/404，禁访标签返回 FORBIDDEN/403", async () => {
+  const ctx = fakeConfirmPlugin({ deniedTags: "secret" }, { "笔记/secret.md": "#secret\n" });
+  ctx.plugin.app.metadataCache.getFileCache = () => ({ tags: [{ tag: "#secret" }], frontmatter: {} });
+  for (const call of [
+    () => ctx.api.readNote("notes/missing.md"),
+    () => ctx.api.getNoteMetadata("notes/missing.md"),
+  ]) {
+    await assert.rejects(call, (error) => {
+      const e = asApiError(error);
+      return e.code === "NOT_FOUND" && e.status === 404;
+    });
+  }
+  assert.throws(() => ctx.api.getGraphNeighbors("notes/missing.md"), (error) => {
+    const e = asApiError(error);
+    return e.code === "NOT_FOUND" && e.status === 404;
+  });
+  await assert.rejects(ctx.api.readNote("笔记/secret.md"), (error) => {
+    const e = asApiError(error);
+    return e.code === "FORBIDDEN" && e.status === 403;
+  });
+});
+
+test("写入接口：create 命中已存在笔记返回 CONFLICT/409，而不是 500", async () => {
+  const ctx = fakeConfirmPlugin({}, { "notes/a.md": "原文" });
+  await assert.rejects(ctx.api.writeNote("notes/a.md", "x", "create"), (error) => {
+    const e = asApiError(error);
+    return e.code === "CONFLICT" && e.status === 409;
+  });
+});
+
 test("写路径：目标文件带禁止标签时 assertPathAllowed 拒绝（A3）", () => {
   // obsidian.d.ts 声明 TFile 无参构造；测试桩接受 path，运行时 instanceof 需要真实桩类。
   const file = new (TFile as unknown as new (path: string) => TFile)("笔记/secret.md");

@@ -111,8 +111,10 @@ export const noteQueryMethods: NoteQueryMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof TFile)) throw new Error(`笔记不存在：${safe}`);
-    if (this.hasDeniedTag(file)) throw new Error(`访问被拒绝：${safe} 带有禁止访问的标签`);
+    if (!(file instanceof TFile)) throw new ApiError("NOT_FOUND", `笔记不存在：${safe}`, 404);
+    if (this.hasDeniedTag(file)) {
+      throw new ApiError("FORBIDDEN", tf("访问被拒绝：{path} 带有禁止访问的标签", { path: safe }), 403);
+    }
     return { path: safe, content: await this.vault.read(file) };
   },
 
@@ -120,7 +122,7 @@ export const noteQueryMethods: NoteQueryMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof TFile)) throw new Error(`笔记不存在：${safe}`);
+    if (!(file instanceof TFile)) throw new ApiError("NOT_FOUND", `笔记不存在：${safe}`, 404);
     if (this.hasDeniedTag(file)) {
       throw new ApiError("FORBIDDEN", tf("访问被拒绝：{path} 带有禁止访问的标签", { path: safe }), 403);
     }
@@ -138,7 +140,7 @@ export const noteQueryMethods: NoteQueryMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof TFile)) throw new Error(`笔记不存在：${safe}`);
+    if (!(file instanceof TFile)) throw new ApiError("NOT_FOUND", `笔记不存在：${safe}`, 404);
     if (this.hasDeniedTag(file)) {
       throw new ApiError("FORBIDDEN", tf("访问被拒绝：{path} 带有禁止访问的标签", { path: safe }), 403);
     }

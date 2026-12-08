@@ -26,7 +26,7 @@ export function renderDrafts(view: DashboardView, root: HTMLElement): void {
   card.createDiv({
     cls: "sd-card-sub",
     text: t("当前工作模式：") + (WORK_MODE_LABELS[mode] ? t(WORK_MODE_LABELS[mode]) : mode) +
-      t("。草稿需手动审核；「确认后写入」档下 Agent 的写操作会挂起在「待审批写入」列表，采纳后才落盘；「自动执行」档不挂起。"),
+      t("。沉淀草稿需手动审核；「确认后写入」档下 Agent 的写操作会挂起在「待审写入」列表，采纳后才落盘；「自动执行」档不挂起。"),
   });
   // 截断展示时卡头给出总数，避免用户误以为只有 20 份。
   if (drafts.length > 20) head.createDiv({ cls: "sd-card-sub", text: tf("共 {n} 份草稿", { n: drafts.length }) });

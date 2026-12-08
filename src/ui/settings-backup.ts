@@ -1,4 +1,4 @@
-/** 设置页「备份」分区：自动备份、保留份数与数据快照恢复。 */
+/** 设置页「备份」分区：自动备份、保留份数与数据备份恢复。 */
 import { Notice, Setting } from "obsidian";
 import { localStamp } from "../utils/dates";
 import { t, tf } from "../i18n";
@@ -10,7 +10,7 @@ export function renderBackupSection(ctx: SettingsSectionContext): void {
   const { containerEl, settings, save } = ctx;
   new Setting(containerEl)
     .setName(t("自动备份统计数据"))
-    .setDesc(t("把 data.json 快照写入库内普通文件夹，避免配置文件夹被同步工具忽略。"))
+    .setDesc(t("把 data.json 备份写入库内普通文件夹，避免配置文件夹被同步工具忽略。"))
     .addToggle((toggle) =>
       toggle.setValue(settings.backupEnabled).onChange((value) => {
         settings.backupEnabled = value;
@@ -56,10 +56,10 @@ export function renderBackupSection(ctx: SettingsSectionContext): void {
 
 function renderRecoveryList(ctx: SettingsSectionContext): void {
   const { containerEl } = ctx;
-  containerEl.createDiv({ cls: "sd-card-title", text: t("数据快照恢复") });
+  containerEl.createDiv({ cls: "sd-card-title", text: t("数据备份恢复") });
   containerEl.createDiv({
     cls: "sd-card-sub",
-    text: t("列出备份目录中的 data.json 快照，可一键恢复统计数据。恢复前会先把当前数据另存为恢复副本，恢复错了也能回退。"),
+    text: t("列出备份目录中的 data.json 备份，可一键恢复统计数据。恢复前会先把当前数据另存为恢复副本，恢复错了也能再恢复一次。"),
   });
   containerEl.createDiv({
     cls: "sd-card-sub",
@@ -68,12 +68,12 @@ function renderRecoveryList(ctx: SettingsSectionContext): void {
   if (ctx.plugin.store.isPersistenceBlocked) {
     containerEl.createDiv({
       cls: "sd-card-sub sd-recovery-warning",
-      text: t("数据写入已暂停以保护原始数据；恢复一份有效快照可解除暂停。"),
+      text: t("数据写入已暂停以保护原始数据；恢复一份有效备份可解除暂停。"),
     });
   }
   const backups = ctx.plugin.store.listDataBackups();
   if (backups.length === 0) {
-    containerEl.createDiv({ cls: "sd-empty", text: t("还没有数据备份。开启「自动备份统计数据」后，快照会出现在这里。") });
+    containerEl.createDiv({ cls: "sd-empty", text: t("还没有数据备份。开启「自动备份统计数据」后，备份会出现在这里。") });
     return;
   }
   const list = containerEl.createDiv({ cls: "sd-feed-list" });
@@ -90,7 +90,7 @@ function renderRecoveryList(ctx: SettingsSectionContext): void {
     actions.createEl("button", { text: t("恢复") }).onclick = () => {
       void confirmAction(
         ctx.app,
-        t("确认从该快照恢复统计数据？当前数据会先另存为恢复副本，恢复后看板立即重载。")
+        t("确认从该备份恢复统计数据？当前数据会先另存为恢复副本，恢复后看板立即重载。")
       ).then((ok) => {
         if (!ok) return;
         void ctx.plugin.store.restoreDataBackup(backup.name).then((result) => {

@@ -3,9 +3,10 @@ import type { DiagnosticRecord } from "../types";
 import { DIAGNOSTICS_CAP } from "../data/store";
 import { localStamp } from "../utils/dates";
 import { t, tf } from "../i18n";
+import { DIAGNOSTIC_EXPORT_LIMIT, diagnosticExport } from "./diagnostics-pure";
 
-/** 诊断弹窗一次最多渲染的行数；超出部分以「还有更多」提示，避免长列表卡顿。 */
-const DISPLAY_LIMIT = 100;
+/** 诊断弹窗一次最多渲染的行数；与复制导出共用同一上限，所见即所导出。 */
+const DISPLAY_LIMIT = DIAGNOSTIC_EXPORT_LIMIT;
 
 /** 把诊断分类 id 转成可读文本，避免把内部枚举直接暴露给用户。 */
 function categoryLabel(category: DiagnosticRecord["category"]): string {
@@ -55,9 +56,16 @@ export class DiagnosticsModal extends Modal {
       });
     }
     contentEl.createEl("button", { text: t("复制日志") }).onclick = () => {
+      const { text, exported, total } = diagnosticExport(this.records);
       void navigator.clipboard
-        .writeText(JSON.stringify(this.records, null, 2))
-        .then(() => new Notice(t("日志已复制")))
+        .writeText(text)
+        .then(() =>
+          new Notice(
+            exported < total
+              ? tf("已复制前 {shown} 条（共 {total} 条，未展示部分不在导出中）", { shown: exported, total })
+              : t("日志已复制")
+          )
+        )
         .catch(() => new Notice(t("复制失败，请手动选择文本")));
     };
   }

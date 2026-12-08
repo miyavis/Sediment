@@ -141,7 +141,7 @@ function renderAuditSummary(view: DashboardView, root: HTMLElement): void {
   const summary = root.createDiv({ cls: "sd-audit-strip sd-today-audit" });
   summary.createSpan({ cls: "sd-audit-strip-title", text: t("Agent 写入审计") });
   summary.createSpan({
-    text: `${t("待审批")} ${pending} · ${t("变更记录")} ${changes} · ${t("快照")} ${snapshots}` +
+    text: `${tf("待审写入 · {n}", { n: pending })} · ${t("变更记录")} ${changes} · ${t("快照")} ${snapshots}` +
       (lastKept?.time ? ` · ${tf("最近采纳 {time}", { time: localHHmm(lastKept.time) })}` : ""),
     attr: { title: lastKept?.path || "" },
   });

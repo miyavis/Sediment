@@ -7,7 +7,7 @@ import type { Vault } from "obsidian";
 import type { DayRecord } from "../types";
 
 export interface ExportOptions {
-  /** true = 审计包（变更时间线），false = 每日指标/数据快照 */
+  /** true = 审计包（变更时间线），false = 每日指标/数据汇总 */
   audit?: boolean;
   format: "csv" | "json";
   /** 是否包含速记正文（默认关，脱敏） */

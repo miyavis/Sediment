@@ -231,7 +231,7 @@ export class DiffModal extends Modal {
     const actions = contentEl.createDiv({ cls: "sd-diff-actions" });
     if (this.onRestore) {
       const restore = actions.createEl("button", {
-        text: this.labels?.restore ?? t("采用备份（撤销本次修改）"),
+        text: this.labels?.restore ?? t("回退到写入前"),
       });
       restore.onclick = () => void this.runAction(restore, this.onRestore);
     }

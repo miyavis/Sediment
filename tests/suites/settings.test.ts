@@ -9,7 +9,7 @@ import {
   validateFolderInput,
 } from "../../src/ui/settings-pure";
 import { WORK_MODES } from "../../src/agent/work-mode";
-import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS } from "../../src/ui/settings-sections";
+import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS, ADVANCED_SETTING_KEYS } from "../../src/ui/settings-sections";
 
 test("SIMPLE_SECTION_IDS：简洁模式必须包含基础与备份，排除统计口径与检索增强", () => {
   assert.deepEqual(
@@ -19,6 +19,14 @@ test("SIMPLE_SECTION_IDS：简洁模式必须包含基础与备份，排除统�
   );
   assert.ok(!SIMPLE_SECTION_IDS.has("stats"), "统计权重留在「全部」");
   assert.ok(!SIMPLE_SECTION_IDS.has("search"), "检索增强留在「全部」");
+});
+
+test("ADVANCED_SETTING_KEYS：高级项按稳定 key 标记，不依赖会随语言变化的显示名", () => {
+  assert.deepEqual([...ADVANCED_SETTING_KEYS].sort(), [
+    "denied-tags",
+    "knowledge-categories",
+    "work-log-folder",
+  ]);
 });
 
 test("permissionsForWorkMode：只读档只开读取", () => {

@@ -87,14 +87,14 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     return ids.length >= 2 ? [...ids].reverse() : null;
   };
   if (pending.length === 0) {
-    auditEmptyCard(root, t("待审批写入"), t("暂无待审批写入；「确认后写入」档下的写操作会挂起在这里。"));
+    auditEmptyCard(root, t("待审写入"), t("暂无待审写入；「确认后写入」档下的写操作会挂起在这里。"));
     return;
   }
   // 标题始终显示总数；默认只铺 20 条，剩余通过「再显示」按 20 递增，避免静默截断。
   const page = pendingPage(pending.length, view.pendingShown);
   view.pendingShown = page.visible;
   const card = root.createDiv({ cls: "sd-card" });
-  card.createDiv({ cls: "sd-card-title", text: tf("待审批写入 · {n}", { n: pending.length }) });
+  card.createDiv({ cls: "sd-card-title", text: tf("待审写入 · {n}", { n: pending.length }) });
   card.createDiv({ cls: "sd-card-sub", text: t("「确认后写入」档下，Agent 的写操作挂起在这里，采纳后才真正落盘；驳回则丢弃。") });
   card.createDiv({ cls: "sd-card-sub", text: t("文件若在挂起后被修改，采纳会因版本冲突失败；可驳回后让 Agent 重发。") });
   card.createDiv({ cls: "sd-card-sub", text: t("失效项（目标被删除/移动）只能驳回，让 Agent 重发。") });

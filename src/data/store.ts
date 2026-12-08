@@ -306,7 +306,7 @@ export class Store {
     }
   }
 
-  /** 把 data.json 快照写入库内普通文件夹，按设置保留最近若干份。失败向调用方抛错。 */
+  /** 把 data.json 备份写入库内普通文件夹，按设置保留最近若干份。失败向调用方抛错。 */
   async backupData(force = false, snapshot?: SedimentData): Promise<number> {
     const data = snapshot ?? this.data;
     const next = this.backupChain.then(() => this.performBackup(force, data));
@@ -353,7 +353,7 @@ export class Store {
     return 1;
   }
 
-  /** 列出备份目录中的 data.json 快照，按时间倒序（供恢复 UI 使用）。 */
+  /** 列出备份目录中的 data.json 备份，按时间倒序（供恢复 UI 使用）。 */
   listDataBackups(): DataBackupInfo[] {
     const folder = normalizeFolder(this.data.settings.backupFolder);
     return this.plugin.app.vault

@@ -47,7 +47,7 @@ export function renderInsightsSummary(view: DashboardView, root: HTMLElement): v
   if (Object.keys(store.data.days ?? {}).length === 0) {
     card.createDiv({
       cls: "sd-stats-missing-hint",
-      text: t("暂无统计数据（笔记仍在）。若刚重装过插件，可在设置 → 数据备份中用快照恢复统计。"),
+      text: t("暂无统计数据（笔记仍在）。若刚重装过插件，可在设置 → 数据备份中用备份恢复统计。"),
     });
   }
   if (!view.insightsExpanded) {

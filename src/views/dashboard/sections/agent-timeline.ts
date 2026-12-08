@@ -16,7 +16,7 @@ import { t, tf } from "../../../i18n";
 import type { DashboardView } from "../../dashboard-view";
 import { toolDisplayName } from "../review-queue";
 
-/** 数据快照恢复已挪至设置页备份分区（低频维护操作不占审核页），见 ui/settings-backup.ts。 */
+/** 数据备份恢复已挪至设置页备份分区（低频维护操作不占审核页），见 ui/settings-backup.ts。 */
 
 /** 时间线写入链的展开状态，按视图实例存续（视图销毁即回收）。 */
 const expandedByView = new WeakMap<DashboardView, Set<string>>();
@@ -282,7 +282,7 @@ function timelineRow(parent: HTMLElement, event: ChangeTimelineEvent): HTMLEleme
 }
 
 function timelineBadge(event: ChangeTimelineEvent): string {
-  if (event.kind === "decision") return event.decision === "kept" ? t("保留") : t("撤销");
+  if (event.kind === "decision") return event.decision === "kept" ? t("保留") : t("回退");
   if (event.kind === "snapshot") return t("快照");
   if (event.kind === "pending") return event.status === "stale" ? t("已失效") : t("待审");
   return t("调用");
@@ -306,7 +306,7 @@ function stepTitle(event: ChangeTimelineEvent): string {
     if (event.status === "approved") return t("已采纳待审写入");
     if (event.status === "rejected") return t("已驳回待审写入");
     if (event.status === "stale") return t("待审写入已失效");
-    return event.decision === "kept" ? t("保留当前版本") : t("采用备份并撤销");
+    return event.decision === "kept" ? t("保留当前版本") : t("回退到写入前");
   }
   return event.title;
 }

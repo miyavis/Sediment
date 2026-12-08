@@ -14,7 +14,7 @@
 - Sediment 把每次写入变成持久的本地记录：冻结预览、哈希绑定的审批、快照、带时间戳的决定，以及可检索的时间线。
 - 它是你现有 Agent 之下的审计层，不是又一个聊天客户端或搜索引擎。无遥测、不上云、不执行 shell。
 
-![审核页：待审批写入与变更时间线](assets/agent-workshop-timeline.png)
+![审核页：待审写入与变更时间线](assets/agent-workshop-timeline.png)
 
 ## 它解决什么问题
 

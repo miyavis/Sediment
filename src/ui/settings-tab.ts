@@ -13,7 +13,7 @@ import { confirmAction } from "./confirm-modal";
 import type { SedimentPlugin } from "../main";
 import { METRICS, type MetricKey, type SedimentSettings } from "../types";
 import { resolveLocale, setLocale, t, tf } from "../i18n";
-import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS } from "./settings-sections";
+import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS, ADVANCED_SETTING_KEYS } from "./settings-sections";
 import type { SettingsSectionContext } from "./settings-context";
 import { parseDailyNoteFormat, validateFolderInput } from "./settings-pure";
 import { renderAgentSections } from "./settings-agent";
@@ -152,10 +152,10 @@ export class SedimentSettingTab extends PluginSettingTab {
     }
 
     // 少数高级项在简洁模式下也收起：字段与数据保留，只是不占首屏。
-    const advanced = new Set([t("知识库分类"), t("Agent 禁止访问的标签"), t("Agent 工作日志目录")]);
-    for (const el of Array.from(containerEl.querySelectorAll<HTMLElement>(".setting-item"))) {
-      const name = el.querySelector(".setting-item-name")?.textContent?.trim() ?? "";
-      if (advanced.has(name)) el.addClass("sd-advanced-setting");
+    // 按 data-setting-key 匹配而非显示名，切换语言或改文案不影响收敛范围。
+    for (const el of Array.from(containerEl.querySelectorAll<HTMLElement>(".setting-item[data-setting-key]"))) {
+      const key = el.getAttribute("data-setting-key") ?? "";
+      if (ADVANCED_SETTING_KEYS.has(key)) el.addClass("sd-advanced-setting");
     }
     this.applySettingsFilter(containerEl);
     if (scrollTop > 0) containerEl.scrollTop = scrollTop;

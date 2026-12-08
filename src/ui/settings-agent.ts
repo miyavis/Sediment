@@ -137,7 +137,7 @@ function renderPermissionSection(ctx: SettingsSectionContext): void {
 
 function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
   const { containerEl, settings, save } = ctx;
-  new Setting(containerEl)
+  const workLogFolder = new Setting(containerEl)
     .setName(t("Agent 工作日志目录"))
     .setDesc(t("智能体每次工作的沉淀日志，默认按天写入一个文件。"))
     .addText((text) =>
@@ -155,6 +155,7 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
           save();
         })
     );
+  workLogFolder.settingEl.setAttribute("data-setting-key", "work-log-folder");
 
   new Setting(containerEl)
     .setName(t("知识沉淀目录"))
@@ -175,7 +176,7 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
         })
     );
 
-  new Setting(containerEl)
+  const knowledgeCategories = new Setting(containerEl)
     .setName(t("知识库分类"))
     .setDesc(t("逗号分隔，智能体沉淀笔记时会按分类建子目录。"))
     .addText((text) =>
@@ -194,6 +195,7 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
           ctx.plugin.refreshViews();
         })
     );
+  knowledgeCategories.settingEl.setAttribute("data-setting-key", "knowledge-categories");
 
   new Setting(containerEl)
     .setName(t("Agent 禁止访问的文件夹"))
@@ -214,7 +216,7 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
         })
     );
 
-  new Setting(containerEl)
+  const deniedTags = new Setting(containerEl)
     .setName(t("Agent 禁止访问的标签"))
     .setDesc(t("逗号分隔；带这些标签的笔记对 Agent 不可读写。"))
     .addText((text) =>
@@ -228,4 +230,5 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
           ctx.plugin.semantic.invalidate();
         })
     );
+  deniedTags.settingEl.setAttribute("data-setting-key", "denied-tags");
 }

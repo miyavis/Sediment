@@ -37,7 +37,7 @@ export function renderAgentHub(view: DashboardView, root: HTMLElement): void {
   const strip = body.createDiv({ cls: "sd-audit-strip sd-audit-strip-workshop" });
   strip.createSpan({ cls: "sd-audit-strip-title", text: t("审核队列") });
   strip.createSpan({
-    text: `${t("沉淀草稿")} ${drafts} · ${t("待审批写入")} ${pending} · ${t("变更记录")} ${changes} · ${t("Agent 待办")} ${tasks}`,
+    text: `${t("沉淀草稿")} ${drafts} · ${tf("待审写入 · {n}", { n: pending })} · ${t("变更记录")} ${changes} · ${t("Agent 待办")} ${tasks}`,
   });
   strip.createSpan({
     cls: "sd-audit-strip-open",
@@ -165,7 +165,7 @@ function renderChangeRows(
                 agent: "user",
               });
               view.plugin.store.reviewChange(reviewKeyOf(call), "reverted");
-              new Notice(t("已采用备份，本次 Agent 修改已撤销"));
+              new Notice(t("已回退到写入前的版本"));
               view.render();
             },
             () => {
@@ -183,11 +183,11 @@ function renderChangeRows(
           ).open();
         }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
       };
-      actions.createEl("button", { text: t("恢复") }).onclick = () => {
+      actions.createEl("button", { text: t("回退") }).onclick = () => {
         void (async () => {
           const ok = await confirmAction(
             view.plugin.app,
-            t("确认恢复这个 Agent 修改快照？当前笔记内容会被替换。")
+            t("确认回退到这个快照？当前笔记内容会被替换。")
           );
           if (!ok) return;
           try {
@@ -196,10 +196,10 @@ function renderChangeRows(
               agent: "user",
             });
             view.plugin.store.reviewChange(reviewKeyOf(call), "reverted");
-            new Notice(t("已恢复到最近备份"));
+            new Notice(t("已回退到最近快照"));
             view.render();
           } catch (error) {
-            new Notice(`${t("恢复失败")}: ${error instanceof Error ? error.message : String(error)}`);
+            new Notice(`${t("回退失败")}: ${error instanceof Error ? error.message : String(error)}`);
           }
         })();
       };

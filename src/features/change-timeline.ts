@@ -118,7 +118,7 @@ export function buildChangeTimeline(data: SedimentData, options: TimelineOptions
       agent: snapshot?.agent || "user",
       tool: snapshot?.tool || "review",
       path,
-      title: decision === "kept" ? "保留当前版本" : "采用备份并撤销",
+      title: decision === "kept" ? "保留当前版本" : "回退到写入前",
       decision,
       snapshotId: snapshot?.id,
     });

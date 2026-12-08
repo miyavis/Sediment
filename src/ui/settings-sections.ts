@@ -101,3 +101,10 @@ export const SIMPLE_SECTION_IDS: ReadonlySet<string> = new Set([
   "connection",
   "clients",
 ]);
+
+/** 简洁模式下收起的高级设置项，按稳定的 data-setting-key 匹配（显示名会随语言变化）。 */
+export const ADVANCED_SETTING_KEYS: ReadonlySet<string> = new Set([
+  "work-log-folder",
+  "knowledge-categories",
+  "denied-tags",
+]);

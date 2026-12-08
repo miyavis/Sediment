@@ -7,6 +7,7 @@ import { countWords } from "../tracker";
 import { dateKey, dailyNotePath } from "../utils/dates";
 import { ensureFolder, normalizeFolder } from "../utils/vault";
 import { safeAgentPath } from "./api";
+import { ApiError } from "./errors";
 import { stampAgentProvenance } from "./api-helpers";
 import type { AgentApi, WithPending, WriteMeta } from "./api";
 import type { MemoRecord } from "../types";
@@ -35,7 +36,7 @@ export const noteWriteMethods: NoteWriteMethods = {
     this.assertPathAllowed(safe, mode === "overwrite" ? "overwrite" : mode === "append" ? "patch" : "create");
     const folder = safe.includes("/") ? safe.slice(0, safe.lastIndexOf("/")) : "";
     const existing = this.vault.getAbstractFileByPath(safe);
-    if (mode === "create" && existing) throw new Error(`笔记已存在：${safe}`);
+    if (mode === "create" && existing) throw new ApiError("CONFLICT", `笔记已存在：${safe}`, 409);
     // append/overwrite 落到不存在的路径时实际会新建文件，必须单独要求「允许新建」。
     if (!(existing instanceof TFile) && mode !== "create") this.assertOperation("create");
     const previous = existing instanceof TFile ? await this.vault.read(existing) : "";

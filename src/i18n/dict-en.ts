@@ -87,7 +87,7 @@ export const EN: Record<string, string> = {
   "保存失败，请重试": "Save failed, please retry",
   "确认驳回并移入回收站？草稿可在回收站恢复。": "Reject and move to trash? The draft can be restored from trash.",
   "合并后草稿将移入回收站，是否继续？": "The draft will move to trash after merge. Continue?",
-  "确认恢复这个 Agent 修改快照？当前笔记内容会被替换。": "Restore this Agent snapshot? Current note content will be replaced.",
+  "确认回退到这个快照？当前笔记内容会被替换。": "Revert to this snapshot? Current note content will be replaced.",
   "分享图": "Share image",
   "转 Agent": "To Agent",
   "已加入 Agent 待办": "Added to Agent backlog",
@@ -302,7 +302,7 @@ export const EN: Record<string, string> = {
   "修改前存快照": "Snapshot before changes",
   "覆盖或 Patch 前保存原文，支持变更记录与一键恢复。": "Save original before overwrite/patch; enables the change log and one-click restore.",
   "自动备份统计数据": "Auto-backup stats",
-  "把 data.json 快照写入库内普通文件夹，避免配置文件夹被同步工具忽略。": "Write data.json snapshots to a normal vault folder, since the vault config folder may be ignored by sync tools.",
+  "把 data.json 备份写入库内普通文件夹，避免配置文件夹被同步工具忽略。": "Write data.json backups to a normal vault folder, since the vault config folder may be ignored by sync tools.",
   "备份目录": "Backup folder",
   "库内相对路径，默认 Sediment/backups/。": "Vault-relative path; default Sediment/backups/.",
   "旧版目录迁移": "Legacy folder migration",
@@ -444,10 +444,7 @@ export const EN: Record<string, string> = {
   // 看板 · 审核 / 年度 / 复盘 / 参照线
   "审核": "Review",
   "沉淀草稿": "Distilled drafts",
-  "待审批写入": "Writes awaiting approval",
-  "待审批写入 · {n}": "Writes awaiting approval · {n}",
   "变更记录": "Change log",
-  "待审批": "Awaiting approval",
   "去审核": "Open review",
   "月报": "Monthly",
   "Agent 变更审查": "Agent change review",
@@ -493,10 +490,10 @@ export const EN: Record<string, string> = {
   "已驳回待审写入": "Pending write rejected",
   "待审写入已失效": "Pending write went stale",
   "保留当前版本": "Keep current version",
-  "采用备份并撤销": "Use backup and revert",
+  "回退到写入前": "Revert to pre-write version",
   "已驳回": "Rejected",
   "保留": "Kept",
-  "撤销": "Reverted",
+  "回退": "Reverted",
   "快照": "Snapshot",
   "已失效": "Stale",
   "待审": "Pending",
@@ -524,7 +521,7 @@ export const EN: Record<string, string> = {
   "暂无草稿；Agent 产出的沉淀会进入这里等待审核。": "No drafts. Notes from agents will appear here for review.",
   "未检测到 {n} 个受支持的客户端（点击展开）": "{n} supported clients not detected (click to expand)",
   "未检测到配置文件": "config file not found",
-  "暂无统计数据（笔记仍在）。若刚重装过插件，可在设置 → 数据备份中用快照恢复统计。": "No stats data (notes are intact). If you just reinstalled the plugin, restore stats from a snapshot in Settings → Data backup.",
+  "暂无统计数据（笔记仍在）。若刚重装过插件，可在设置 → 数据备份中用备份恢复统计。": "No stats data (notes are intact). If you just reinstalled the plugin, restore stats from a backup in Settings → Data backup.",
   "审计包（变更时间线）": "Audit bundle (change timeline)",
   "Agent 写入审计": "Agent write audit",
   "最近采纳 {time}": "Last approved {time}",
@@ -564,7 +561,6 @@ export const EN: Record<string, string> = {
   "差异({n})": "Diff ({n})",
   "变更对比": "change diff",
   "恢复": "Restore",
-  "已恢复到最近备份": "Restored to the latest backup",
   "待审目标内容在挂起后被修改，请驳回后让 Agent 重发：{path}": "Pending target changed after it was held; reject it and ask the agent to resend: {path}",
   "待审目标在挂起后被创建，请驳回后让 Agent 重发：{path}": "Pending target was created after it was held; reject it and ask the agent to resend: {path}",
   "该待审写入正在采纳中，请稍候": "This pending write is being approved; please wait",
@@ -643,19 +639,17 @@ export const EN: Record<string, string> = {
   "还没有工作日志。": "No work logs yet.",
   "文件若在挂起后被修改，采纳会因版本冲突失败；可驳回后让 Agent 重发。":
     "If the file changed after being held, accepting fails with a version conflict; reject it and let the agent resend.",
-  "数据快照恢复": "Data snapshot recovery",
-  "列出备份目录中的 data.json 快照，可一键恢复统计数据。恢复前会先把当前数据另存为恢复副本，恢复错了也能回退。":
-    "Lists data.json snapshots in the backup folder for one-click restore. Current data is saved as a recovery copy first, so a wrong restore can be rolled back.",
+  "数据备份恢复": "Data backup recovery",
+  "列出备份目录中的 data.json 备份，可一键恢复统计数据。恢复前会先把当前数据另存为恢复副本，恢复错了也能再恢复一次。":
+    "Lists data.json backups in the backup folder for one-click restore. Current data is saved as a recovery copy first, so a wrong restore can be redone.",
   "备份目录为库根目录时，列表可能混入你自己创建的 data-*.json；恢复前会校验内容格式，损坏或非本插件数据会被拒绝。":
     "When the backup folder is the vault root, your own data-*.json files may appear here; content is validated before restore, and corrupted or foreign data is rejected.",
-  "数据写入已暂停以保护原始数据；恢复一份有效快照可解除暂停。":
-    "Writes are paused to protect the original data; restoring a valid snapshot lifts the pause.",
-  "还没有数据备份。开启「自动备份统计数据」后，快照会出现在这里。":
-    "No data backups yet. Enable “Auto-backup stats” and snapshots will appear here.",
-  "确认从该快照恢复统计数据？当前数据会先另存为恢复副本，恢复后看板立即重载。":
-    "Restore stats from this snapshot? Current data is saved as a recovery copy first, and the dashboard reloads immediately.",
-  "恢复副本创建失败：备份已恢复，但当前数据未能另存副本。请立即手动备份 data.json，避免再次恢复时无法回退。":
-    "Recovery copy failed: the backup was restored, but current data could not be saved aside. Back up data.json manually now, or a future restore may be irreversible.",
+  "数据写入已暂停以保护原始数据；恢复一份有效备份可解除暂停。":
+    "Writes are paused to protect the original data; restoring a valid backup lifts the pause.",
+  "还没有数据备份。开启「自动备份统计数据」后，备份会出现在这里。":
+    "No data backups yet. Enable “Auto-backup stats” and backups will appear here.",
+  "确认从该备份恢复统计数据？当前数据会先另存为恢复副本，恢复后看板立即重载。":
+    "Restore stats from this backup? Current data is saved as a recovery copy first, and the dashboard reloads immediately.",
   "已从 {name} 恢复，恢复副本：{path}": "Restored from {name}; recovery copy: {path}",
   "数据只留在本地": "data stays local",
   "换画风": "Change art",
@@ -695,6 +689,8 @@ export const EN: Record<string, string> = {
   "暂无诊断事件。": "No diagnostic events yet.",
   "复制日志": "Copy log",
   "日志已复制": "Log copied",
+  "已复制前 {shown} 条（共 {total} 条，未展示部分不在导出中）":
+    "Copied first {shown} of {total} entries (entries not shown are not exported)",
   "查看诊断日志": "View diagnostics",
   "一键卸载 MCP 接入": "Uninstall MCP integration",
   "只移除智能体客户端里的 sediment 配置和库内桥接脚本；不会删除笔记、日记或统计数据。客户端配置会先备份为 .bak。": "Only removes the sediment config from agent clients and the in-vault bridge script; notes, daily notes, and stats are untouched. Client configs are backed up as .bak first.",
@@ -710,7 +706,6 @@ export const EN: Record<string, string> = {
   "-{n} 行": "-{n} lines",
   "备份版本（修改前）": "Backup version (before changes)",
   "当前版本（磁盘上）": "Current version (on disk)",
-  "采用备份（撤销本次修改）": "Use backup (undo this change)",
   "保留当前并关闭": "Keep current and close",
   "灵感 阅读": "ideas reading",
   "{year} 年 {month} 月": "{year}-{month}",
@@ -758,7 +753,9 @@ export const EN: Record<string, string> = {
   "MCP 配置已移除，重启客户端后生效": "MCP config removed; restart the client to apply",
   "选择要移除的客户端配置和桥接脚本；不会删除笔记或统计数据。": "Choose client configs and the bridge script to remove; notes and stats are untouched.",
   "打开卸载向导": "Open uninstall wizard",
-  "已采用备份，本次 Agent 修改已撤销": "Backup restored; this agent change was undone",
+  "已回退到写入前的版本": "Reverted to the version before this write",
+  "已回退到最近快照": "Reverted to the latest snapshot",
+  "回退失败": "Revert failed",
   "已标记为保留当前版本，本次变更不再待审": "Marked as keeping the current version; this change is no longer pending",
   "当前工作模式：": "Current work mode: ",
   "查看原文": "View original",
@@ -1028,7 +1025,6 @@ export const EN: Record<string, string> = {
   "快照已被保留策略清理，无法对比": "The snapshot was removed by the retention policy; cannot compare",
   "目标笔记已删除或移动，无法对比": "The target note was deleted or moved; cannot compare",
   "快照读取失败，无法对比": "Failed to read the snapshot; cannot compare",
-  "恢复失败": "Restore failed",
   "这是一个本地优先的知识库插件。先启用本地 API、配置客户端并安装规则，再让 Agent 接入——所有写入都可审批、可回滚、可追溯。":
     "A local-first knowledge base plugin. Enable the local API, configure a client and install the guide, then connect your agent. Every write is approvable, reversible and traceable.",
   "启用本地 API（仅监听 127.0.0.1），Agent 才能连接":
@@ -1058,10 +1054,8 @@ export const EN: Record<string, string> = {
     "Have an agent write a note, approve it on the Review tab — the change appears in the audit timeline",
   "Agent 生成的笔记会标为草稿，在「审核」页确认后再采纳。":
     "Agent-written notes are marked as drafts; confirm them on the Review tab before accepting.",
-  "。草稿需手动审核；「确认后写入」档下 Agent 的写操作会挂起在「待审批写入」列表，采纳后才落盘；「自动执行」档不挂起。":
-    ". Drafts need manual review; in confirm mode agent writes are held in Writes awaiting approval until accepted; automatic mode applies them directly.",
-  "暂无待审批写入；「确认后写入」档下的写操作会挂起在这里。":
-    "No writes awaiting approval. Writes in confirm mode are held here.",
+  "。沉淀草稿需手动审核；「确认后写入」档下 Agent 的写操作会挂起在「待审写入」列表，采纳后才落盘；「自动执行」档不挂起。":
+    ". Distilled drafts need manual review; in confirm mode agent writes are held in Pending writes until accepted; automatic mode applies them directly.",
   "暂无待确认的变更；Agent 的写入记录会出现在这里。":
     "No changes to confirm. Agent writes will appear here.",
   "非 MCP 智能体可把 write_note / patch_note / add_knowledge 提案放进插件目录 bridge/proposals/，在「审核」页预览后采纳或驳回；结果写到 bridge/decisions/。默认关闭，提案不会自动落盘。":
