@@ -2,7 +2,7 @@
 
 本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
 
-## [Unreleased]
+## [1.6.2] - 2026-12-09
 
 ### 修复
 - 语义分词改用 Unicode 脚本属性并按码点切分，扩展区生僻字不再漏召回，与字数统计同口径
