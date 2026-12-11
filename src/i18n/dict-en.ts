@@ -296,7 +296,7 @@ export const EN: Record<string, string> = {
   "允许新建": "Allow create",
   "允许局部修改": "Allow patch",
   "允许全量覆盖": "Allow overwrite",
-  "默认开启以兼容旧工作流；关闭后 Agent 必须用 patch_note。": "On by default for legacy workflows; off forces agents to use patch_note.",
+  "默认关闭：全量覆盖须显式开启；关闭时 Agent 只能用 patch_note 局部修改。": "Off by default: full overwrite must be enabled explicitly; when off, agents can only make partial edits via patch_note.",
   // Agent API 运行时拒绝文案（access.ts 门禁，api.ts/server.ts 使用）
   "访问被拒绝：{path} 位于黑名单目录": "Access denied: {path} is inside a denied folder",
   "访问被拒绝：{path} 不在白名单目录内": "Access denied: {path} is outside the allowlist folders",
@@ -900,7 +900,7 @@ export const EN: Record<string, string> = {
   "关联与来源": "Links and sources",
   "来源：{value}": "Source: {value}",
   "关联：{value}": "Related: {value}",
-  "沉淀信息": "Deposition info",
+  "沉淀信息": "Provenance",
   "由 {agent} 于 {date} 写入 · Sediment": "Written by {agent} on {date} · Sediment",
   "未命名笔记": "Untitled note",
   "完成了什么": "What was done",
@@ -972,9 +972,18 @@ export const EN: Record<string, string> = {
   "速记更新失败：{error}": "Failed to update memo: {error}",
   "速记删除失败：{error}": "Failed to delete memo: {error}",
   "标签同步失败，日记未更新": "Tag sync failed; daily note was not updated",
-  "数据保留上限": "Data retention limits",
-  "为保证流畅，速记保留最近 2000 条，调用/审批记录各 500 条，快照 200 条；超出后旧记录会被丢弃。速记同时双写日记，可从日记找回。":
-    "To stay responsive, memos keep the latest 2000 entries, tool calls / review decisions 500 each, and snapshots 200. Older entries are dropped. Memos are also written into daily notes, so they can be recovered there.",
+  "审计自动归档": "Auto-archive audit records",
+  "开启后，被保留上限挤出的调用流水、审批决定与快照索引先写入归档目录（按月 JSONL）再清理，审计链不因清理而断。快照归档只记索引，不含笔记正文。":
+    "When on, records pushed out by the retention caps (tool calls, review decisions, snapshot indexes) are written to the archive folder as monthly JSONL files before removal, so the audit chain survives cleanup. Snapshot archives store indexes only, never note content.",
+  "调用记录保留条数": "Retained tool-call entries",
+  "默认 500；超出后最旧的先归档再清理。": "Default 500; the oldest entries are archived before removal.",
+  "快照保留份数": "Retained snapshots",
+  "默认 200；超出后最旧的先归档再清理（只归档索引元数据）。": "Default 200; the oldest indexes are archived before removal (index metadata only).",
+  "速记保留条数": "Retained memos",
+  "默认 2000；速记已双写日记，超出后最旧的先归档再清理。": "Default 2000; memos are also written into daily notes, and the oldest entries are archived before removal.",
+  "归档目录": "Archive folder",
+  "库内相对路径，默认 Sediment/archives/。": "Vault-relative path; default Sediment/archives/.",
+  "保留条数需为正整数，已回退为 {n}": "Retention must be a positive integer; reverted to {n}",
   "合并预览：{n} 条同源写入依次采纳后的结果": "Merged preview: result of approving {n} writes from the same source in order",
   "访问被拒绝：{path} 带有禁止访问的标签": "Access denied: {path} has a denied tag",
   "时间无效，已忽略": "Invalid time ignored",
@@ -1020,8 +1029,8 @@ export const EN: Record<string, string> = {
   "生成新令牌后旧令牌立即失效，已连接的客户端会写入失败。确认继续？":
     "Generating a new token invalidates the old one immediately; connected clients will fail to write. Continue?",
   "AGENTS.md 已更新，原文件已备份为 {name}": "AGENTS.md updated; the original was backed up as {name}",
-  "保留最近 {calls} 次调用、{decisions} 条审批决定、{snapshots} 份快照；更早的记录会被清理，可先导出留档。":
-    "Keeps the latest {calls} calls, {decisions} review decisions and {snapshots} snapshots; older records are cleaned up, so export them first if needed.",
+  "保留最近 {calls} 次调用、{decisions} 条审批决定、{snapshots} 份快照；更早的记录会先归档到库内再清理。":
+    "Keeps the latest {calls} calls, {decisions} review decisions and {snapshots} snapshots; older records are archived into the vault before removal.",
   "导出审计包": "Export audit bundle",
   "已导出审计包：{path}": "Audit bundle exported: {path}",
   "快照已被保留策略清理，无法对比；可直接查看当前版本":

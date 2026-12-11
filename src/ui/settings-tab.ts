@@ -420,10 +420,6 @@ export class SedimentSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
-      .setName(t("数据保留上限"))
-      .setDesc(t("为保证流畅，速记保留最近 2000 条，调用/审批记录各 500 条，快照 200 条；超出后旧记录会被丢弃。速记同时双写日记，可从日记找回。"));
-
     // 诊断日志：开关与查看入口都放在基础区，简洁模式下也找得到（命令面板之外唯一的界面入口）。
     renderDiagnosticsSettings({
       containerEl,

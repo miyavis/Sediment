@@ -223,6 +223,16 @@ export interface SedimentSettings {
   agentAllowDelete: boolean;
   /** 修改前是否自动存快照 */
   enableAuditSnapshot: boolean;
+  /** 调用流水保留条数（超出先归档再清理，0/非法值回退默认） */
+  retentionCalls: number;
+  /** 快照索引保留份数（超出先归档索引元数据再清理） */
+  retentionSnapshots: number;
+  /** 速记保留条数（速记已双写日记，超出先归档再清理） */
+  retentionMemos: number;
+  /** 被保留上限挤出的审计记录是否先归档到库内 JSONL 再清理 */
+  auditAutoArchive: boolean;
+  /** 审计归档目录（库内相对路径，按月分文件） */
+  archiveFolder: string;
   /** 是否定期把 data.json 备份到库内普通文件夹 */
   backupEnabled: boolean;
   /** 备份目录（库内相对路径） */
@@ -390,9 +400,16 @@ export const DEFAULT_SETTINGS: SedimentSettings = {
   agentAllowRead: true,
   agentAllowCreate: true,
   agentAllowPatch: true,
-  agentAllowOverwrite: true,
+  // 最严默认：全量覆盖须显式开启；关闭时 Agent 只能用 patch_note 局部修改。
+  // 工作模式切换仍会按档位档案覆写该开关（confirm/auto 档为开，切换前有确认弹窗）。
+  agentAllowOverwrite: false,
   agentAllowDelete: false,
   enableAuditSnapshot: true,
+  retentionCalls: 500,
+  retentionSnapshots: 200,
+  retentionMemos: 2000,
+  auditAutoArchive: true,
+  archiveFolder: "Sediment/archives",
   backupEnabled: true,
   backupFolder: "Sediment/backups",
   backupKeep: 10,

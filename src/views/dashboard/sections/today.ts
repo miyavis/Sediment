@@ -56,8 +56,9 @@ export function renderToday(view: DashboardView, root: HTMLElement): void {
   renderHints(view, body);
 }
 
-/** 空库引导：告诉用户下一步做什么，而不是展示一片 0；可关闭且状态持久化。 */
-function renderOnboarding(view: DashboardView, root: HTMLElement): void {
+/** 空库引导：告诉用户下一步做什么，而不是展示一片 0；可关闭且状态持久化。
+ *  同时挂在审核页与今日页：默认页签是审核，首次接入的引导必须在那里看得见。 */
+export function renderOnboarding(view: DashboardView, root: HTMLElement): void {
   const card = root.createDiv({ cls: "sd-card sd-onboarding-card" });
   const head = card.createDiv({ cls: "sd-onboarding-head" });
   head.createDiv({ cls: "sd-card-title", text: t("开始使用 Sediment") });

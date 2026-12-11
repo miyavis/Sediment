@@ -1,5 +1,6 @@
 // 权限档案的单一事实源在 agent/work-mode（访问判定与设置页共用）；这里保留原导入路径。
 export { permissionsForWorkMode, type WorkModePermissions } from "../agent/work-mode";
+import { clampRetention } from "../features/audit-archive";
 
 /** 解析日记文件名格式：只接受 YYYY / MM / DD，空值回退默认格式。 */
 export function parseDailyNoteFormat(value: string): { format: string; unsupported: string[] } {
@@ -15,6 +16,13 @@ export function parseBackupKeep(value: string): { count: number; valid: boolean 
   const count = Number(value);
   const valid = Number.isInteger(count) && count > 0;
   return { count: valid ? count : 10, valid };
+}
+
+/** 解析审计记录保留条数：仅正整数有效，非法值回退 fallback，合法值按硬顶截断。 */
+export function parseRetentionCount(value: string, fallback: number): { count: number; valid: boolean } {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return { count: fallback, valid: false };
+  return { count: clampRetention(Number(trimmed), fallback), valid: true };
 }
 
 /** 解析本地 API 端口：1–65535 的整数，否则返回 null 表示忽略输入。 */

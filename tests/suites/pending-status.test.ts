@@ -13,7 +13,8 @@ import {
 } from "../helpers";
 
 test("pendingStatus：挂起中为 pending，采纳后 approved、驳回后 rejected", async () => {
-  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": "old\n" });
+  // 本组测的是 pending 状态机而非覆盖默认值：显式开启全量覆盖。
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm", agentAllowOverwrite: true }, { "notes/a.md": "old\n" });
   const id = pendingIdOf((await ctx.api.writeNote("notes/a.md", "new", "overwrite")) as HoldResult);
   assert.deepEqual(ctx.api.pendingStatus(id).map((item) => item.status), ["pending"]);
 
@@ -29,14 +30,14 @@ test("pendingStatus：挂起中为 pending，采纳后 approved、驳回后 reje
 });
 
 test("pendingStatus：失效的待审项报 stale，不能继续报 pending", async () => {
-  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": "old\n" });
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm", agentAllowOverwrite: true }, { "notes/a.md": "old\n" });
   const id = pendingIdOf((await ctx.api.writeNote("notes/a.md", "new", "overwrite")) as HoldResult);
   ctx.pendingWrites[0].stale = true;
   assert.equal(ctx.api.pendingStatus(id)[0].status, "stale");
 });
 
 test("pendingStatus：列表合并待审与已决定条目并过滤越权路径；单条越权 403、未知 id 404", async () => {
-  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm", agentAllowOverwrite: true }, {
     "notes/a.md": "old\n",
     "private/b.md": "old\n",
   });
@@ -56,7 +57,7 @@ test("pendingStatus：列表合并待审与已决定条目并过滤越权路径�
 });
 
 test("pendingStatus：关闭「允许读取」时列表与单条都 403", async () => {
-  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": "old\n" });
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm", agentAllowOverwrite: true }, { "notes/a.md": "old\n" });
   const id = pendingIdOf((await ctx.api.writeNote("notes/a.md", "new", "overwrite")) as HoldResult);
   ctx.store.settings.agentAllowRead = false;
   assert.throws(() => ctx.api.pendingStatus(), (error) => asApiError(error).code === "OPERATION_DENIED");

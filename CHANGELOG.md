@@ -2,6 +2,31 @@
 
 本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
 
+## [1.6.3] - 2026-12-11
+
+### 新增
+- 审计保留上限产品化：调用流水、快照与速记的保留条数可在设置中调整（默认 500 / 200 / 2000）；被清理的记录默认先自动归档到库内 `Sediment/archives/`（按月 JSONL，追加不覆盖），审计链不再因保留上限而断；快照归档只记索引元数据，不含笔记正文
+- 看板默认落在「审核」页签，页签顺序改为审计优先（审核 → 今日 → 知识地层）；空库引导（启用 API → 配置客户端 → 安装规则 → 首次审批）同时显示在审核页
+
+### 改进
+- 变更时间线行内精简为「动作 · 时间 · 文件名」，全路径、Agent、工具与哈希移入悬停提示；写入链组头同步精简，长路径不再撑爆行宽；时间线的动作词以纯函数为单一事实源
+- 时间线头部的保留说明改为读取真实设置值，不再硬编码 500/200
+- 「允许全量覆盖」默认值改为关闭：全新安装的 Agent 不能全量覆盖已有笔记，须改用 patch_note 或显式开启（切换工作模式仍会按档位覆写该开关，切换前有确认弹窗说明）
+- README 截图更新为 2026-12-11 的新界面（审核页、采纳前 diff 弹窗、今日页），替换旧截图；移除旧的 today-connection-status 图与任何含死标签的图片
+- 「沉淀信息」的英文标签由 “Deposition info” 改为 “Provenance”，避免与 deposition（沉淀/沉积）混淆
+
+### English
+
+#### New
+- Audit retention is now configurable: tool-call, snapshot and memo caps are editable in settings (defaults 500 / 200 / 2000). Records pushed out are auto-archived into the vault under `Sediment/archives/` as monthly JSONL files (append-only) before removal, so the audit chain survives cleanup; snapshot archives store index metadata only.
+- The dashboard now opens on the Review tab and orders tabs audit-first (Review → Today → Knowledge Strata); the first-run onboarding (enable API → configure clients → install rules → first review) also appears on the Review tab.
+
+#### Improved
+- Timeline rows show only action, time and file name; full path, agent, tool and hash moved into hover tooltips, and write-chain group headers follow the same layout. The timeline header now reads real retention settings instead of hard-coded values.
+- "Allow overwrite" now defaults to off: fresh installs require patch_note for existing notes or an explicit opt-in (switching work modes still resets the toggles, with a confirmation dialog).
+- README screenshots refreshed to the 2026-12-11 UI (review tab, pre-approval diff modal, today view), replacing stale images; the old today/connection shot and any dead-label images were removed.
+- Renamed the Provenance label from "Deposition info" to "Provenance" to avoid the deposition/capture ambiguity.
+
 ## [1.6.2] - 2026-12-09
 
 ### 修复

@@ -3,7 +3,7 @@ import { Notice, Setting } from "obsidian";
 import { localStamp } from "../utils/dates";
 import { t, tf } from "../i18n";
 import { confirmAction } from "./confirm-modal";
-import { parseBackupKeep, validateFolderInput } from "./settings-pure";
+import { parseBackupKeep, parseRetentionCount, validateFolderInput } from "./settings-pure";
 import type { SettingsSectionContext } from "./settings-context";
 
 export function renderBackupSection(ctx: SettingsSectionContext): void {
@@ -51,6 +51,65 @@ export function renderBackupSection(ctx: SettingsSectionContext): void {
           save();
         })
     );
+
+  // 审计保留与归档：上限之内保流畅，被挤出的记录先归档再清理，审计链不因上限而断。
+  new Setting(containerEl)
+    .setName(t("审计自动归档"))
+    .setDesc(
+      t("开启后，被保留上限挤出的调用流水、审批决定与快照索引先写入归档目录（按月 JSONL）再清理，审计链不因清理而断。快照归档只记索引，不含笔记正文。")
+    )
+    .addToggle((toggle) =>
+      toggle.setValue(settings.auditAutoArchive).onChange((value) => {
+        settings.auditAutoArchive = value;
+        save();
+      })
+    );
+
+  const retentionInput = (
+    name: string,
+    desc: string,
+    key: "retentionCalls" | "retentionSnapshots" | "retentionMemos",
+    fallback: number
+  ): void => {
+    new Setting(containerEl)
+      .setName(t(name))
+      .setDesc(t(desc))
+      .addText((text) =>
+        text
+          .setPlaceholder(String(settings[key]))
+          .setValue(String(settings[key]))
+          .onChange((value) => {
+            const { count, valid } = parseRetentionCount(value, fallback);
+            settings[key] = count;
+            if (!valid) new Notice(tf("保留条数需为正整数，已回退为 {n}", { n: fallback }));
+            save();
+          })
+      );
+  };
+  retentionInput("调用记录保留条数", "默认 500；超出后最旧的先归档再清理。", "retentionCalls", 500);
+  retentionInput("快照保留份数", "默认 200；超出后最旧的先归档再清理（只归档索引元数据）。", "retentionSnapshots", 200);
+  retentionInput("速记保留条数", "默认 2000；速记已双写日记，超出后最旧的先归档再清理。", "retentionMemos", 2000);
+
+  const archiveFolder = new Setting(containerEl)
+    .setName(t("归档目录"))
+    .setDesc(t("库内相对路径，默认 Sediment/archives/。"))
+    .addText((text) =>
+      text
+        .setPlaceholder("Sediment/archives")
+        .setValue(settings.archiveFolder)
+        .onChange((value) => {
+          const result = validateFolderInput(value, false);
+          if (!result.ok) {
+            new Notice(tf("文件夹名不合法：{name}", { name: result.invalid ?? value }));
+            text.setValue(settings.archiveFolder);
+            return;
+          }
+          settings.archiveFolder = result.value;
+          save();
+        })
+    );
+  archiveFolder.settingEl.setAttribute("data-setting-key", "archive-folder");
+
   renderRecoveryList(ctx);
 }
 

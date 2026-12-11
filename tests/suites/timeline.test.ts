@@ -5,6 +5,8 @@ import {
   findCallByPendingId,
   groupChangeTimeline,
   reviewDecisionOf,
+  timelineActionKey,
+  timelineCells,
   timelineRangeStart,
 } from "../../src/features/change-timeline";
 import { buildAuditExport, DEFAULT_EXPORT_OPTIONS } from "../../src/features/export";
@@ -177,4 +179,35 @@ test("buildAuditExport：JSON 默认哈希路径，CSV 为事件流", () => {  c
   const csv = buildAuditExport(ctx.store as never, { ...DEFAULT_EXPORT_OPTIONS, format: "csv" });
   assert.match(csv, /^time,kind,agent,tool,path,title,decision,hash,snapshotId,pendingId,status/);
   assert.ok(csv.includes("qoder"));
+});
+
+test("timelineActionKey：动作词按 kind/status 单源判定", () => {
+  assert.equal(timelineActionKey({ kind: "call" } as never), "调用");
+  assert.equal(timelineActionKey({ kind: "pending", status: "held" } as never), "待审");
+  assert.equal(timelineActionKey({ kind: "pending", status: "stale" } as never), "已失效");
+  assert.equal(timelineActionKey({ kind: "snapshot" } as never), "快照");
+  assert.equal(timelineActionKey({ kind: "decision", decision: "kept" } as never), "保留");
+  assert.equal(timelineActionKey({ kind: "decision", decision: "reverted" } as never), "回退");
+});
+
+test("timelineCells：行内只留动作 + 文件名，全路径与哈希进悬停", () => {
+  const cells = timelineCells({
+    kind: "decision",
+    agent: "qoder",
+    tool: "write_note",
+    path: "Sediment/knowledge/灵感/演示.md",
+    hash: "deadbeef1234567890",
+    snapshotId: "snap-1",
+  } as never);
+  assert.equal(cells.actionKey, "回退");
+  assert.equal(cells.name, "演示.md", "行内只显示文件名");
+  assert.ok(cells.title.includes("Sediment/knowledge/灵感/演示.md"), "悬停含全路径");
+  assert.ok(cells.title.includes("@qoder"), "悬停含 Agent");
+  assert.ok(cells.title.includes("write_note"), "悬停含工具");
+  assert.ok(cells.title.includes("sha256:deadbeef1234"), "悬停含哈希前 12 位");
+  assert.ok(cells.title.includes("snapshot:snap-1"));
+
+  const noPath = timelineCells({ kind: "call", agent: "a", tool: "GET /stats", path: "" } as never);
+  assert.equal(noPath.name, "—");
+  assert.equal(noPath.title, "— · @a · GET /stats");
 });

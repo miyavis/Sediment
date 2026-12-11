@@ -852,7 +852,16 @@ test("SETTINGS_SECTIONS：基础区置顶，Agent 目录/黑名单归 Agent 区�
     assert.ok(!SETTINGS_SECTIONS[0].keys.includes(key), `${key} 不应留在基础区`);
   }
   assert.ok(!agent.keys.includes("agentAllowDelete")); // 死开关已从设置 UI 移除
-  assert.deepEqual(settingsSection("backup").keys, ["backupEnabled", "backupFolder", "backupKeep"]);
+  assert.deepEqual(settingsSection("backup").keys, [
+    "backupEnabled",
+    "backupFolder",
+    "backupKeep",
+    "auditAutoArchive",
+    "retentionCalls",
+    "retentionSnapshots",
+    "retentionMemos",
+    "archiveFolder",
+  ]);
   const all = SETTINGS_SECTIONS.flatMap((section) => section.keys);
   assert.equal(new Set(all).size, all.length); // 无一键跨区重复
   assert.throws(() => settingsSection("不存在"));

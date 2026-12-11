@@ -4,7 +4,7 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v1.6.2-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.3-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
 > **Local, controllable AI write auditing for your knowledge vault.**
 > Every write an agent makes into your notes can be approved, rolled back, and traced.
@@ -55,10 +55,10 @@ Sediment does not try to be a chat client or a search engine. It is the **write-
 - **Pending writes with a real diff** — preview, accept, or reject; snapshots give every accepted change a rollback point.
 - **Change timeline** — one searchable stream of calls, pending writes, decisions and snapshots, filterable by agent and path.
 - **Audit export** — JSON or CSV bundle with paths replaced by short hashes by default; opt in to full paths when needed.
-- **14 MCP tools** — context, search, notes, memos, deposition, tasks, change review, and the new read-only `get_change_timeline`.
+- **15 MCP tools** — context, search, notes, memos, capture, tasks, change review, and audit queries (`get_change_timeline`, `get_pending_status`).
 - **Per-client call status** — cumulative, 24 h and 7 d counts, last call and tool, live badge when active.
 
-![Today view with local API and per-client call status](assets/today-connection-status.png)
+![Today view: quick capture, daily stats, agent activity and first-use tips](assets/today-view.png)
 
 Supporting views exist to explain and feed the audit story: writing statistics, heatmaps, contribution trends, knowledge strata, quick memos, weekly reviews, task scanning and health checks. Focus-time tracking lives in Knowledge Strata as the data source for the human-vs-AI stratification; it is on by default and can be disabled in settings. Poster export and art-style switching are experimental and off by default.
 
@@ -66,7 +66,7 @@ Supporting views exist to explain and feed the audit story: writing statistics, 
 
 ## Quick start
 
-1. **Install** — BRAT: add `miyavis/Sediment` as a beta plugin. Manual: copy `main.js`, `manifest.json` and `styles.css` from [Releases](https://github.com/miyavis/Sediment/releases) into `<vault>/.obsidian/plugins/sediment/`.
+1. **Install** — Obsidian Community plugins: search "Sediment" and install directly. BRAT: add `miyavis/Sediment` as a beta plugin to try pre-release builds. Manual: copy `main.js`, `manifest.json` and `styles.css` from [Releases](https://github.com/miyavis/Sediment/releases) into `<vault>/.obsidian/plugins/sediment/`.
 2. **Set the work mode to Confirm before write** in settings. Enable "Snapshot before changes" so accepted writes have a rollback point. Settings default to *Simple* mode showing only the audit essentials; switch to *All settings* for weights, search enhancement and experimental options.
 3. **Connect an agent** — enable the local Agent API, keep the generated token, then use "Configure agent clients" or copy a snippet from [`examples/`](./examples/).
 4. **Make a write** — the agent gets `pending: true`; you review it in the workshop; the result appears in the timeline.
@@ -94,15 +94,15 @@ mcp-server/index.mjs
 127.0.0.1:27123
 ```
 
-Public MCP surface (14 task-oriented tools, `AGENT_API_VERSION = 1`; read-only additions do not change it):
+Public MCP surface (15 task-oriented tools, `AGENT_API_VERSION = 1`; read-only additions do not change it):
 
 - Context: `get_daily_context`, `get_active_context`
 - Search and read: `search_notes`, `list_notes`, `read_note`
 - Write: `write_note`, `patch_note`
-- Deposition: `add_memo`, `add_knowledge`, `record_work_log`
+- Capture: `add_memo`, `add_knowledge`, `record_work_log`
 - Tasks: `manage_tasks`
 - Changes: `manage_changes`
-- Audit: `get_change_timeline`
+- Audit: `get_change_timeline`, `get_pending_status`
 - Read-only workspace state: `get_workspace_state`
 
 See [`examples/SECURE-AGENT-SETUP.md`](./examples/SECURE-AGENT-SETUP.md), the Claude Code skill in `examples/claude-code/`, and the OpenCode / Cursor snippets in `examples/`. **Recommended:** copy [`examples/AGENTS.md`](./examples/AGENTS.md) into your vault root as `AGENTS.md`. Coding agents (Codex, Claude Code, Cursor, …) read it automatically and will then write through MCP, wait for human approval in confirm mode, and keep tokens out of notes — instead of editing the vault with raw filesystem access.
@@ -114,7 +114,7 @@ Off by default. When enabled, `proposals/` and `decisions/` appear under `.obsid
 ## Data and recovery
 
 - Main data: `.obsidian/plugins/sediment/data.json`; backups and audit exports are local.
-- Default folders live under `Sediment/` in the vault: `daily`, `reviews`, `agent-logs`, `knowledge`, `backups`.
+- Default folders live under `Sediment/` in the vault: `daily`, `reviews`, `agent-logs`, `knowledge`, `backups`, `archives` (audit archives, monthly JSONL).
 - "Migrate legacy folders" in settings moves old defaults file by file, preserving Obsidian links.
 - Unknown data versions or malformed data pause writes and keep a recovery copy.
 - Uninstalling the plugin does not delete normal folders, daily notes, or backups.
@@ -156,7 +156,7 @@ mcp-server/          MCP stdio bridge
 
 - Desktop-only (`isDesktopOnly`): client setup, snapshots, and uninstall use Node's filesystem.
 - Semantic search defaults to local TF-IDF; optional Ollama embeddings are loopback-only with automatic fallback.
-- The timeline is bounded by retained tool calls (500) and snapshots (200); export regularly for a permanent record.
+- The timeline is bounded by retained tool calls (500) and snapshots (200) by default, both adjustable in settings; records pushed out are auto-archived into the vault as JSONL first, and you can still export regularly for a permanent record.
 - Approval hardening is a workflow aid, not a cryptographic guarantee. Keep the vault in a trusted environment.
 
 ## Changelog and license

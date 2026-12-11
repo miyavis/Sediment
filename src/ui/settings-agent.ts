@@ -162,7 +162,7 @@ function renderPermissionSection(ctx: SettingsSectionContext): void {
 
   new Setting(containerEl)
     .setName(t("允许全量覆盖"))
-    .setDesc(t("默认开启以兼容旧工作流；关闭后 Agent 必须用 patch_note。"))
+    .setDesc(t("默认关闭：全量覆盖须显式开启；关闭时 Agent 只能用 patch_note 局部修改。"))
     .addToggle((toggle) =>
       toggle.setValue(settings.agentAllowOverwrite).onChange((value) => {
         settings.agentAllowOverwrite = value;

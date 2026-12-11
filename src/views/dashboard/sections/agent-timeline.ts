@@ -5,6 +5,8 @@ import { readBackupResult } from "../../../features/audit";
 import {
   buildChangeTimeline,
   groupChangeTimeline,
+  timelineActionKey,
+  timelineCells,
   timelineRangeStart,
   type ChangeTimelineEvent,
   type TimelineGroup,
@@ -49,10 +51,10 @@ export function renderChangeTimeline(view: DashboardView, root: HTMLElement): vo
   });
   head.createDiv({
     cls: "sd-card-sub",
-    text: tf("保留最近 {calls} 次调用、{decisions} 条审批决定、{snapshots} 份快照；更早的记录会被清理，可先导出留档。", {
-      calls: 500,
+    text: tf("保留最近 {calls} 次调用、{decisions} 条审批决定、{snapshots} 份快照；更早的记录会先归档到库内再清理。", {
+      calls: view.plugin.store.settings.retentionCalls,
       decisions: 500,
-      snapshots: 200,
+      snapshots: view.plugin.store.settings.retentionSnapshots,
     }),
   });
   const exportButton = head.createEl("button", { cls: "sd-timeline-export", text: t("导出审计包") });
@@ -153,9 +155,13 @@ function timelineGroupRow(
     cls: `sd-audit-badge${group.status === "stale" ? " is-stale" : ""}`,
     text: groupBadge(group),
   });
+  // 组头只留「动作 · 时间 · Agent · 文件名」：全路径与工具移入悬停，长路径不再撑爆行宽。
+  const name = group.path ? (group.path.split("/").pop() || group.path) : "—";
   head.createSpan({
-    text: `${localStamp(group.time).slice(5)} · ${group.agent} · ${toolDisplayName(group.tool)} · ${group.path || "—"}`,
+    text: `${localStamp(group.time).slice(5)} · ${group.agent}`,
+    attr: { title: `${group.path || "—"} · ${toolDisplayName(group.tool)}` },
   });
+  head.createSpan({ cls: "sd-timeline-name", text: name, attr: { title: group.path || "—" } });
   head.createSpan({ cls: "sd-timeline-summary", text: groupTitle(group) });
   head.createSpan({ cls: "sd-timeline-count", text: tf("{n} 步", { n: group.events.length }) });
 
@@ -175,7 +181,7 @@ function timelineGroupRow(
     const row = steps.createDiv({ cls: "sd-timeline-step" });
     row.createSpan({
       cls: `sd-audit-badge${event.status === "stale" ? " is-stale" : ""}`,
-      text: timelineBadge(event),
+      text: t(timelineActionKey(event)),
     });
     row.createSpan({ cls: "sd-timeline-step-title", text: stepTitle(event) });
     row.createSpan({
@@ -267,27 +273,17 @@ function openSnapshotDiff(view: DashboardView, event: ChangeTimelineEvent): void
   }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
 }
 
+/** 单条行内只留「动作 · 时间 · 文件名」：全路径、Agent、工具与哈希移入悬停（timelineCells）。 */
 function timelineRow(parent: HTMLElement, event: ChangeTimelineEvent): HTMLElement {
+  const cells = timelineCells(event);
   const row = parent.createDiv({ cls: "sd-feed-row sd-timeline-row" });
   row.createSpan({
     cls: `sd-audit-badge${event.status === "stale" ? " is-stale" : ""}`,
-    text: timelineBadge(event),
+    text: t(cells.actionKey),
   });
-  const meta = row.createSpan({
-    text: `${localStamp(event.time).slice(5)} · ${event.agent} · ${toolDisplayName(event.tool)} · ${event.path || "—"}`,
-  });
-  meta.setAttribute(
-    "title",
-    `${event.title}${event.hash ? ` · sha256:${event.hash.slice(0, 12)}` : ""}${event.snapshotId ? ` · snapshot:${event.snapshotId}` : ""}`
-  );
+  row.createSpan({ cls: "sd-timeline-time", text: localStamp(event.time).slice(5) });
+  row.createSpan({ cls: "sd-timeline-name", text: cells.name, attr: { title: cells.title } });
   return row;
-}
-
-function timelineBadge(event: ChangeTimelineEvent): string {
-  if (event.kind === "decision") return event.decision === "kept" ? t("保留") : t("回退");
-  if (event.kind === "snapshot") return t("快照");
-  if (event.kind === "pending") return event.status === "stale" ? t("已失效") : t("待审");
-  return t("调用");
 }
 
 function groupBadge(group: TimelineGroup): string {

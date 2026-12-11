@@ -31,6 +31,7 @@ import {
 } from "./store-sanitize";
 import { redactSecrets } from "../agent/security";
 import { allocateReviewKey, migrateReviewKeys } from "../features/review-keys";
+import { archiveFilePath, clampRetention, partitionByMonth, toJsonl } from "../features/audit-archive";
 import { dateKey } from "../utils/dates";
 import { contentHash } from "../utils/hash";
 import { ensureFolder, normalizeFolder, vaultGetFullPath } from "../utils/vault";
@@ -675,9 +676,50 @@ export class Store {
     return day;
   }
 
+  /** 审批决定保留上限（审计权威记录，独立于可调的调用流水上限）。 */
+  private static readonly DECISIONS_CAP = 500;
+
+  /**
+   * 被保留上限挤出的审计记录先归档到库内 JSONL（按月分文件），再从 data.json 清理：
+   * 「时间线只留最近 N 条」不再等于「审计链断在 N 条前」。归档失败只记诊断，
+   * 不阻塞淘汰本身；快照只归档索引元数据，不含笔记正文。
+   */
+  private archivePruned(
+    kind: "tool-calls" | "decisions" | "snapshots" | "memos",
+    records: readonly unknown[]
+  ): void {
+    if (!this.data.settings.auditAutoArchive || records.length === 0) return;
+    void (async () => {
+      const vault = this.plugin.app?.vault;
+      const adapter = vault?.adapter as
+        | {
+            write?: (path: string, data: string) => Promise<void>;
+            read?: (path: string) => Promise<string>;
+            append?: (path: string, data: string) => Promise<void>;
+          }
+        | undefined;
+      // adapter 连 write 都没有（测试桩/异常环境）时放弃归档：淘汰照常，不丢数据之外的东西。
+      if (!vault || typeof adapter?.write !== "function") return;
+      const folder = normalizeFolder(this.data.settings.archiveFolder);
+      if (folder) await ensureFolder(vault, folder);
+      for (const [month, items] of partitionByMonth(records as Array<{ time?: string }>)) {
+        const path = archiveFilePath(folder, kind, month);
+        const text = toJsonl(items);
+        if (!text) continue;
+        if (typeof adapter.append === "function") {
+          await adapter.append(path, text);
+        } else {
+          const previous = await adapter.read?.(path).catch(() => "");
+          await adapter.write(path, `${previous ?? ""}${text}`);
+        }
+      }
+    })().catch((error) => logError(this, "审计归档写入失败", error));
+  }
+
   addMemo(memo: MemoRecord): void {
     this.data.memos.unshift(memo);
-    if (this.data.memos.length > 2000) this.data.memos.length = 2000;
+    const cap = clampRetention(this.data.settings.retentionMemos, 2000);
+    if (this.data.memos.length > cap) this.archivePruned("memos", this.data.memos.splice(cap));
     this.scheduleSave();
   }
 
@@ -697,7 +739,10 @@ export class Store {
     // 审查键在录入时一次定死：同毫秒同路径的后续调用拿 #n，避免两条调用共用结案状态。
     if (!record.reviewKey) record.reviewKey = allocateReviewKey(record, this.data.toolCalls);
     this.data.toolCalls.unshift(record);
-    if (this.data.toolCalls.length > 500) this.data.toolCalls.length = 500;
+    const callCap = clampRetention(this.data.settings.retentionCalls, 500);
+    if (this.data.toolCalls.length > callCap) {
+      this.archivePruned("tool-calls", this.data.toolCalls.splice(callCap));
+    }
     if (countUsage) recordAgentUsage(this.data.agentUsage, record.agent, record.time, record.tool);
     this.scheduleSave(2000);
     return record;
@@ -778,7 +823,9 @@ export class Store {
       ...(record.snapshotId ? { snapshotId: record.snapshotId } : {}),
       ...(record.previewTruncated ? { previewTruncated: true } : {}),
     });
-    if (this.data.writeDecisions.length > 500) this.data.writeDecisions.length = 500;
+    if (this.data.writeDecisions.length > Store.DECISIONS_CAP) {
+      this.archivePruned("decisions", this.data.writeDecisions.splice(Store.DECISIONS_CAP));
+    }
     this.scheduleSave();
   }
 
@@ -922,7 +969,8 @@ export class Store {
 
   addSnapshot(record: SnapshotRecord): void {
     this.data.snapshots.unshift(record);
-    if (this.data.snapshots.length > 200) this.data.snapshots.length = 200;
+    const cap = clampRetention(this.data.settings.retentionSnapshots, 200);
+    if (this.data.snapshots.length > cap) this.archivePruned("snapshots", this.data.snapshots.splice(cap));
     this.scheduleSave(2000);
   }
 

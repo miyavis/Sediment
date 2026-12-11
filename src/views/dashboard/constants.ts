@@ -3,10 +3,11 @@
 export type TabKey = "today" | "insights" | "agent";
 export type RangeKey = "7d" | "30d" | "90d" | "ytd" | "1y";
 
+/** 页签顺序审计优先：打开看板的第一目标是「连接 Agent → 处理待审」，统计在后。 */
 export const TABS: Array<[TabKey, string]> = [
+  ["agent", "审核"],
   ["today", "今日"],
   ["insights", "知识地层"],
-  ["agent", "审核"],
 ];
 
 export const RANGE_OPTIONS: Array<[RangeKey, string]> = [

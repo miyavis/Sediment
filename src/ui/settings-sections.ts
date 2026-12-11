@@ -55,7 +55,16 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     id: "backup",
     title: "数据备份",
-    keys: ["backupEnabled", "backupFolder", "backupKeep"],
+    keys: [
+      "backupEnabled",
+      "backupFolder",
+      "backupKeep",
+      "auditAutoArchive",
+      "retentionCalls",
+      "retentionSnapshots",
+      "retentionMemos",
+      "archiveFolder",
+    ],
   },
   {
     id: "stats",
@@ -107,4 +116,5 @@ export const ADVANCED_SETTING_KEYS: ReadonlySet<string> = new Set([
   "work-log-folder",
   "knowledge-categories",
   "denied-tags",
+  "archive-folder",
 ]);

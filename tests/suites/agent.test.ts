@@ -237,7 +237,8 @@ test("H6：snapshotTasks 写当天日记前过 patch 门禁", async () => {
 
 test("H6：revertAgentChange 恢复前按快照路径过 overwrite 门禁", async () => {
   const snapshots = [{ id: "s1", path: "私有/a.md", time: "2026-11-20T00:00:00Z", tool: "t", agent: "a" }];
-  const { api } = fakeAgentPlugin({ deniedFolders: "私有" }, { data: { snapshots } });
+  // 本组测黑名单与覆盖开关的顺序：允许覆盖时黑名单先拒绝；关闭覆盖时操作门禁先拒绝。
+  const { api } = fakeAgentPlugin({ deniedFolders: "私有", agentAllowOverwrite: true }, { data: { snapshots } });
   await assert.rejects(api.revertAgentChange("s1"), (error) => {
     const e = asApiError(error);
     return e.code === "FORBIDDEN" && e.status === 403;
@@ -521,7 +522,8 @@ test("写路径：目标文件带禁止标签时 assertPathAllowed 拒绝（A3�
   const file = new (TFile as unknown as new (path: string) => TFile)("笔记/secret.md");
   const plugin = {
     store: {
-      settings: { ...DEFAULT_SETTINGS, deniedTags: "secret", agentAccessMode: "allow-all" },
+      // 显式开启覆盖：本组验证的是禁访标签门禁，而不是覆盖默认值。
+      settings: { ...DEFAULT_SETTINGS, deniedTags: "secret", agentAccessMode: "allow-all", agentAllowOverwrite: true },
       logDiagnostic: () => {},
     },
     app: {
@@ -578,7 +580,7 @@ test("confirm 档：writeNote 挂起不落盘；采纳落盘、驳回丢弃、�
 });
 
 test("confirm 档：挂起后目标内容被改 → 采纳报 CONTENT_CHANGED，不落盘且保留待审", async () => {
-  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/a.md": "原文\n" });
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm", agentAllowOverwrite: true }, { "notes/a.md": "原文\n" });
   const held = (await ctx.api.writeNote("notes/a.md", "新文", "overwrite")) as HoldResult;
   const id = pendingIdOf(held);
   assert.ok(ctx.pendingWrites[0].beforeHash, "挂起时记录 before 哈希");
@@ -655,7 +657,7 @@ test("confirm 档：claim/completeAgentTask 挂起不直接改标签；addKnowle
 });
 
 test("confirm 档：从 data.json 恢复的挂起写入仍可按原请求重放落盘", async () => {
-  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { "notes/x.md": "旧内容\n" });
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm", agentAllowOverwrite: true }, { "notes/x.md": "旧内容\n" });
   // 模拟重启后从 data.json 载入的待审项（内容与哈希已冻结）。
   ctx.pendingWrites.push({
     id: "pw-restored", time: new Date().toISOString(), tool: "write_note", agent: "qoder",

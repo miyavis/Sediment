@@ -4,7 +4,7 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v1.6.2-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.3-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
 > **本地可控的 AI 写入审计层 —— 让 Agent 写进你知识库的每一笔都可审批、可回滚、可追溯。**
 
@@ -54,10 +54,10 @@ Sediment 不打算做聊天客户端或搜索引擎。它是你现有 Agent 之�
 - **带真实 diff 的待审写入** —— 预览、采纳或驳回；快照让每次采纳都有回滚点
 - **变更时间线** —— 调用、挂起、决定、快照合并成一条可检索事件流，按 Agent 与路径过滤
 - **审计包导出** —— JSON / CSV，路径默认以短哈希代替，需要时再显式开启完整路径
-- **14 个 MCP 工具** —— 上下文、检索、笔记、速记、沉淀、任务、变更记录，以及新增的只读 `get_change_timeline`
+- **15 个 MCP 工具** —— 上下文、检索、笔记、速记、沉淀、任务、变更记录，以及审计查询（`get_change_timeline`、`get_pending_status`）
 - **按客户端调用状态** —— 累计、近 24 小时、近 7 天、最近调用与工具；5 分钟内有调用显示活跃徽章
 
-![今日视图与本地 API / 按客户端调用状态](assets/today-connection-status.png)
+![今日视图：快速速记、每日统计、Agent 动态与首次使用提示](assets/today-view.png)
 
 配套视图是为了解释和喂养审计链路而存在：写作统计、热力图、贡献趋势、知识地层、速记、周复盘、待办与健康度。专注时长采集放在「知识地层」页，作为「人写 vs AI 写」分层的人类时间数据源，默认开启、可在设置关闭。海报导出与多画风是实验性功能，默认关闭。
 
@@ -65,7 +65,7 @@ Sediment 不打算做聊天客户端或搜索引擎。它是你现有 Agent 之�
 
 ## 快速开始
 
-1. **安装** —— BRAT：把 `miyavis/Sediment` 加为 beta 插件。手动：从 [Releases](https://github.com/miyavis/Sediment/releases) 下载 `main.js`、`manifest.json`、`styles.css` 放入 `<vault>/.obsidian/plugins/sediment/`。
+1. **安装** —— Obsidian 社区插件市场：搜索「Sediment」直接安装。BRAT：把 `miyavis/Sediment` 加为 beta 插件可提前体验预发布版本。手动：从 [Releases](https://github.com/miyavis/Sediment/releases) 下载 `main.js`、`manifest.json`、`styles.css` 放入 `<vault>/.obsidian/plugins/sediment/`。
 2. **工作模式设为「确认后写入」**，并打开「修改前快照」，让采纳后的每次写入都有回滚点。设置页默认是「简洁」模式，只显示审计核心项；切到「全部设置」可查看权重、检索增强与实验性选项。
 3. **接入 Agent** —— 启用本地 Agent API，保留生成的令牌，然后用「一键配置智能体客户端」或复制 [`examples/`](./examples/) 中的片段。
 4. **发起一次写入** —— Agent 得到 `pending: true`；你在工坊审查；结果出现在时间线。
@@ -93,7 +93,7 @@ mcp-server/index.mjs
 127.0.0.1:27123
 ```
 
-公开 MCP 接口共 14 个任务型工具（`AGENT_API_VERSION = 1`；只读新增不改变它）：
+公开 MCP 接口共 15 个任务型工具（`AGENT_API_VERSION = 1`；只读新增不改变它）：
 
 - 上下文：`get_daily_context`、`get_active_context`
 - 检索与读取：`search_notes`、`list_notes`、`read_note`
@@ -101,7 +101,7 @@ mcp-server/index.mjs
 - 沉淀：`add_memo`、`add_knowledge`、`record_work_log`
 - 任务：`manage_tasks`
 - 变更：`manage_changes`
-- 审计：`get_change_timeline`
+- 审计：`get_change_timeline`、`get_pending_status`
 - 只读工作区状态：`get_workspace_state`
 
 参见 [`examples/SECURE-AGENT-SETUP.md`](./examples/SECURE-AGENT-SETUP.md)、`examples/claude-code/` 的 skill，以及 `examples/` 下的 OpenCode / Cursor 片段。**建议**：把 [`examples/AGENTS.md`](./examples/AGENTS.md) 复制成库根目录的 `AGENTS.md`。编码 Agent（Codex、Claude Code、Cursor 等）会自动读取，从而一律走 MCP 写入、confirm 档等待人工审批、不把令牌写进笔记，而不是用文件系统直接改库。
@@ -113,7 +113,7 @@ mcp-server/index.mjs
 ## 数据与恢复
 
 - 主数据：`.obsidian/plugins/sediment/data.json`；备份与审计导出均为本地
-- 默认目录位于库内 `Sediment/` 下：`daily`、`reviews`、`agent-logs`、`knowledge`、`backups`
+- 默认目录位于库内 `Sediment/` 下：`daily`、`reviews`、`agent-logs`、`knowledge`、`backups`、`archives`（审计归档，按月 JSONL）
 - 「旧版目录迁移」会逐文件移动并保留 Obsidian 链接
 - 未知数据版本或结构损坏：暂停写入并保留恢复副本
 - 卸载插件不会删除普通目录、日记或备份
@@ -155,7 +155,7 @@ mcp-server/          MCP stdio 桥接
 
 - 桌面专用（`isDesktopOnly`）：客户端配置、快照与卸载依赖 Node 文件系统
 - 语义检索默认本地 TF-IDF；可选本机 Ollama embedding 仅回环，失败自动回退
-- 时间线受保留上限约束（调用流水 500 条、快照 200 条）；需长期留存请定期导出
+- 时间线受保留上限约束（调用流水默认 500 条、快照 200 条，可在设置调整；被清理的记录默认先自动归档到库内 JSONL，需长期留存也可定期导出）
 - 审批加固是工作流辅助，不是密码学保证；请把库放在可信环境
 
 ## 更新记录与许可

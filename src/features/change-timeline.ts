@@ -272,3 +272,35 @@ export function groupChangeTimeline(events: ChangeTimelineEvent[]): TimelineGrou
 
   return result.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
 }
+
+/** 时间线行内的动作词（未翻译源串，渲染层走 t()）：审计口径的单一事实源。 */
+export function timelineActionKey(event: ChangeTimelineEvent): string {
+  if (event.kind === "decision") return event.decision === "kept" ? "保留" : "回退";
+  if (event.kind === "snapshot") return "快照";
+  if (event.kind === "pending") return event.status === "stale" ? "已失效" : "待审";
+  return "调用";
+}
+
+/** 时间线行内三元组：动作词、文件名与悬停全文（全路径 · agent · 工具 · 哈希/快照）。
+ *  行内只留「时间 + 动作 + 文件名」，其余细节收到 hover，长路径不再撑爆行宽。 */
+export interface TimelineRowCells {
+  actionKey: string;
+  /** 路径末段；无路径时为 — */
+  name: string;
+  /** 悬停标题：全路径 · @agent · tool · 哈希/快照 */
+  title: string;
+}
+
+export function timelineCells(event: ChangeTimelineEvent): TimelineRowCells {
+  const name = event.path ? (event.path.split("/").pop() || event.path) : "—";
+  const title = [
+    event.path || "—",
+    `@${event.agent}`,
+    event.tool,
+    event.hash ? `sha256:${event.hash.slice(0, 12)}` : undefined,
+    event.snapshotId ? `snapshot:${event.snapshotId}` : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return { actionKey: timelineActionKey(event), name, title };
+}

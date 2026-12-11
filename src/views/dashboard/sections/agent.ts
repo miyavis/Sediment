@@ -10,7 +10,9 @@ import { localStamp } from "../../../utils/dates";
 import { t, tf } from "../../../i18n";
 import { pendingChangeRows, reviewedChangeRows, toolDisplayName } from "../review-queue";
 import { isAgentTodoMemo } from "../../../features/memo";
+import { shouldShowOnboarding } from "../onboarding";
 import type { DashboardView } from "../../dashboard-view";
+import { renderOnboarding } from "./today";
 import { agentLabel, agentEmptyHint, auditEmptyCard, resolveChangeSnapshot } from "./agent-common";
 import { renderDrafts } from "./agent-drafts";
 import { renderPendingWrites, renderUnregisteredSources } from "./agent-pending";
@@ -24,6 +26,10 @@ export { renderChangeTimeline, renderWorkLogs } from "./agent-timeline";
 export function renderAgentHub(view: DashboardView, root: HTMLElement): void {
   const body = root.createDiv({ cls: "sd-body" });
   const data = view.plugin.store.data;
+  // 首跑引导在审核页同样可见：默认页签是审核，接入三步（API/客户端/规则）在这里完成。
+  if (shouldShowOnboarding(data, view.plugin.store.settings.onboardingDismissed)) {
+    renderOnboarding(view, body);
+  }
   const drafts = view.agentScan().drafts.length;
   const pending = data.pendingWrites?.length ?? 0;
   const changes = pendingChangeRows(

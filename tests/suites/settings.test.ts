@@ -39,6 +39,7 @@ test("SIMPLE_SECTION_IDS：简洁模式必须包含基础与备份，排除统�
 
 test("ADVANCED_SETTING_KEYS：高级项按稳定 key 标记，不依赖会随语言变化的显示名", () => {
   assert.deepEqual([...ADVANCED_SETTING_KEYS].sort(), [
+    "archive-folder",
     "denied-tags",
     "knowledge-categories",
     "work-log-folder",

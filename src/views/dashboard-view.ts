@@ -66,7 +66,8 @@ export function buildArtStyleMenu(plugin: SedimentPlugin, onApplied?: () => void
 let dashboardPanelSeq = 0;
 
 export class DashboardView extends ItemView {
-  tab: TabKey = "today";
+  /** 默认落在审核页：这是审计层产品的主角（待审队列 + 连接状态 + 变更记录），统计后置。 */
+  tab: TabKey = "agent";
   metric: MetricKey = "contribution";
   range: RangeKey = "1y";
   trendTab: "writing" | "changes" | "time" | "source" = "writing";
@@ -127,8 +128,8 @@ export class DashboardView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
-    // 有待审写入时首屏直达审计页：打开看板的第一目标是处理审批，而不是先看写作统计。
-    if ((this.plugin.store.data.pendingWrites ?? []).length > 0) this.tab = "agent";
+    // 防御性回退：插件 isDesktopOnly，但万一移动端容器运行，审核页签被隐藏时不落空页。
+    if (Platform.isMobile && this.tab === "agent") this.tab = "today";
     this.render();
     // 元数据/文件变化时失效扫描缓存：徽章与工坊卡片仍在下次渲染拿到最新草稿。
     const invalidateScan = (): void => {
