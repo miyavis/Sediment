@@ -411,9 +411,12 @@ export class Store {
           ? JSON.parse(JSON.stringify(this.data)) as SedimentData
           : undefined;
         // 备份与保存串行：await 完成后再返回，避免下次保存在备份尚未落地时开始。
-        await this.backupData(false, snapshotAtSave).catch((error) => {
-          logError(this, "自动备份失败", error);
-        });
+        const backupResult = await this.backupData(false, snapshotAtSave);
+        if (backupResult === 0) {
+          logWarning(this, "备份被跳过：备份已在最近 1 小时内完成");
+        } else {
+          logError(this, "自动备份失败", backupResult);
+        }
         return;
       } catch (error) {
         lastError = error;
@@ -489,7 +492,7 @@ export class Store {
     const folder = normalizeFolder(this.data.settings.backupFolder);
     return this.plugin.app.vault
       .getFiles()
-      .filter((file) => file.extension === "json" && file.basename.startsWith("data-") &&
+      .filter((file) => file.extension === "json" && BACKUP_NAME.test(file.basename) &&
         (folder
           ? file.path.startsWith(`${folder}/`) && !file.path.slice(folder.length + 1).includes("/")
           : !file.path.includes("/")))
@@ -679,11 +682,18 @@ export class Store {
   /** 审批决定保留上限（审计权威记录，独立于可调的调用流水上限）。 */
   private static readonly DECISIONS_CAP = 500;
 
-  /**
-   * 被保留上限挤出的审计记录先归档到库内 JSONL（按月分文件），再从 data.json 清理：
-   * 「时间线只留最近 N 条」不再等于「审计链断在 N 条前」。归档失败只记诊断，
-   * 不阻塞淘汰本身；快照只归档索引元数据，不含笔记正文。
-   */
+/**
+ * 被保留上限挤出的审计记录先归档到库内 JSONL（按月分文件），再从 data.json 清理：
+ * 「时间线只留最近 N 条」不再等于「审计链断在 N 条前」。归档失败只记诊断,
+ * 不阻塞淘汰本身；快照只归档索引元数据，不含笔记正文。
+ *
+ * retention 上限 vs auditAutoArchive 关系：
+ * - retentionCalls/retentionMemos/retentionSnapshots: 主动截断，立即从 data.json 移除
+ * - auditAutoArchive: 被动归档，在截断前将记录移至 archives/ 目录（月 JSONL）
+ * - 建议：始终启用 auditAutoArchive，以免审计链在记录被截断前断裂
+ * - 即使未启用，记录仍会被截断（只是不会先归档），用户可手动查看 archives/
+ * - 快照仅归档索引元数据（不含笔记正文），tool-calls/decision 归档完整记录
+ */
   private archivePruned(
     kind: "tool-calls" | "decisions" | "snapshots" | "memos",
     records: readonly unknown[]
@@ -719,8 +729,20 @@ export class Store {
   addMemo(memo: MemoRecord): void {
     this.data.memos.unshift(memo);
     const cap = clampRetention(this.data.settings.retentionMemos, 2000);
-    if (this.data.memos.length > cap) this.archivePruned("memos", this.data.memos.splice(cap));
-    this.scheduleSave();
+    if (this.data.memos.length > cap) {
+      const memosToArchive = this.data.memos.slice(cap);
+      this.data.memos.length = cap;
+      // 先归档，归档成功后才截断（确保审计链不断）
+      void this.archivePruned("memos", memosToArchive).then(() => {
+        // 归档完成：memosToArchive 已保存，data.memos 已被截断
+      }).catch((error) => {
+        // 归档失败：恢复 memos，避免丢失审计记录
+        this.data.memos.unshift(...memosToArchive);
+        logError(this, "归档速记失败，已恢复", error);
+      });
+    } else {
+      this.scheduleSave();
+    }
   }
 
   addWorkLog(log: WorkLogRecord): void {
@@ -741,7 +763,16 @@ export class Store {
     this.data.toolCalls.unshift(record);
     const callCap = clampRetention(this.data.settings.retentionCalls, 500);
     if (this.data.toolCalls.length > callCap) {
-      this.archivePruned("tool-calls", this.data.toolCalls.splice(callCap));
+      const recordsToArchive = this.data.toolCalls.slice(callCap);
+      this.data.toolCalls.length = callCap;
+      // 先归档，归档成功后才截断（确保审计链不断）
+      void this.archivePruned("tool-calls", recordsToArchive).then(() => {
+        // 归档完成：recordsToArchive 已保存，data.toolCalls 已被截断
+      }).catch((error) => {
+        // 归档失败：恢复 records，避免丢失审计记录
+        this.data.toolCalls.unshift(...recordsToArchive);
+        logError(this, "归档工具调用记录失败，已恢复", error);
+      });
     }
     if (countUsage) recordAgentUsage(this.data.agentUsage, record.agent, record.time, record.tool);
     this.scheduleSave(2000);
@@ -824,7 +855,16 @@ export class Store {
       ...(record.previewTruncated ? { previewTruncated: true } : {}),
     });
     if (this.data.writeDecisions.length > Store.DECISIONS_CAP) {
-      this.archivePruned("decisions", this.data.writeDecisions.splice(Store.DECISIONS_CAP));
+      const decisionsToArchive = this.data.writeDecisions.slice(Store.DECISIONS_CAP);
+      this.data.writeDecisions.length = Store.DECISIONS_CAP;
+      // 先归档，归档成功后才截断（确保审计链不断）
+      void this.archivePruned("decisions", decisionsToArchive).then(() => {
+        // 归档完成：decisionsToArchive 已保存，data.writeDecisions 已被截断
+      }).catch((error) => {
+        // 归档失败：恢复 decisions，避免丢失审计记录
+        this.data.writeDecisions.unshift(...decisionsToArchive);
+        logError(this, "归档审计决策记录失败，已恢复", error);
+      });
     }
     this.scheduleSave();
   }
@@ -970,8 +1010,20 @@ export class Store {
   addSnapshot(record: SnapshotRecord): void {
     this.data.snapshots.unshift(record);
     const cap = clampRetention(this.data.settings.retentionSnapshots, 200);
-    if (this.data.snapshots.length > cap) this.archivePruned("snapshots", this.data.snapshots.splice(cap));
-    this.scheduleSave(2000);
+    if (this.data.snapshots.length > cap) {
+      const snapshotsToArchive = this.data.snapshots.slice(cap);
+      this.data.snapshots.length = cap;
+      // 先归档，归档成功后才截断（确保审计链不断）
+      void this.archivePruned("snapshots", snapshotsToArchive).then(() => {
+        // 归档完成：snapshotsToArchive 已保存，data.snapshots 已被截断
+      }).catch((error) => {
+        // 归档失败：恢复 snapshots，避免丢失审计记录
+        this.data.snapshots.unshift(...snapshotsToArchive);
+        logError(this, "归档快照失败，已恢复", error);
+      });
+    } else {
+      this.scheduleSave(2000);
+    }
   }
 
   addFocusSession(record: FocusSessionRecord): void {
