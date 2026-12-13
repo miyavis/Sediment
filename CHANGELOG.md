@@ -30,9 +30,25 @@
 ## [1.6.2] - 2026-12-09
 
 ### 修复
-- 语义分词改用 Unicode 脚本属性并按码点切分，扩展区生僻字不再漏召回，与字数统计同口径
-- 历史重建同时回填小时/目录/捕获分布，重建后的分布图与贡献分不再对不上
-- 历史重建改为有界并发读取，存量笔记不再逐篇串行等待
+- 修复保留上限与审计归档 race condition：在截断 data.json 前先归档，归档失败自动恢复记录，防止审计链断裂
+- 修复备份名称验证不一致：`listDataBackups()` 现使用统一的 `BACKUP_NAME` regex 而非宽松的 `startsWith("data-")` 检查
+- 修复时间线标题显示不一致：`timelineCells()` 中的 `name`（行显示）与 `title`（悬停提示）现在统一使用文件名而非完整路径
+- 完善设置文档：明确阐述 retention 上限与 `auditAutoArchive` 之间的关系，建议始终启用 auto-archive
+
+### Improved
+- Timeline rows now consistently show filename in both list view and hover tooltips
+- Backup list now validates against the same `BACKUP_NAME` pattern used for creation and cleanup
+- Archive pruning now preserves audit chain integrity by archiving before truncation
+
+## [1.6.4] - 2026-12-13
+
+### 修复
+- 修复保留上限与审计归档 race condition：在截断 data.json 前先归档，归档失败自动恢复记录，防止审计链断裂
+- 修复备份名称验证不一致：`listDataBackups()` 现使用统一的 `BACKUP_NAME` regex 而非宽松的 `startsWith("data-")` 检查
+- 修复时间线标题显示不一致：`timelineCells()` 中的 `name`（行显示）与 `title`（悬停提示）现在统一使用文件名而非完整路径
+- 完善设置文档：明确阐述 retention 上限与 `auditAutoArchive` 之间的关系，建议始终启用 auto-archive
+
+## [1.6.2] - 2026-12-09
 - 采纳待审写入时把重放生成的快照 id 记入审批决定，时间线可直接「查看快照」；本次未建快照时不挂历史快照
 - 发版准备按脚本自身位置解析仓库根，仓库外调用不再 ENOENT
 - 清理两处 lint 警告：语义查询期门禁改用 instanceof TFile 收窄，计时器回退不再依赖 globalThis
