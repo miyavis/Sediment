@@ -2,6 +2,17 @@
 
 本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
 
+## [1.6.4] - 2026-12-13
+
+### 修复
+- 修复保留上限与审计归档的竞态：在截断 data.json 前先归档，归档失败自动恢复记录，防止审计链断裂
+- 修复备份名称验证不一致：`listDataBackups()` 改用统一的 `BACKUP_NAME` 正则，而非宽松的 `startsWith("data-")` 检查
+- 变更时间线悬停提示显示完整路径：此前 `timelineCells()` 的悬停文字误用文件名，现与行内文件名口径一致但保留全路径可查
+- 修复 CI 构建失败：`archivePruned` 改为返回 Promise 以便调用方在归档失败时恢复数据、`logWarning` 补齐定义、A4 测试改用隔离断言避免跨实例异步保存污染
+
+### 文档
+- 完善设置说明：明确 retention 上限与 `auditAutoArchive` 的关系，建议始终启用自动归档
+
 ## [1.6.3] - 2026-12-11
 
 ### 新增
@@ -30,25 +41,6 @@
 ## [1.6.2] - 2026-12-09
 
 ### 修复
-- 修复保留上限与审计归档 race condition：在截断 data.json 前先归档，归档失败自动恢复记录，防止审计链断裂
-- 修复备份名称验证不一致：`listDataBackups()` 现使用统一的 `BACKUP_NAME` regex 而非宽松的 `startsWith("data-")` 检查
-- 修复时间线标题显示不一致：`timelineCells()` 中的 `name`（行显示）与 `title`（悬停提示）现在统一使用文件名而非完整路径
-- 完善设置文档：明确阐述 retention 上限与 `auditAutoArchive` 之间的关系，建议始终启用 auto-archive
-
-### Improved
-- Timeline rows now consistently show filename in both list view and hover tooltips
-- Backup list now validates against the same `BACKUP_NAME` pattern used for creation and cleanup
-- Archive pruning now preserves audit chain integrity by archiving before truncation
-
-## [1.6.4] - 2026-12-13
-
-### 修复
-- 修复保留上限与审计归档 race condition：在截断 data.json 前先归档，归档失败自动恢复记录，防止审计链断裂
-- 修复备份名称验证不一致：`listDataBackups()` 现使用统一的 `BACKUP_NAME` regex 而非宽松的 `startsWith("data-")` 检查
-- 修复时间线标题显示不一致：`timelineCells()` 中的 `name`（行显示）与 `title`（悬停提示）现在统一使用文件名而非完整路径
-- 完善设置文档：明确阐述 retention 上限与 `auditAutoArchive` 之间的关系，建议始终启用 auto-archive
-
-## [1.6.2] - 2026-12-09
 - 采纳待审写入时把重放生成的快照 id 记入审批决定，时间线可直接「查看快照」；本次未建快照时不挂历史快照
 - 发版准备按脚本自身位置解析仓库根，仓库外调用不再 ENOENT
 - 清理两处 lint 警告：语义查询期门禁改用 instanceof TFile 收窄，计时器回退不再依赖 globalThis
