@@ -294,7 +294,7 @@ export interface TimelineRowCells {
 export function timelineCells(event: ChangeTimelineEvent): TimelineRowCells {
   const name = event.path ? event.path.split("/").pop()! : "—";
   const title = [
-    name,
+    event.path || name,
     `@${event.agent}`,
     event.tool,
     event.hash ? `sha256:${event.hash.slice(0, 12)}` : undefined,

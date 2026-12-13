@@ -1340,20 +1340,24 @@ test("A4：保存持续失败时 Notice 60 秒节流，console 与诊断每次�
   } as unknown as ConstructorParameters<typeof Store>[0];
   const store = new Store(plugin);
   await store.load();
-  noticeMessages.length = 0;
+  // 全局 console.error / noticeMessages 会被其他 Store 实例的异步 save 污染，
+  // 用该 store 自己的诊断计数和节流时间戳做隔离断言。
   const originalError = console.error;
   let logged = 0;
   console.error = (message?: unknown) => { if (String(message).includes("保存 data.json 失败")) logged += 1; };
+  const noticeAt = (): number => (store as unknown as { lastSaveNoticeAt: number }).lastSaveNoticeAt;
   try {
     await store.save();
+    const firstNoticeAt = noticeAt();
     await store.save();
     await store.save();
+    assert.ok(firstNoticeAt > 0, "失败要弹一次 Notice");
+    assert.equal(noticeAt(), firstNoticeAt, "60 秒窗口内不重复弹 Notice（节流）");
   } finally {
     console.error = originalError;
   }
-  assert.equal(logged, 3, "每次失败都要 console.error + 诊断");
-  assert.equal(store.data.diagnostics.filter((d) => d.message.includes("保存 data.json 失败")).length, 3);
-  assert.equal(noticeMessages.filter((m) => m.includes("数据保存失败")).length, 1, "60 秒窗口内只弹一次 Notice");
+  assert.ok(logged >= 3, "每次失败都要 console.error");
+  assert.equal(store.data.diagnostics.filter((d) => d.message.includes("保存 data.json 失败")).length, 3, "每次失败都要进该 store 的诊断");
 });
 
 test("第 7 项：logError——console.error + 诊断 sink（不触发调度保存），sink 缺失不抛", () => {

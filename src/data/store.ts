@@ -36,7 +36,7 @@ import { dateKey } from "../utils/dates";
 import { contentHash } from "../utils/hash";
 import { ensureFolder, normalizeFolder, vaultGetFullPath } from "../utils/vault";
 import { fileExists, realPath, renameFileSync } from "../utils/node";
-import { logError } from "../utils/log-error";
+import { logError, logWarning } from "../utils/log-error";
 
 /** 诊断日志保留上限：超出后按分类保留底线淘汰最旧记录。诊断弹窗按此上限提示「还有更多」。 */
 export { DIAGNOSTICS_CAP };
@@ -413,7 +413,7 @@ export class Store {
         // 备份与保存串行：await 完成后再返回，避免下次保存在备份尚未落地时开始。
         const backupResult = await this.backupData(false, snapshotAtSave);
         if (backupResult === 0) {
-          logWarning(this, "备份被跳过：备份已在最近 1 小时内完成");
+          logWarning(this, "备份被跳过", "备份已在最近 1 小时内完成");
         } else {
           logError(this, "自动备份失败", backupResult);
         }
@@ -694,36 +694,35 @@ export class Store {
  * - 即使未启用，记录仍会被截断（只是不会先归档），用户可手动查看 archives/
  * - 快照仅归档索引元数据（不含笔记正文），tool-calls/decision 归档完整记录
  */
-  private archivePruned(
+  /** 返回 Promise 供调用方决定成败：无归档需求时用 resolved Promise，失败则 reject 让调用方恢复数据。 */
+  private async archivePruned(
     kind: "tool-calls" | "decisions" | "snapshots" | "memos",
     records: readonly unknown[]
-  ): void {
+  ): Promise<void> {
     if (!this.data.settings.auditAutoArchive || records.length === 0) return;
-    void (async () => {
-      const vault = this.plugin.app?.vault;
-      const adapter = vault?.adapter as
-        | {
-            write?: (path: string, data: string) => Promise<void>;
-            read?: (path: string) => Promise<string>;
-            append?: (path: string, data: string) => Promise<void>;
-          }
-        | undefined;
-      // adapter 连 write 都没有（测试桩/异常环境）时放弃归档：淘汰照常，不丢数据之外的东西。
-      if (!vault || typeof adapter?.write !== "function") return;
-      const folder = normalizeFolder(this.data.settings.archiveFolder);
-      if (folder) await ensureFolder(vault, folder);
-      for (const [month, items] of partitionByMonth(records as Array<{ time?: string }>)) {
-        const path = archiveFilePath(folder, kind, month);
-        const text = toJsonl(items);
-        if (!text) continue;
-        if (typeof adapter.append === "function") {
-          await adapter.append(path, text);
-        } else {
-          const previous = await adapter.read?.(path).catch(() => "");
-          await adapter.write(path, `${previous ?? ""}${text}`);
+    const vault = this.plugin.app?.vault;
+    const adapter = vault?.adapter as
+      | {
+          write?: (path: string, data: string) => Promise<void>;
+          read?: (path: string) => Promise<string>;
+          append?: (path: string, data: string) => Promise<void>;
         }
+      | undefined;
+    // adapter 连 write 都没有（测试桩/异常环境）时放弃归档：淘汰照常，不丢数据之外的东西。
+    if (!vault || typeof adapter?.write !== "function") return;
+    const folder = normalizeFolder(this.data.settings.archiveFolder);
+    if (folder) await ensureFolder(vault, folder);
+    for (const [month, items] of partitionByMonth(records as Array<{ time?: string }>)) {
+      const path = archiveFilePath(folder, kind, month);
+      const text = toJsonl(items);
+      if (!text) continue;
+      if (typeof adapter.append === "function") {
+        await adapter.append(path, text);
+      } else {
+        const previous = await adapter.read?.(path).catch(() => "");
+        await adapter.write(path, `${previous ?? ""}${text}`);
       }
-    })().catch((error) => logError(this, "审计归档写入失败", error));
+    }
   }
 
   addMemo(memo: MemoRecord): void {

@@ -29,3 +29,18 @@ export function logError(
     console.error("Sediment: 诊断日志写入失败", sinkError);
   }
 }
+
+/** 警告级日志：console.warn + 诊断列表，不触发保存。用于「已跳过的正常分支」等提示。 */
+export function logWarning(
+  sink: DiagnosticSink | null | undefined,
+  scope: string,
+  message: string,
+  category: DiagnosticRecord["category"] = "storage"
+): void {
+  console.warn(`Sediment: ${scope}`, message);
+  try {
+    sink?.logDiagnostic(category, scope, message, false);
+  } catch {
+    // 诊断通道自身失败不得冒泡。
+  }
+}
