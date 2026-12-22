@@ -12,21 +12,21 @@ import { permissionsForWorkMode, validateFolderInput } from "./settings-pure";
 import type { SettingsSectionContext } from "./settings-context";
 
 export interface WorkModeSwitchToggle {
-  key: "agentAllowRead" | "agentAllowCreate" | "agentAllowPatch" | "agentAllowOverwrite";
+  key: "agentAllowRead" | "agentAllowCreate" | "agentAllowPatch";
   permission: keyof WorkModePermissions;
   label: string;
 }
 
 /**
- * 切换工作模式时会被覆写的权限开关：与下方「访问权限」区真实存在的开关一一对应，
+ * 切换工作模式时会被覆写的权限开关：只覆盖读写/新建/局部修改，
  * 既是赋值清单也是确认文案的唯一来源。
- * 「允许删除」在设置页没有开关且恒为关闭，故不列入——文案不得声称会重置它。
+ * 「允许全量覆盖」必须由用户显式开启，切换档位不得改写它；
+ * 「允许删除」在设置页没有开关且恒为关闭，故也不列入。
  */
 export const WORK_MODE_SWITCH_TOGGLES: readonly WorkModeSwitchToggle[] = [
   { key: "agentAllowRead", permission: "read", label: "允许读取" },
   { key: "agentAllowCreate", permission: "create", label: "允许新建" },
   { key: "agentAllowPatch", permission: "patch", label: "允许局部修改" },
-  { key: "agentAllowOverwrite", permission: "overwrite", label: "允许全量覆盖" },
 ];
 
 /** 各档位的真实行为说明：档位名容易误读，说明必须写清落盘与修改边界。 */
@@ -41,11 +41,11 @@ export function workModeDescription(mode: WorkMode): string {
   return t(WORK_MODE_DESCRIPTIONS[mode] ?? WORK_MODE_DESCRIPTIONS.readonly);
 }
 
-/** 切换确认文案：开关清单按 WORK_MODE_SWITCH_TOGGLES 生成，不含没有开关的「允许删除」。 */
+/** 切换确认文案：开关清单按 WORK_MODE_SWITCH_TOGGLES 生成，并说明覆盖开关与删除不由切换改写。 */
 export function workModeSwitchConfirmText(mode: WorkMode): string {
   const switches = WORK_MODE_SWITCH_TOGGLES.map((toggle) => t(toggle.label)).join("、");
   return tf(
-    "切换为「{mode}」将重置 {n} 个权限开关：{switches}（删除始终关闭，没有对应开关）。{desc}是否继续？",
+    "切换为「{mode}」将重置 {n} 个权限开关：{switches}（删除始终关闭，没有对应开关；「允许全量覆盖」需单独设置，不受切换影响）。{desc}是否继续？",
     {
       mode: t(WORK_MODE_LABELS[mode]),
       n: WORK_MODE_SWITCH_TOGGLES.length,
@@ -89,7 +89,7 @@ function renderWorkModeSection(ctx: SettingsSectionContext): void {
             for (const toggle of WORK_MODE_SWITCH_TOGGLES) {
               settings[toggle.key] = permissions[toggle.permission];
             }
-            // 删除没有开关、恒为关闭：仍归一成 false，避免旧数据里残留的 true 继续生效。
+            // 「允许全量覆盖」是显式授权开关，切换档位不碰它；「允许删除」没有开关、恒为关闭。
             settings.agentAllowDelete = permissions.delete;
             save();
             ctx.rerender();
@@ -162,7 +162,7 @@ function renderPermissionSection(ctx: SettingsSectionContext): void {
 
   new Setting(containerEl)
     .setName(t("允许全量覆盖"))
-    .setDesc(t("默认关闭：全量覆盖须显式开启；关闭时 Agent 只能用 patch_note 局部修改。"))
+    .setDesc(t("默认关闭：全量覆盖须显式开启，切换工作模式不会改动此开关；关闭时 Agent 只能用 patch_note 局部修改。"))
     .addToggle((toggle) =>
       toggle.setValue(settings.agentAllowOverwrite).onChange((value) => {
         settings.agentAllowOverwrite = value;
@@ -172,7 +172,7 @@ function renderPermissionSection(ctx: SettingsSectionContext): void {
 
   new Setting(containerEl)
     .setName(t("修改前存快照"))
-    .setDesc(t("覆盖或 Patch 前保存原文，支持变更记录与一键恢复。"))
+    .setDesc(t("覆盖或 Patch 前保存原文，支持变更历史与一键恢复。"))
     .addToggle((toggle) =>
       toggle.setValue(settings.enableAuditSnapshot).onChange((value) => {
         settings.enableAuditSnapshot = value;
@@ -183,7 +183,7 @@ function renderPermissionSection(ctx: SettingsSectionContext): void {
 
 function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
   const { containerEl, settings, save } = ctx;
-  const workLogFolder = new Setting(containerEl)
+  new Setting(containerEl)
     .setName(t("Agent 工作日志目录"))
     .setDesc(t("智能体每次工作的沉淀日志，默认按天写入一个文件。"))
     .addText((text) =>
@@ -201,7 +201,6 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
           save();
         })
     );
-  workLogFolder.settingEl.setAttribute("data-setting-key", "work-log-folder");
 
   new Setting(containerEl)
     .setName(t("知识沉淀目录"))
@@ -222,7 +221,7 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
         })
     );
 
-  const knowledgeCategories = new Setting(containerEl)
+  new Setting(containerEl)
     .setName(t("知识库分类"))
     .setDesc(t("逗号分隔，智能体沉淀笔记时会按分类建子目录。"))
     .addText((text) =>
@@ -241,7 +240,6 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
           ctx.plugin.refreshViews();
         })
     );
-  knowledgeCategories.settingEl.setAttribute("data-setting-key", "knowledge-categories");
 
   new Setting(containerEl)
     .setName(t("Agent 禁止访问的文件夹"))
@@ -262,7 +260,7 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
         })
     );
 
-  const deniedTags = new Setting(containerEl)
+  new Setting(containerEl)
     .setName(t("Agent 禁止访问的标签"))
     .setDesc(t("逗号分隔；带这些标签的笔记对 Agent 不可读写。"))
     .addText((text) =>
@@ -276,5 +274,4 @@ function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
           ctx.plugin.semantic.invalidate();
         })
     );
-  deniedTags.settingEl.setAttribute("data-setting-key", "denied-tags");
 }

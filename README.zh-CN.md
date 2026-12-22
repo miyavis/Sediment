@@ -4,9 +4,9 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v1.6.4-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.5-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
-> **本地可控的 AI 写入审计层 —— 让 Agent 写进你知识库的每一笔都可审批、可回滚、可追溯。**
+> **本地可控的 AI 写入审计层 —— 让 Agent 写进你知识库的每一笔都可审批、可追溯；对已有笔记的修改可回滚。**
 
 **为什么是 Sediment**
 
@@ -31,7 +31,7 @@
 1. **门禁** —— 目录黑名单/白名单与按操作开关，在所有工作模式下都是硬限制。
 2. **挂起** —— 「确认后写入」档冻结请求：原请求、`before`/`after` 预览、`before` 的 SHA-256 哈希；此时未落盘。
 3. **复验** —— 采纳时重读目标；若期间被修改或抢先创建，拒绝采纳（`CONTENT_CHANGED`），堵住「批准 A、落盘 B」的竞态。
-4. **决定** —— 采纳（走同一套受门禁保护的落盘函数）或驳回（清掉挂起调用及其审计行）。
+4. **决定** —— 采纳（走同一套受门禁保护的落盘函数）或驳回（丢弃挂起请求、不落盘，并记录一条 `rejected` 决定；调用行移除，决定保留在审计链中）。
 5. **留痕** —— 快照、带时间戳的审批决定、时间线事件全部存于本地；文件桥提案还会写 `decisions/<id>.json` 供 Agent 轮询。
 
 于是形成一条可检查的链：**MCP 调用 → 待审写入 → 审批 → 快照 → 变更时间线**。
@@ -51,24 +51,24 @@ Sediment 不打算做聊天客户端或搜索引擎。它是你现有 Agent 之�
 
 ## 你会得到什么
 
-- **带真实 diff 的待审写入** —— 预览、采纳或驳回；快照让每次采纳都有回滚点
+- **带真实 diff 的待审写入** —— 预览、采纳或驳回；修改已有笔记时保存快照、可回退，新建类写入没有旧版本，仅可审查结案
 - **变更时间线** —— 调用、挂起、决定、快照合并成一条可检索事件流，按 Agent 与路径过滤
 - **审计包导出** —— JSON / CSV，路径默认以短哈希代替，需要时再显式开启完整路径
-- **15 个 MCP 工具** —— 上下文、检索、笔记、速记、沉淀、任务、变更记录，以及审计查询（`get_change_timeline`、`get_pending_status`）
+- **15 个 MCP 工具** —— 上下文、检索、笔记、速记、沉淀、任务、写入审查，以及审计查询（`get_change_timeline`、`get_pending_status`）
 - **按客户端调用状态** —— 累计、近 24 小时、近 7 天、最近调用与工具；5 分钟内有调用显示活跃徽章
 
 ![今日视图：快速速记、每日统计、Agent 动态与首次使用提示](assets/today-view.png)
 
-配套视图是为了解释和喂养审计链路而存在：写作统计、热力图、贡献趋势、知识地层、速记、周复盘、待办与健康度。专注时长采集放在「知识地层」页，作为「人写 vs AI 写」分层的人类时间数据源，默认开启、可在设置关闭。海报导出与多画风是实验性功能，默认关闭。
+配套视图是审计层的可选扩展，用于解释和喂养审计链路：写作统计、热力图、贡献趋势、知识地层、速记、周复盘、待办与健康度。默认看板落在「审核」页签；这些视图不改变写入审计的边界。专注时长采集放在「知识地层」页，作为「人写 vs AI 写」分层的人类时间数据源，默认开启、可在设置关闭。海报导出与多画风等实验性功能默认关闭，收在「全部设置 → 外观与实验」中。
 
 > 如果 Sediment 对你有用，欢迎给仓库点个 Star，并在 [Discussions](https://github.com/miyavis/Sediment/discussions) 告诉我们下一步该改什么。遇到问题请用 [issue 模板](https://github.com/miyavis/Sediment/issues/new/choose)。
 
 ## 快速开始
 
 1. **安装** —— Obsidian 社区插件市场：搜索「Sediment」直接安装。BRAT：把 `miyavis/Sediment` 加为 beta 插件可提前体验预发布版本。手动：从 [Releases](https://github.com/miyavis/Sediment/releases) 下载 `main.js`、`manifest.json`、`styles.css` 放入 `<vault>/.obsidian/plugins/sediment/`。
-2. **工作模式设为「确认后写入」**，并打开「修改前快照」，让采纳后的每次写入都有回滚点。设置页默认是「简洁」模式，只显示审计核心项；切到「全部设置」可查看权重、检索增强与实验性选项。
+2. **工作模式设为「确认后写入」**，并保持「修改前快照」开启，让修改已有笔记时有回退点。需要全量覆盖已有笔记时再显式开启「允许全量覆盖」——它默认关闭，切换工作模式不会改动它。设置页默认是「简洁」模式，只显示审计核心项；切到「全部设置」可查看外观与实验、统计权重和检索增强。
 3. **接入 Agent** —— 启用本地 Agent API，保留生成的令牌，然后用「一键配置智能体客户端」或复制 [`examples/`](./examples/) 中的片段。
-4. **发起一次写入** —— Agent 得到 `pending: true`；你在工坊审查；结果出现在时间线。
+4. **发起一次写入** —— Agent 得到 `pending: true`；你在看板「审核」页审查；结果出现在变更时间线。
 
 **一键配置支持 14 种客户端**：OpenCode、Qoder（含 CN）、Claude Desktop、Claude Code、Cursor、Cline（CLI + VS Code）、Gemini CLI、Windsurf（含 Next）、OpenAI Codex（TOML）、Hermes Agent（YAML）、VS Code / Copilot。已检测到的优先显示；支持但未安装的客户端收在折叠区，始终能看到完整支持范围。
 
@@ -155,7 +155,7 @@ mcp-server/          MCP stdio 桥接
 
 - 桌面专用（`isDesktopOnly`）：客户端配置、快照与卸载依赖 Node 文件系统
 - 语义检索默认本地 TF-IDF；可选本机 Ollama embedding 仅回环，失败自动回退
-- 时间线受保留上限约束（调用流水默认 500 条、快照 200 条，可在设置调整；被清理的记录默认先自动归档到库内 JSONL，需长期留存也可定期导出）
+- 时间线受保留上限约束（调用流水默认 500 条、快照默认 200 条，可在设置调整；审批决定固定保留 500 条。被清理的记录默认先自动归档到库内 JSONL，需长期留存也可定期导出）
 - 审批加固是工作流辅助，不是密码学保证；请把库放在可信环境
 
 ## 更新记录与许可

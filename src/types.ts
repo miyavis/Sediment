@@ -401,7 +401,7 @@ export const DEFAULT_SETTINGS: SedimentSettings = {
   agentAllowCreate: true,
   agentAllowPatch: true,
   // 最严默认：全量覆盖须显式开启；关闭时 Agent 只能用 patch_note 局部修改。
-  // 工作模式切换仍会按档位档案覆写该开关（confirm/auto 档为开，切换前有确认弹窗）。
+  // 切换工作模式不会改动该开关；它只在 confirm/auto 档且显式开启时生效。
   agentAllowOverwrite: false,
   agentAllowDelete: false,
   enableAuditSnapshot: true,

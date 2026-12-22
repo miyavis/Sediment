@@ -2,6 +2,42 @@
 
 本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
 
+## [1.6.5] - 2026-12-22
+
+### 修复
+- README 与界面文案对齐真实行为：驳回挂起请求不落盘但会记录 `rejected` 决定；仅修改已有笔记可回滚，新建写入没有旧版本、仅可审查结案
+- 「允许全量覆盖」不再随工作模式切换被改写：默认关闭，须显式开启；切换档位只重置读取 / 新建 / 局部修改三个开关
+- 导出弹窗开启审计包时 CSV 选项标签同步显示「CSV（事件流）」，格式说明不再自相矛盾
+- 变更时间线头部的审批决定上限改为读取共享常量 `DECISIONS_CAP`，README 已知限制补充审批决定固定保留 500 条
+- 移除 `Platform.isMobile` 死分支，与 `manifest.json` 的 `isDesktopOnly: true` 保持一致
+
+### 改进
+- 设置页新增「外观与实验」分区并收进「全部设置」：画风、海报、月相、速记漫步、专注采集、写作目标、界面密度、减少动态效果不再挤占简洁模式的审计首屏；原先被收起的工作日志目录、知识库分类、禁访标签与归档目录恢复显示
+- 术语统一：审核页列表卡为「写入审查」，事件流卡为「变更时间线」；`AGENTS.md`、`examples/claude-code/SKILL.md` 与插件内引导统一改用「审核」页，并补齐 `list_notes` 与 `get_pending_status` 快速参考
+- README 明确配套视图是审计层的可选扩展，实验性功能默认关闭并收在「全部设置 → 外观与实验」中
+- 清理英文词典中已废弃的旧术语与旧引导词条，移除 `Change log`、`Agent Hub` 等过期翻译残留
+
+### 测试
+- 更新设置 IA、权限开关清单与术语断言，补充外观分区归属与时间线上限常量校验
+
+### English
+
+#### Fixes
+- README and UI copy now match real behavior: rejecting a pending request writes nothing while still recording a `rejected` decision; only edits to existing notes can be rolled back — newly created notes have no prior version and can only be marked reviewed.
+- "Allow overwrite" is no longer rewritten when switching work modes: it stays off by default and must be enabled explicitly; switching modes only resets the read, create and patch switches.
+- The export modal's CSV option now shows "CSV (event stream)" when the audit bundle is enabled, and the format description no longer contradicts itself.
+- The change-timeline header now reads the shared `DECISIONS_CAP` constant; the README limitations note that approval decisions are capped at 500.
+- Removed dead `Platform.isMobile` branches to match `isDesktopOnly: true` in `manifest.json`.
+
+#### Improved
+- Settings gained an "Appearance & experiments" section kept under "All settings": art styles, poster, moon phase, memo wander, focus tracking, daily writing goal, layout density and reduced motion no longer crowd the audit-first Simple view; work-log folder, knowledge categories, denied tags and archive folder are visible again under Simple.
+- Terminology cleanup: the review list card is now "Write review" and the event-stream card is "Change timeline"; `AGENTS.md`, `examples/claude-code/SKILL.md` and the in-plugin guide now consistently point to the "Review" tab and list `list_notes` and `get_pending_status` in the quick reference.
+- README clarifies that supporting views are optional extensions to the audit layer, and experimental features are off by default under All settings → Appearance & experiments.
+- Removed obsolete terminology and onboarding entries (`Change log`, `Agent Hub`, and the old every-write-reversible promise) from the English dictionary.
+
+#### Tests
+- Updated settings IA, permission-toggle and terminology assertions; added checks for appearance-section ownership and the timeline decision-cap constant.
+
 ## [1.6.4] - 2026-12-13
 
 ### 修复

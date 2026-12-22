@@ -17,8 +17,8 @@
 ## confirm 档的挂起语义
 
 - 用户的 Sediment 工作模式默认是「确认后写入」。此时写工具返回 `pending: true` 与 `pendingId`，表示**已挂起、尚未落盘**。
-- 把 `pendingId` 和目标路径告诉用户，请用户在 Sediment 的「审核」页审查。**不要自行调用 approve/reject**——审批只能由用户在 UI 完成。
-- 采纳后如需核对，用只读工具 `get_change_timeline` 查看哈希、审批决定与快照。
+- 把 `pendingId` 和目标路径告诉用户，请用户在 Sediment 看板的「审核」页审查。**不要自行调用 approve/reject**——审批只能由用户在 UI 完成。
+- 需要确认进度时用只读工具 `get_pending_status` 查询待审状态；采纳后如需核对，用只读工具 `get_change_timeline` 查看哈希、审批决定与快照。
 
 ## 开工与收工
 
@@ -38,10 +38,11 @@
 |---|---|
 | 当前笔记 / 选中文本 | `get_active_context` |
 | 今日状态 / 待办 | `get_daily_context` |
-| 全文 / 语义检索 | `search_notes` |
+| 列表 / 全文 / 语义检索 | `list_notes` / `search_notes` |
 | 读写笔记 | `read_note` / `write_note` / `patch_note` |
 | 沉淀 / 工作日志 / 速记 | `add_knowledge` / `record_work_log` / `add_memo` |
 | 任务 | `manage_tasks` |
-| 变更记录 | `manage_changes` |
-| 审计时间线 | `get_change_timeline` |
+| 写入审查 | `manage_changes` |
+| 变更时间线 | `get_change_timeline` |
+| 待审状态 | `get_pending_status` |
 | 工作区聚合状态 | `get_workspace_state` |

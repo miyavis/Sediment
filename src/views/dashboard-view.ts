@@ -1,4 +1,4 @@
-import { ItemView, Menu, Notice, Platform, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Menu, Notice, type WorkspaceLeaf } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import { ChangelogModal } from "../ui/changelog-modal";
 import { PosterModal } from "../ui/poster-modal";
@@ -61,12 +61,12 @@ export function buildArtStyleMenu(plugin: SedimentPlugin, onApplied?: () => void
   return menu;
 }
 
-/** 三段式主看板：今日 / 知识地层 / 智能体工坊。
+/** 三段式主看板：审核 / 今日 / 知识地层。
  *  页签渲染逻辑位于 dashboard/sections/，本类保留生命周期与跨页签共享的辅助方法。 */
 let dashboardPanelSeq = 0;
 
 export class DashboardView extends ItemView {
-  /** 默认落在审核页：这是审计层产品的主角（待审队列 + 连接状态 + 变更记录），统计后置。 */
+  /** 默认落在审核页：这是审计层产品的主角（待审队列 + 连接状态 + 写入审查 / 变更时间线），统计后置。 */
   tab: TabKey = "agent";
   metric: MetricKey = "contribution";
   range: RangeKey = "1y";
@@ -128,8 +128,6 @@ export class DashboardView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
-    // 防御性回退：插件 isDesktopOnly，但万一移动端容器运行，审核页签被隐藏时不落空页。
-    if (Platform.isMobile && this.tab === "agent") this.tab = "today";
     this.render();
     // 元数据/文件变化时失效扫描缓存：徽章与工坊卡片仍在下次渲染拿到最新草稿。
     const invalidateScan = (): void => {
@@ -358,8 +356,6 @@ export class DashboardView extends ItemView {
     const tabs = bar.createDiv({ cls: "sd-tabs", attr: { role: "tablist", "aria-label": t("主页签") } });
     const buttons: HTMLButtonElement[] = [];
     for (const [key, label] of TABS) {
-      // 移动端隐藏智能体工坊入口（README 移动端承诺：Agent 管理留在桌面端）。
-      if (Platform.isMobile && key === "agent") continue;
       const active = key === this.tab;
       const button = tabs.createEl("button", {
         cls: `sd-tab ${active ? "is-active" : ""}`,

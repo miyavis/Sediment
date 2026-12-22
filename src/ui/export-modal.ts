@@ -20,27 +20,37 @@ export class ExportModal extends Modal {
       text: t("访问令牌等敏感设置永不导出。速记正文与文件路径默认剔除，勾选后才包含。文件写入库内 sediment-export/ 目录。"),
     });
 
+    // 审计包下 CSV 也导出事件流，下拉标签必须随审计包开关切换，避免与下方说明矛盾。
+    let csvOptionEl: HTMLOptionElement | null = null;
+    const syncCsvLabel = (): void => {
+      if (!csvOptionEl) return;
+      csvOptionEl.textContent = this.options.audit ? t("CSV（事件流）") : t("CSV（每日指标）");
+    };
+
     new Setting(contentEl)
       .setName(t("审计包（变更时间线）"))
       .setDesc(t("开启后导出谁/何时/改了什么/哈希/审批决定/快照，路径默认以短哈希代替。"))
       .addToggle((toggle) =>
         toggle.setValue(Boolean(this.options.audit)).onChange((value) => {
           this.options.audit = value;
+          syncCsvLabel();
         })
       );
 
     new Setting(contentEl)
       .setName(t("格式"))
-      .setDesc(t("CSV 只含每日聚合指标；JSON 含天记录、速记元数据与工作日志。审计包下 CSV/JSON 均为事件流。"))
-      .addDropdown((dropdown) =>
+      .setDesc(t("未开启审计包时 CSV 只含每日聚合指标、JSON 含天记录、速记元数据与工作日志；开启审计包后 CSV/JSON 均为事件流。"))
+      .addDropdown((dropdown) => {
         dropdown
           .addOption("json", t("JSON（完整结构）"))
           .addOption("csv", t("CSV（每日指标）"))
           .setValue(this.options.format)
           .onChange((value) => {
             this.options.format = value as "csv" | "json";
-          })
-      );
+          });
+        csvOptionEl = dropdown.selectEl.querySelector<HTMLOptionElement>('option[value="csv"]');
+        syncCsvLabel();
+      });
 
     new Setting(contentEl)
       .setName(t("包含速记正文"))

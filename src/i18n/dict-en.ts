@@ -95,7 +95,6 @@ export const EN: Record<string, string> = {
   // 页签 / 范围 / 指标
   "今日": "Today",
   "知识地层": "Insights",
-  "智能体工坊": "Agent Hub",
   "近 7 天": "Last 7 days",
   "近 30 天": "Last 30 days",
   "近 90 天": "Last 90 days",
@@ -273,8 +272,8 @@ export const EN: Record<string, string> = {
   "Sediment 提供的是工作流约束，不是沙箱：拥有本机文件系统权限的进程仍可绕过这些开关，请保持环境可信。": "Sediment is a workflow guardrail, not a sandbox: a process with local filesystem access can still bypass these switches. Keep the environment trusted.",
   "基础": "Basics",
   "数据备份": "Data backup",
-  "切换为「{mode}」将重置 {n} 个权限开关：{switches}（删除始终关闭，没有对应开关）。{desc}是否继续？":
-    "Switching to “{mode}” resets {n} permission switches: {switches} (delete stays off and has no switch). {desc}Continue?",
+  "切换为「{mode}」将重置 {n} 个权限开关：{switches}（删除始终关闭，没有对应开关；「允许全量覆盖」需单独设置，不受切换影响）。{desc}是否继续？":
+    "Switching to “{mode}” resets {n} permission switches: {switches} (delete stays off and has no switch; “Allow overwrite” is set separately and is not changed by switching). {desc}Continue?",
   "Agent 工作模式": "Agent work mode",
   "选择只读、仅新建、确认后写入或自动执行；「仅新建」档可读可新建，不修改已有笔记，写入直接落盘；「确认后写入」档下 Agent 的写操作会挂起为待审项，在看板「待审写入」中采纳后才落盘。实际权限仍受下方开关约束。":
     "Choose read-only, create-only, confirm-before-write, or automatic; create-only can read and create notes but never modifies existing ones, and writes land on disk immediately; in confirm mode agent writes are held as pending items and only applied after you accept them in the dashboard's Pending writes card. The switches below remain hard limits.",
@@ -296,7 +295,7 @@ export const EN: Record<string, string> = {
   "允许新建": "Allow create",
   "允许局部修改": "Allow patch",
   "允许全量覆盖": "Allow overwrite",
-  "默认关闭：全量覆盖须显式开启；关闭时 Agent 只能用 patch_note 局部修改。": "Off by default: full overwrite must be enabled explicitly; when off, agents can only make partial edits via patch_note.",
+  "默认关闭：全量覆盖须显式开启，切换工作模式不会改动此开关；关闭时 Agent 只能用 patch_note 局部修改。": "Off by default: full overwrite must be enabled explicitly, and switching work modes does not change this switch; when off, agents can only make partial edits via patch_note.",
   // Agent API 运行时拒绝文案（access.ts 门禁，api.ts/server.ts 使用）
   "访问被拒绝：{path} 位于黑名单目录": "Access denied: {path} is inside a denied folder",
   "访问被拒绝：{path} 不在白名单目录内": "Access denied: {path} is outside the allowlist folders",
@@ -304,7 +303,7 @@ export const EN: Record<string, string> = {
   "addKnowledge 拒绝了非法分类：{category}": "addKnowledge rejected an unsafe category: {category}",
   "category 含路径分隔符，非法值已被忽略，笔记已回退到默认分类": "category contained path separators; ignored, the note fell back to the default category",
   "修改前存快照": "Snapshot before changes",
-  "覆盖或 Patch 前保存原文，支持变更记录与一键恢复。": "Save original before overwrite/patch; enables the change log and one-click restore.",
+  "覆盖或 Patch 前保存原文，支持变更历史与一键恢复。": "Save original before overwrite/patch; enables change history and one-click restore.",
   "自动备份统计数据": "Auto-backup stats",
   "把 data.json 备份写入库内普通文件夹，避免配置文件夹被同步工具忽略。": "Write data.json backups to a normal vault folder, since the vault config folder may be ignored by sync tools.",
   "备份目录": "Backup folder",
@@ -371,8 +370,6 @@ export const EN: Record<string, string> = {
   "Agent 接入（本地 HTTP / MCP）": "Agent access (local HTTP / MCP)",
   "启用本地 Agent API": "Enable local Agent API",
   "启用文件桥（实验）": "Enable file bridge (experimental)",
-  "非 MCP 智能体可把 write_note / patch_note / add_knowledge 提案放进插件目录 bridge/proposals/，在工坊预览后采纳或驳回；结果写到 bridge/decisions/。默认关闭，提案不会自动落盘。":
-    "Agents that cannot use MCP can drop write_note / patch_note / add_knowledge proposals into bridge/proposals/ in the plugin folder, review them in the workshop, and approve or reject. Decisions are written to bridge/decisions/. Off by default; proposals are never applied automatically.",
   "文件桥": "File bridge",
   "文件桥导入失败：{code}": "File bridge import failed: {code}",
   "文件桥提案未挂起：{id}": "File bridge proposal was not held: {id}",
@@ -440,6 +437,7 @@ export const EN: Record<string, string> = {
   "CSV 只含每日聚合指标；JSON 含天记录、速记元数据与工作日志。": "CSV holds daily aggregates only; JSON holds day records, memo metadata, and work logs.",
   "JSON（完整结构）": "JSON (full structure)",
   "CSV（每日指标）": "CSV (daily metrics)",
+  "CSV（事件流）": "CSV (event stream)",
   "关闭时只导出速记的时间、标签与状态。": "When off, only memo time, tags, and status are exported.",
   "关闭时剔除来源待办路径、产出路径与工作日志涉及文件。": "When off, source task paths, result paths, and work-log files are removed.",
   "已导出：{path}": "Exported: {path}",
@@ -448,7 +446,7 @@ export const EN: Record<string, string> = {
   // 看板 · 审核 / 年度 / 复盘 / 参照线
   "审核": "Review",
   "沉淀草稿": "Distilled drafts",
-  "变更记录": "Change log",
+  "写入审查": "Write review",
   "去审核": "Open review",
   "月报": "Monthly",
   "Agent 变更审查": "Agent change review",
@@ -457,7 +455,6 @@ export const EN: Record<string, string> = {
   "展开历史({n})": "Show history ({n})",
   "收起历史": "Hide history",
   "已审查的写入在此回看差异或恢复，不计入待审。": "Reviewed writes: review diffs or restore here; not counted as pending.",
-  "暂无 Agent 变更记录。": "No agent changes yet.",
   "待审写入 · {n}": "Pending writes · {n}",
   "再显示 {n} 条": "Show {n} more",
   "「确认后写入」档下，Agent 的写操作挂起在这里，采纳后才真正落盘；驳回则丢弃。":
@@ -505,7 +502,8 @@ export const EN: Record<string, string> = {
   "包含只读调用": "Include read-only calls",
   "显示更多": "Show more",
   "设置详略": "Settings detail level",
-  "简洁模式只显示审计核心设置；其余统计权重、检索增强与实验性选项在「全部」中。": "Simple mode shows only the audit essentials; weights, search enhancement and experimental options live in All.",
+  "简洁模式只显示审计核心设置；其余外观与实验、统计权重与检索增强在「全部」中。": "Simple mode shows only the audit essentials; appearance & experiments, weights and search enhancement live in All.",
+  "外观与实验": "Appearance & experiments",
   "简洁（推荐）": "Simple (recommended)",
   "全部设置": "All settings",
   "完成后计入当日专注分钟与知识地层的专注层。": "On completion, adds to today's focus minutes and the strata focus layer.",
@@ -531,13 +529,8 @@ export const EN: Record<string, string> = {
   "最近采纳 {time}": "Last approved {time}",
   "查看审计": "Open audit",
   "开始使用 Sediment": "Getting started with Sediment",
-  "这是一个本地优先的知识库插件。先确认工作模式与目录，再让 Agent 接入——所有写入都可审批、可回滚、可追溯。": "A local-first vault plugin. Confirm your work mode and folders, then connect an agent — every write is approvable, reversible and traceable.",
-  "在 Obsidian 设置 → 第三方插件 → Sediment 中确认日记目录与「确认后写入」模式": "In Obsidian Settings → Community plugins → Sediment, confirm the daily-note folder and Confirm-before-write mode",
-  "把 examples/AGENTS.md 复制到库根目录，让 Agent 走 MCP 写入": "Copy examples/AGENTS.md to the vault root so agents write through MCP",
-  "让 Agent 写入一次笔记，在智能体工坊审批——变更会出现在审计时间线": "Have an agent write a note, approve it in the workshop — the change appears in the audit timeline",
-  "查看工坊": "Open workshop",
   "开启后导出谁/何时/改了什么/哈希/审批决定/快照，路径默认以短哈希代替。": "Export who/when/what/hash/approval/snapshot; paths are replaced with short hashes by default.",
-  "CSV 只含每日聚合指标；JSON 含天记录、速记元数据与工作日志。审计包下 CSV/JSON 均为事件流。": "CSV has daily aggregates; JSON has days, memo metadata and work logs. For audit bundles both formats are event streams.",
+  "未开启审计包时 CSV 只含每日聚合指标、JSON 含天记录、速记元数据与工作日志；开启审计包后 CSV/JSON 均为事件流。": "Without the audit bundle, CSV holds daily aggregates and JSON holds days, memo metadata and work logs; with it, both CSV and JSON are event streams.",
   "勾选待办": "Task check",
   "遗留待办快照": "Overdue task snapshot",
   "转交待办": "Task delegation",
@@ -772,7 +765,6 @@ export const EN: Record<string, string> = {
   "详细图表与年度画像已收起，点击右上角展开。": "Detailed charts and the yearly view are collapsed; use the top-right button to expand.",
   "首次使用提示": "First-use tips",
   "贡献分是加权统计，不代表知识质量；口径可在周复盘底部查看。": "Contribution is a weighted metric, not a measure of knowledge quality; see the bottom of the weekly review for details.",
-  "Agent 生成的笔记会标为草稿，在「智能体工坊」里审核后再采纳。": "Agent-written notes are marked as drafts; review them in the Agent Hub before accepting.",
   "热力图格子可悬停查看当天明细，也可用方向键移动。": "Hover a heatmap cell for daily details, or move with the arrow keys.",
   "知道了，不再显示": "Got it, don't show again",
   "更多": "More",
@@ -838,8 +830,6 @@ export const EN: Record<string, string> = {
   "合并预览：{n} 条 patch 依次叠加后的结果": "Combined preview: result of {n} sequential patches",
   "批量采纳完成：{ok} 条成功，{fail} 条失败（锚点已变化，需驳回重发）": "Batch done: {ok} approved, {fail} failed (anchors changed; reject and resend)",
   "已审查": "Reviewed",
-  "已审查项仅为变更记录，无需处理；差异与恢复仅供事后追溯，不计入待审。": "Reviewed items are change records only — no action needed. Diff and restore are for later reference and are not counted as pending.",
-  "审批已完成，无需操作；这里只作变更记录，差异/恢复可事后回溯": "Approval is complete — no action needed. This is just a change record; diff/restore remain available for later reference.",
   "差异": "Diff",
   "渲染预览": "Rendered preview",
   "（空，新建文件）": "(empty — new file)",
@@ -1038,8 +1028,8 @@ export const EN: Record<string, string> = {
   "快照已被保留策略清理，无法对比": "The snapshot was removed by the retention policy; cannot compare",
   "目标笔记已删除或移动，无法对比": "The target note was deleted or moved; cannot compare",
   "快照读取失败，无法对比": "Failed to read the snapshot; cannot compare",
-  "这是一个本地优先的知识库插件。先启用本地 API、配置客户端并安装规则，再让 Agent 接入——所有写入都可审批、可回滚、可追溯。":
-    "A local-first knowledge base plugin. Enable the local API, configure a client and install the guide, then connect your agent. Every write is approvable, reversible and traceable.",
+  "这是一个本地优先的知识库插件。先启用本地 API、配置客户端并安装规则，再让 Agent 接入——每次写入都可审批、可追溯，对已有笔记的修改可回滚。":
+    "A local-first knowledge base plugin. Enable the local API, configure a client and install the guide, then connect your agent. Every write is approvable and traceable; edits to existing notes can be rolled back.",
   "启用本地 API（仅监听 127.0.0.1），Agent 才能连接":
     "Enable the local API (127.0.0.1 only) so the agent can connect",
   "本地 API 已启用": "Local API enabled",
@@ -1063,8 +1053,8 @@ export const EN: Record<string, string> = {
   "上个月": "Previous month",
   "下个月": "Next month",
   // 术语统一：审核页与三队列命名
-  "让 Agent 写入一次笔记，在「审核」页审批——变更会出现在审计时间线":
-    "Have an agent write a note, approve it on the Review tab — the change appears in the audit timeline",
+  "让 Agent 写入一次笔记，在「审核」页审批——事件会出现在变更时间线":
+    "Have an agent write a note, approve it on the Review tab — the event appears in the change timeline",
   "Agent 生成的笔记会标为草稿，在「审核」页确认后再采纳。":
     "Agent-written notes are marked as drafts; confirm them on the Review tab before accepting.",
   "。沉淀草稿需手动审核；「确认后写入」档下 Agent 的写操作会挂起在「待审写入」列表，采纳后才落盘；「自动执行」档不挂起。":
@@ -1134,8 +1124,8 @@ export const EN: Record<string, string> = {
   "设置页引导已关闭，可在需要时重新显示。":
     "The settings onboarding is hidden; show it again whenever you need it.",
   "重新显示设置页引导": "Show the settings onboarding again",
-  "待审机制：在「确认后写入」档，Agent 的写操作不会直接落盘，而是先挂起为待审项；你在看板「待审写入」中采纳后才写入笔记，驳回则不写入，采纳后仍可从变更记录回退。":
-    "Pending review: in “Write after confirmation” mode, agent writes are not applied directly — they are held as pending items. They only reach your notes after you approve them under “Pending writes” on the dashboard; rejecting writes nothing, and approved writes can still be reverted from the change log.",
+  "待审机制：在「确认后写入」档，Agent 的写操作不会直接落盘，而是先挂起为待审项；你在看板「待审写入」中采纳后才写入笔记，驳回则不写入（仍会记录驳回决定）。修改已有笔记时可从变更历史回退；新建写入没有旧版本可回退。":
+    "Pending review: in “Write after confirmation” mode, agent writes are not applied directly — they are held as pending items. They only reach your notes after you approve them under “Pending writes” on the dashboard; rejecting writes nothing (a rejected decision is still recorded). Edits to existing notes can be reverted from Change history; newly created notes have no prior version to revert to.",
   "看板引导已关闭，可在需要时重新显示。":
     "The dashboard onboarding is hidden; show it again whenever you need it.",
   "重新显示看板引导": "Show the dashboard onboarding again",

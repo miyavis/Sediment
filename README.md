@@ -4,10 +4,10 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v1.6.4-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v1.6.5-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
 > **Local, controllable AI write auditing for your knowledge vault.**
-> Every write an agent makes into your notes can be approved, rolled back, and traced.
+> Every write an agent makes into your notes can be approved and traced; changes to existing notes can be rolled back.
 
 **Why Sediment**
 
@@ -15,7 +15,7 @@
 - Sediment turns each write into a durable local record: frozen preview, hash-bound approval, snapshot, timestamped decision, and a searchable timeline.
 - It is the audit layer underneath the agent you already use — not another chat client or search engine. No telemetry, no cloud, no shell.
 
-![Agent workshop with pending writes and the change timeline](assets/agent-workshop-timeline.png)
+![Review tab with pending writes and the change timeline](assets/agent-workshop-timeline.png)
 
 ## The problem
 
@@ -32,7 +32,7 @@ Chat diffs answer the first question for the current session. They do not surviv
 1. **Gate** — path denylist/allowlist and per-operation switches apply in every work mode.
 2. **Hold** — in *Confirm before write* mode, the request is frozen: original request, `before`/`after` preview, and a SHA-256 hash of `before`. Nothing lands yet.
 3. **Verify** — at approval, the target is re-read. If it was modified or created in the meantime, approval is refused (`CONTENT_CHANGED`). This closes the "approve A, write B" race.
-4. **Decide** — accept (replay through the same guarded write path) or reject (drop the pending call and its audit row).
+4. **Decide** — accept (replay through the same guarded write path) or reject (discard the pending request without writing, and record a `rejected` decision; the call row is removed, the decision stays in the audit chain).
 5. **Record** — a snapshot, a timestamped review decision, and a timeline event persist locally. Bridge submissions also write `decisions/<id>.json` for the agent to poll.
 
 The result is a chain you can inspect: **MCP call → pending write → approval → snapshot → change timeline**.
@@ -52,7 +52,7 @@ Sediment does not try to be a chat client or a search engine. It is the **write-
 
 ## What you get
 
-- **Pending writes with a real diff** — preview, accept, or reject; snapshots give every accepted change a rollback point.
+- **Pending writes with a real diff** — preview, accept, or reject; changes to existing notes keep a snapshot and can be rolled back, while newly created notes have no prior version to restore and are only marked reviewed.
 - **Change timeline** — one searchable stream of calls, pending writes, decisions and snapshots, filterable by agent and path.
 - **Audit export** — JSON or CSV bundle with paths replaced by short hashes by default; opt in to full paths when needed.
 - **15 MCP tools** — context, search, notes, memos, capture, tasks, change review, and audit queries (`get_change_timeline`, `get_pending_status`).
@@ -60,16 +60,16 @@ Sediment does not try to be a chat client or a search engine. It is the **write-
 
 ![Today view: quick capture, daily stats, agent activity and first-use tips](assets/today-view.png)
 
-Supporting views exist to explain and feed the audit story: writing statistics, heatmaps, contribution trends, knowledge strata, quick memos, weekly reviews, task scanning and health checks. Focus-time tracking lives in Knowledge Strata as the data source for the human-vs-AI stratification; it is on by default and can be disabled in settings. Poster export and art-style switching are experimental and off by default.
+Supporting views are optional extensions to the audit layer, explaining and feeding the audit story: writing statistics, heatmaps, contribution trends, knowledge strata, quick memos, weekly reviews, task scanning and health checks. The dashboard opens on the Review tab; these views do not change the write-audit boundaries. Focus-time tracking lives in Knowledge Strata as the data source for the human-vs-AI stratification; it is on by default and can be disabled in settings. Poster export, art-style switching and other experimental features are off by default and tucked under All settings → Appearance & experiments.
 
 > If Sediment is useful, star the repo and tell us what to improve in [Discussions](https://github.com/miyavis/Sediment/discussions). Found a bug? Use the [issue templates](https://github.com/miyavis/Sediment/issues/new/choose).
 
 ## Quick start
 
 1. **Install** — Obsidian Community plugins: search "Sediment" and install directly. BRAT: add `miyavis/Sediment` as a beta plugin to try pre-release builds. Manual: copy `main.js`, `manifest.json` and `styles.css` from [Releases](https://github.com/miyavis/Sediment/releases) into `<vault>/.obsidian/plugins/sediment/`.
-2. **Set the work mode to Confirm before write** in settings. Enable "Snapshot before changes" so accepted writes have a rollback point. Settings default to *Simple* mode showing only the audit essentials; switch to *All settings* for weights, search enhancement and experimental options.
+2. **Set the work mode to Confirm before write** in settings and keep "Snapshot before changes" on so edits to existing notes have a rollback point. Enable "Allow overwrite" explicitly only when agents need to replace existing notes — it is off by default and switching work modes leaves it unchanged. Settings default to *Simple* mode showing only the audit essentials; switch to *All settings* for appearance & experiments, weights and search enhancement.
 3. **Connect an agent** — enable the local Agent API, keep the generated token, then use "Configure agent clients" or copy a snippet from [`examples/`](./examples/).
-4. **Make a write** — the agent gets `pending: true`; you review it in the workshop; the result appears in the timeline.
+4. **Make a write** — the agent gets `pending: true`; you review it on the Review tab; the result appears in the change timeline.
 
 **One-click client setup supports 14 clients**: OpenCode, Qoder (+ CN), Claude Desktop, Claude Code, Cursor, Cline (CLI + VS Code), Gemini CLI, Windsurf (+ Next), OpenAI Codex (TOML), Hermes Agent (YAML), and VS Code / Copilot. Detected clients are listed first; supported-but-not-installed clients are shown in a collapsed section so you always see the full support range.
 
@@ -156,7 +156,7 @@ mcp-server/          MCP stdio bridge
 
 - Desktop-only (`isDesktopOnly`): client setup, snapshots, and uninstall use Node's filesystem.
 - Semantic search defaults to local TF-IDF; optional Ollama embeddings are loopback-only with automatic fallback.
-- The timeline is bounded by retained tool calls (500) and snapshots (200) by default, both adjustable in settings; records pushed out are auto-archived into the vault as JSONL first, and you can still export regularly for a permanent record.
+- The timeline is bounded by retained tool calls (500) and snapshots (200) by default, both adjustable in settings, while approval decisions are fixed at 500; records pushed out are auto-archived into the vault as JSONL first, and you can still export regularly for a permanent record.
 - Approval hardening is a workflow aid, not a cryptographic guarantee. Keep the vault in a trusted environment.
 
 ## Changelog and license

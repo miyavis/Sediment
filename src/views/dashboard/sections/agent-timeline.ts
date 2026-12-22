@@ -17,6 +17,7 @@ import { addDays, dateKey, localStamp } from "../../../utils/dates";
 import { t, tf } from "../../../i18n";
 import type { DashboardView } from "../../dashboard-view";
 import { toolDisplayName } from "../review-queue";
+import { DECISIONS_CAP } from "../../../data/store";
 
 /** 数据备份恢复已挪至设置页备份分区（低频维护操作不占审核页），见 ui/settings-backup.ts。 */
 
@@ -44,7 +45,7 @@ export function renderWorkLogs(view: DashboardView, root: HTMLElement): void {
 export function renderChangeTimeline(view: DashboardView, root: HTMLElement): void {
   const card = root.createDiv({ cls: "sd-card sd-timeline" });
   const head = card.createDiv({ cls: "sd-card-head" });
-  head.createDiv({ cls: "sd-card-title", text: t("变更记录") });
+  head.createDiv({ cls: "sd-card-title", text: t("变更时间线") });
   head.createDiv({
     cls: "sd-card-sub",
     text: t("谁、何时、改了什么、哈希、审批决定与快照，按时间倒序。"),
@@ -53,7 +54,7 @@ export function renderChangeTimeline(view: DashboardView, root: HTMLElement): vo
     cls: "sd-card-sub",
     text: tf("保留最近 {calls} 次调用、{decisions} 条审批决定、{snapshots} 份快照；更早的记录会先归档到库内再清理。", {
       calls: view.plugin.store.settings.retentionCalls,
-      decisions: 500,
+      decisions: DECISIONS_CAP,
       snapshots: view.plugin.store.settings.retentionSnapshots,
     }),
   });

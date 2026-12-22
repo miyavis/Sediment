@@ -20,7 +20,7 @@ description: Use when an agent must write notes into an Obsidian vault through S
 
 ## 写入后
 
-- 挂起结果必须告诉用户去 Sediment 工坊审查，并把 `pendingId` 与路径一起给出。
+- 挂起结果必须告诉用户去 Sediment 看板的「审核」页审查，并把 `pendingId` 与路径一起给出。
 - 不要自行调用 approve/reject；审批由用户在 UI 完成。
 - 用户采纳后，可用 `get_change_timeline` 核对变更已记录（哈希、决定、快照）。
 

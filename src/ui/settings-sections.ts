@@ -22,15 +22,6 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "heatmapMetric",
       "trackEdits",
       "reviewFolder",
-      "artStyle",
-      "multiArtStyle",
-      "showPoster",
-      "showMoonPhase",
-      "showMemoWander",
-      "focusTrackingEnabled",
-      "dailyWordGoal",
-      "layoutDensity",
-      "reducedMotion",
     ],
   },
   {
@@ -64,6 +55,21 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       "retentionSnapshots",
       "retentionMemos",
       "archiveFolder",
+    ],
+  },
+  {
+    id: "appearance",
+    title: "外观与实验",
+    keys: [
+      "artStyle",
+      "multiArtStyle",
+      "showPoster",
+      "showMoonPhase",
+      "showMemoWander",
+      "focusTrackingEnabled",
+      "dailyWordGoal",
+      "layoutDensity",
+      "reducedMotion",
     ],
   },
   {
@@ -102,19 +108,12 @@ export function settingsSection(id: string): SettingsSection {
   return section;
 }
 
-/** 简洁模式展示的分区：首屏保留基础、备份与 Agent 审计核心；统计权重与检索增强留在「全部」。 */
+/** 简洁模式展示的分区：首屏只保留审计链路必需的基础、Agent 权限、备份与接入；
+ *  外观/实验、统计权重与检索增强留在「全部」。 */
 export const SIMPLE_SECTION_IDS: ReadonlySet<string> = new Set([
   "basics",
   "agent",
   "backup",
   "connection",
   "clients",
-]);
-
-/** 简洁模式下收起的高级设置项，按稳定的 data-setting-key 匹配（显示名会随语言变化）。 */
-export const ADVANCED_SETTING_KEYS: ReadonlySet<string> = new Set([
-  "work-log-folder",
-  "knowledge-categories",
-  "denied-tags",
-  "archive-folder",
 ]);

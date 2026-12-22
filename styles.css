@@ -2983,13 +2983,11 @@ button.sd-task-open:not(.clickable-icon):hover {
 .sd-timeline-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .sd-timeline-actions button { padding: 2px 8px; font-size: var(--sediment-caption-size); }
 
-/* 简洁设置模式：非核心分区与高级项只隐藏不卸载，切换详略不重建页面 */
+/* 简洁设置模式：非核心分区只隐藏不卸载，切换详略不重建页面 */
 .sd-hidden-setting { display: none; }
 .sd-settings-container.is-simple .sd-settings-section:not(.is-simple) { display: none; }
-.sd-settings-container.is-simple .setting-item.sd-advanced-setting { display: none; }
-/* 搜索时临时展开所有分区（含高级项），零命中分区整块隐藏，末尾给无结果提示 */
+/* 搜索时临时展开所有分区，零命中分区整块隐藏，末尾给无结果提示 */
 .sd-settings-container.is-searching .sd-settings-section:not(.is-simple) { display: block; }
-.sd-settings-container.is-searching .setting-item.sd-advanced-setting { display: flex; }
 .sd-hidden-section { display: none !important; }
 .sd-settings-empty { display: none; color: var(--text-muted); padding: 12px 0; }
 .sd-settings-container.has-no-match .sd-settings-empty { display: block; }

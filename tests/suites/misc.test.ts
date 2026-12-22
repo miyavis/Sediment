@@ -2030,7 +2030,7 @@ test("恢复 data.json 备份：保留当前快照索引（磁盘缺失的剔除
   }
 });
 
-test("术语统一：笔记侧回退不再用「恢复副本」，链路名收敛到「变更记录 / 差异」", () => {
+test("术语统一：笔记侧回退不再用「恢复副本」，审核卡为写入审查、事件流为变更时间线", () => {
   const audit = fs.readFileSync(path.join(process.cwd(), "src", "features", "audit.ts"), "utf8");
   assert.ok(!audit.includes("恢复副本"), "笔记回退侧不得再出现「恢复副本」");
   const agentSection = fs.readFileSync(
@@ -2038,11 +2038,14 @@ test("术语统一：笔记侧回退不再用「恢复副本」，链路名收�
     "utf8"
   );
   assert.ok(!agentSection.includes("变更对比"), "差异入口不得再用「变更对比」别名");
+  assert.ok(agentSection.includes('t("写入审查")'), "审查列表卡必须叫「写入审查」");
   const timeline = fs.readFileSync(
     path.join(process.cwd(), "src", "views", "dashboard", "sections", "agent-timeline.ts"),
     "utf8"
   );
-  assert.ok(!timeline.includes('t("变更时间线")'), "审计链卡标题必须收敛到「变更记录」");
+  assert.ok(timeline.includes('t("变更时间线")'), "事件流卡标题必须叫「变更时间线」");
+  assert.ok(!timeline.includes('t("变更记录")'), "事件流卡不得再叫「变更记录」");
+  assert.ok(timeline.includes("decisions: DECISIONS_CAP"), "时间线头部审批决定上限读取共享常量");
 
   const previous = getLocale();
   setLocale("en");

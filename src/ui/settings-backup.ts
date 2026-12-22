@@ -90,7 +90,7 @@ export function renderBackupSection(ctx: SettingsSectionContext): void {
   retentionInput("快照保留份数", "默认 200；超出后最旧的先归档再清理（只归档索引元数据）。", "retentionSnapshots", 200);
   retentionInput("速记保留条数", "默认 2000；速记已双写日记，超出后最旧的先归档再清理。", "retentionMemos", 2000);
 
-  const archiveFolder = new Setting(containerEl)
+  new Setting(containerEl)
     .setName(t("归档目录"))
     .setDesc(t("库内相对路径，默认 Sediment/archives/。"))
     .addText((text) =>
@@ -108,7 +108,6 @@ export function renderBackupSection(ctx: SettingsSectionContext): void {
           save();
         })
     );
-  archiveFolder.settingEl.setAttribute("data-setting-key", "archive-folder");
 
   renderRecoveryList(ctx);
 }

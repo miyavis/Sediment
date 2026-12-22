@@ -41,6 +41,9 @@ import { logError, logWarning } from "../utils/log-error";
 /** 诊断日志保留上限：超出后按分类保留底线淘汰最旧记录。诊断弹窗按此上限提示「还有更多」。 */
 export { DIAGNOSTICS_CAP };
 
+/** 审批决定保留上限（审计权威记录，独立于可调的调用流水上限）；时间线头部与存储共用此常量。 */
+export const DECISIONS_CAP = 500;
+
 /** 插件生成的备份名（毫秒 + 随机后缀）；清理时只认这种格式，不碰用户自有 data-*.json。 */
 const BACKUP_NAME = /^data-\d{4}-\d{2}-\d{2}-\d{6}-\d{3}-[a-z0-9]{4}$/;
 
@@ -679,9 +682,6 @@ export class Store {
     return day;
   }
 
-  /** 审批决定保留上限（审计权威记录，独立于可调的调用流水上限）。 */
-  private static readonly DECISIONS_CAP = 500;
-
 /**
  * 被保留上限挤出的审计记录先归档到库内 JSONL（按月分文件），再从 data.json 清理：
  * 「时间线只留最近 N 条」不再等于「审计链断在 N 条前」。归档失败只记诊断,
@@ -853,9 +853,9 @@ export class Store {
       ...(record.snapshotId ? { snapshotId: record.snapshotId } : {}),
       ...(record.previewTruncated ? { previewTruncated: true } : {}),
     });
-    if (this.data.writeDecisions.length > Store.DECISIONS_CAP) {
-      const decisionsToArchive = this.data.writeDecisions.slice(Store.DECISIONS_CAP);
-      this.data.writeDecisions.length = Store.DECISIONS_CAP;
+    if (this.data.writeDecisions.length > DECISIONS_CAP) {
+      const decisionsToArchive = this.data.writeDecisions.slice(DECISIONS_CAP);
+      this.data.writeDecisions.length = DECISIONS_CAP;
       // 先归档，归档成功后才截断（确保审计链不断）
       void this.archivePruned("decisions", decisionsToArchive).then(() => {
         // 归档完成：decisionsToArchive 已保存，data.writeDecisions 已被截断

@@ -862,6 +862,11 @@ test("SETTINGS_SECTIONS：基础区置顶，Agent 目录/黑名单归 Agent 区�
     "retentionMemos",
     "archiveFolder",
   ]);
+  const appearance = settingsSection("appearance");
+  for (const key of ["showMoonPhase", "showMemoWander", "showPoster", "multiArtStyle", "focusTrackingEnabled", "dailyWordGoal", "layoutDensity", "reducedMotion"]) {
+    assert.ok(appearance.keys.includes(key), `${key} 应归入外观与实验区`);
+    assert.ok(!SETTINGS_SECTIONS[0].keys.includes(key), `${key} 不应留在基础区`);
+  }
   const all = SETTINGS_SECTIONS.flatMap((section) => section.keys);
   assert.equal(new Set(all).size, all.length); // 无一键跨区重复
   assert.throws(() => settingsSection("不存在"));

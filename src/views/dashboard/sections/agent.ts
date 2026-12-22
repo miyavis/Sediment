@@ -43,7 +43,7 @@ export function renderAgentHub(view: DashboardView, root: HTMLElement): void {
   const strip = body.createDiv({ cls: "sd-audit-strip sd-audit-strip-workshop" });
   strip.createSpan({ cls: "sd-audit-strip-title", text: t("审核队列") });
   strip.createSpan({
-    text: `${t("沉淀草稿")} ${drafts} · ${tf("待审写入 · {n}", { n: pending })} · ${t("变更记录")} ${changes} · ${t("Agent 待办")} ${tasks}`,
+    text: `${t("沉淀草稿")} ${drafts} · ${tf("待审写入 · {n}", { n: pending })} · ${t("写入审查")} ${changes} · ${t("Agent 待办")} ${tasks}`,
   });
   strip.createSpan({
     cls: "sd-audit-strip-open",
@@ -81,10 +81,10 @@ export function renderAgentChanges(view: DashboardView, root: HTMLElement): void
   const historyRows = reviewedChangeRows(calls, reviewedMap, exists);
 
   if (pendingRows.length === 0) {
-    auditEmptyCard(root, t("变更记录"), t("暂无待确认的变更；Agent 的写入记录会出现在这里。"));
+    auditEmptyCard(root, t("写入审查"), t("暂无待确认的变更；Agent 的写入记录会出现在这里。"));
   } else {
     const card = root.createDiv({ cls: "sd-card" });
-    card.createDiv({ cls: "sd-card-title", text: t("变更记录") });
+    card.createDiv({ cls: "sd-card-title", text: t("写入审查") });
     card.createDiv({ cls: "sd-card-sub", text: t("Agent 的写入记录在此等待审查；已审查的写入移到下方「变更历史」。") });
     renderChangeRows(view, card.createDiv({ cls: "sd-feed-list" }), pendingRows);
   }

@@ -13,7 +13,7 @@ import { confirmAction } from "./confirm-modal";
 import type { SedimentPlugin } from "../main";
 import { METRICS, type DiagnosticRecord, type MetricKey, type SedimentSettings } from "../types";
 import { resolveLocale, setLocale, t, tf } from "../i18n";
-import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS, ADVANCED_SETTING_KEYS } from "./settings-sections";
+import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS } from "./settings-sections";
 import type { SettingsSectionContext } from "./settings-context";
 import { parseDailyNoteFormat, validateFolderInput } from "./settings-pure";
 import { renderAgentSections } from "./settings-agent";
@@ -70,7 +70,7 @@ export function renderOnboardingCards(deps: OnboardingCardsDeps): void {
     // 待审机制是 confirm 档的核心约束：引导里必须讲清「先挂起、采纳才落盘、可回退」。
     onboarding.createDiv({
       cls: "sd-card-sub",
-      text: t("待审机制：在「确认后写入」档，Agent 的写操作不会直接落盘，而是先挂起为待审项；你在看板「待审写入」中采纳后才写入笔记，驳回则不写入，采纳后仍可从变更记录回退。"),
+      text: t("待审机制：在「确认后写入」档，Agent 的写操作不会直接落盘，而是先挂起为待审项；你在看板「待审写入」中采纳后才写入笔记，驳回则不写入（仍会记录驳回决定）。修改已有笔记时可从变更历史回退；新建写入没有旧版本可回退。"),
     });
   }
 
@@ -205,7 +205,7 @@ export class SedimentSettingTab extends PluginSettingTab {
     containerEl.toggleClass("is-simple", simple);
     new Setting(containerEl)
       .setName(t("设置详略"))
-      .setDesc(t("简洁模式只显示审计核心设置；其余统计权重、检索增强与实验性选项在「全部」中。"))
+      .setDesc(t("简洁模式只显示审计核心设置；其余外观与实验、统计权重与检索增强在「全部」中。"))
       .addDropdown((dropdown) =>
         dropdown
           .addOption("simple", t("简洁（推荐）"))
@@ -227,10 +227,8 @@ export class SedimentSettingTab extends PluginSettingTab {
       });
       sectionEl.setAttribute("data-section", section.id);
       new Setting(sectionEl).setName(t(section.title)).setHeading();
-      if (section.id === "basics") {
-        this.renderBasics(sectionEl, settings, save);
-        this.renderDisplaySettings(sectionEl, settings, save);
-      }
+      if (section.id === "basics") this.renderBasics(sectionEl, settings, save);
+      else if (section.id === "appearance") this.renderAppearanceSettings(sectionEl, settings, save);
       else if (section.id === "agent") renderAgentSections(this.settingsContext(sectionEl, settings, save));
       else if (section.id === "backup") renderBackupSection(this.settingsContext(sectionEl, settings, save));
       else if (section.id === "stats") renderStatsSection(this.settingsContext(sectionEl, settings, save));
@@ -239,12 +237,6 @@ export class SedimentSettingTab extends PluginSettingTab {
       else renderClientsSection(this.settingsContext(sectionEl, settings, save));
     }
 
-    // 少数高级项在简洁模式下也收起：字段与数据保留，只是不占首屏。
-    // 按 data-setting-key 匹配而非显示名，切换语言或改文案不影响收敛范围。
-    for (const el of Array.from(containerEl.querySelectorAll<HTMLElement>(".setting-item[data-setting-key]"))) {
-      const key = el.getAttribute("data-setting-key") ?? "";
-      if (ADVANCED_SETTING_KEYS.has(key)) el.addClass("sd-advanced-setting");
-    }
     this.applySettingsFilter(containerEl);
     if (scrollTop > 0) containerEl.scrollTop = scrollTop;
   }
@@ -420,18 +412,7 @@ export class SedimentSettingTab extends PluginSettingTab {
           })
       );
 
-    // 诊断日志：开关与查看入口都放在基础区，简洁模式下也找得到（命令面板之外唯一的界面入口）。
-    renderDiagnosticsSettings({
-      containerEl,
-      settings,
-      save,
-      app: this.app,
-      records: this.plugin.store.data.diagnostics ?? [],
-    });
-  }
-
-  /** 迁移、实验性开关与显示相关的基础设置。 */
-  private renderDisplaySettings(containerEl: HTMLElement, settings: SedimentSettings, save: () => void): void {
+    // 旧默认目录迁移：数据位置维护，留在基础区，简洁模式下也能找到。
     const migrationSetting = new Setting(containerEl)
       .setName(t("旧版目录迁移"))
       .setDesc(
@@ -449,42 +430,18 @@ export class SedimentSettingTab extends PluginSettingTab {
       );
     }
 
-    new Setting(containerEl).setName(t("实验性功能")).setHeading();
-    const experimental: Array<[keyof SedimentSettings, string, string]> = [
-      ["showMoonPhase", t("月相日历"), t("年度画像中显示月相页签（装饰性，默认关闭）。")],
-      ["showMemoWander", t("速记漫步"), t("按共同词推荐一条旧速记（默认关闭）。")],
-      ["showPoster", t("月报海报导出"), t("洞察页脚显示月报 PNG 导出（默认关闭）。")],
-      ["multiArtStyle", t("多画风切换"), t("开放像素湖面 / 水墨 / 城市三种画风切换（默认关闭，固定湖面）。")],
-    ];
-    for (const [key, name, desc] of experimental) {
-      new Setting(containerEl)
-        .setName(name)
-        .setDesc(desc)
-        .addToggle((toggle) =>
-          toggle.setValue(Boolean(settings[key])).onChange((value) => {
-            (settings[key] as boolean) = value;
-            save();
-            this.plugin.refreshViews();
-          })
-        );
-    }
+    // 诊断日志：开关与查看入口都放在基础区，简洁模式下也找得到（命令面板之外唯一的界面入口）。
+    renderDiagnosticsSettings({
+      containerEl,
+      settings,
+      save,
+      app: this.app,
+      records: this.plugin.store.data.diagnostics ?? [],
+    });
+  }
 
-    if (settings.multiArtStyle) new Setting(containerEl)
-      .setName(t("看板画风"))
-      .setDesc(t("像素湖面 / 水墨山水 / 像素城市，也可在看板页脚点「换画风」。"))
-      .addDropdown((dropdown) =>
-        dropdown
-          .addOption("lake", t("像素湖面"))
-          .addOption("ink", t("水墨山水"))
-          .addOption("city", t("像素城市"))
-          .setValue(settings.artStyle)
-          .onChange((value) => {
-            settings.artStyle = value as "lake" | "ink" | "city";
-            save();
-            this.plugin.refreshViews();
-          })
-      );
-
+  /** 外观、写作偏好与实验性开关：不属于审计核心，简洁模式下整区收起。 */
+  private renderAppearanceSettings(containerEl: HTMLElement, settings: SedimentSettings, save: () => void): void {
     new Setting(containerEl)
       .setName(t("每日写作目标"))
       .setDesc(t("看板今天卡片显示进度，0 表示关闭。"))
@@ -536,6 +493,42 @@ export class SedimentSettingTab extends PluginSettingTab {
           save();
           this.plugin.refreshViews();
         })
+      );
+
+    new Setting(containerEl).setName(t("实验性功能")).setHeading();
+    const experimental: Array<[keyof SedimentSettings, string, string]> = [
+      ["showMoonPhase", t("月相日历"), t("年度画像中显示月相页签（装饰性，默认关闭）。")],
+      ["showMemoWander", t("速记漫步"), t("按共同词推荐一条旧速记（默认关闭）。")],
+      ["showPoster", t("月报海报导出"), t("洞察页脚显示月报 PNG 导出（默认关闭）。")],
+      ["multiArtStyle", t("多画风切换"), t("开放像素湖面 / 水墨 / 城市三种画风切换（默认关闭，固定湖面）。")],
+    ];
+    for (const [key, name, desc] of experimental) {
+      new Setting(containerEl)
+        .setName(name)
+        .setDesc(desc)
+        .addToggle((toggle) =>
+          toggle.setValue(Boolean(settings[key])).onChange((value) => {
+            (settings[key] as boolean) = value;
+            save();
+            this.plugin.refreshViews();
+          })
+        );
+    }
+
+    if (settings.multiArtStyle) new Setting(containerEl)
+      .setName(t("看板画风"))
+      .setDesc(t("像素湖面 / 水墨山水 / 像素城市，也可在看板页脚点「换画风」。"))
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("lake", t("像素湖面"))
+          .addOption("ink", t("水墨山水"))
+          .addOption("city", t("像素城市"))
+          .setValue(settings.artStyle)
+          .onChange((value) => {
+            settings.artStyle = value as "lake" | "ink" | "city";
+            save();
+            this.plugin.refreshViews();
+          })
       );
   }
 

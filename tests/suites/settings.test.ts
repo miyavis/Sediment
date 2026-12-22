@@ -14,7 +14,7 @@ import {
   workModeDescription,
   workModeSwitchConfirmText,
 } from "../../src/ui/settings-agent";
-import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS, ADVANCED_SETTING_KEYS } from "../../src/ui/settings-sections";
+import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS, settingsSection } from "../../src/ui/settings-sections";
 import { Modal, type App, type Setting } from "obsidian";
 import { DEFAULT_SETTINGS, type SedimentSettings } from "../../src/types";
 import { getLocale, setLocale } from "../../src/i18n";
@@ -27,23 +27,39 @@ import {
   shouldShowSettingsOnboarding,
 } from "../../src/views/dashboard/onboarding";
 
-test("SIMPLE_SECTION_IDS：简洁模式必须包含基础与备份，排除统计口径与检索增强", () => {
+test("SIMPLE_SECTION_IDS：简洁模式只保留审计链路分区，排除外观/实验、统计口径与检索增强", () => {
   assert.deepEqual(
     SETTINGS_SECTIONS.filter((section) => SIMPLE_SECTION_IDS.has(section.id)).map((section) => section.id),
     ["basics", "agent", "backup", "connection", "clients"],
     "首屏按声明顺序保留基础、备份与 Agent 接入"
   );
+  assert.ok(!SIMPLE_SECTION_IDS.has("appearance"), "外观与实验留在「全部」");
   assert.ok(!SIMPLE_SECTION_IDS.has("stats"), "统计权重留在「全部」");
   assert.ok(!SIMPLE_SECTION_IDS.has("search"), "检索增强留在「全部」");
 });
 
-test("ADVANCED_SETTING_KEYS：高级项按稳定 key 标记，不依赖会随语言变化的显示名", () => {
-  assert.deepEqual([...ADVANCED_SETTING_KEYS].sort(), [
-    "archive-folder",
-    "denied-tags",
-    "knowledge-categories",
-    "work-log-folder",
-  ]);
+test("设置 IA：外观/实验独立成区，审计相关目录与黑名单项留在简洁可见的分区", () => {
+  const appearanceKeys = [
+    "artStyle",
+    "multiArtStyle",
+    "showPoster",
+    "showMoonPhase",
+    "showMemoWander",
+    "focusTrackingEnabled",
+    "dailyWordGoal",
+    "layoutDensity",
+    "reducedMotion",
+  ];
+  const appearance = settingsSection("appearance");
+  for (const key of appearanceKeys) {
+    assert.ok(appearance.keys.includes(key), `${key} 应归入外观与实验区`);
+    assert.ok(!SETTINGS_SECTIONS[0].keys.includes(key), `${key} 不应留在基础区（简洁模式会整区展示基础）`);
+  }
+  const agent = settingsSection("agent");
+  for (const key of ["workLogFolder", "knowledgeFolder", "knowledgeCategories", "deniedFolders", "deniedTags"]) {
+    assert.ok(agent.keys.includes(key), `${key} 应留在简洁可见的 Agent 区`);
+  }
+  assert.ok(settingsSection("backup").keys.includes("archiveFolder"), "归档目录留在简洁可见的备份区");
 });
 
 test("permissionsForWorkMode：只读档只开读取", () => {
@@ -106,13 +122,20 @@ test("工作模式标签：draft 档改名「仅新建」，权限档案不变�
   });
 });
 
-test("切换确认文案：按实际存在的 4 个权限开关生成，不再说「重置 5 个」", () => {
-  assert.equal(WORK_MODE_SWITCH_TOGGLES.length, 4, "设置页只有 4 个权限开关");
+test("切换确认文案：只重置 3 个读写开关，全量覆盖保持显式设置", () => {
+  assert.equal(WORK_MODE_SWITCH_TOGGLES.length, 3, "切换工作模式只覆写读取/新建/局部修改");
+  assert.ok(
+    !WORK_MODE_SWITCH_TOGGLES.some((toggle) => (toggle.key as string) === "agentAllowOverwrite"),
+    "全量覆盖必须由用户显式开启，切换档位不得改写它"
+  );
   const text = workModeSwitchConfirmText("confirm");
-  for (const name of ["允许读取", "允许新建", "允许局部修改", "允许全量覆盖"]) {
+  for (const name of ["允许读取", "允许新建", "允许局部修改"]) {
     assert.ok(text.includes(name), `文案应列出开关 ${name}`);
   }
-  assert.ok(!text.includes("重置 5 个"), "不得再出现「重置 5 个」");
+  assert.ok(
+    text.includes("「允许全量覆盖」需单独设置，不受切换影响"),
+    "确认文案要说明全量覆盖不被切换改写"
+  );
   assert.ok(!/重置[^。]*允许删除/.test(text), "不得声称会重置「允许删除」开关");
   assert.ok(text.includes("删除始终关闭"), "保留「删除始终关闭」的说明");
 });

@@ -73,7 +73,7 @@ export function renderOnboarding(view: DashboardView, root: HTMLElement): void {
   };
   card.createDiv({
     cls: "sd-card-sub",
-    text: t("这是一个本地优先的知识库插件。先启用本地 API、配置客户端并安装规则，再让 Agent 接入——所有写入都可审批、可回滚、可追溯。"),
+    text: t("这是一个本地优先的知识库插件。先启用本地 API、配置客户端并安装规则，再让 Agent 接入——每次写入都可审批、可追溯，对已有笔记的修改可回滚。"),
   });
   const steps = card.createDiv({ cls: "sd-onboarding-steps" });
   const step = (n: number, text: string, action?: () => void, label?: string): void => {
@@ -107,7 +107,7 @@ export function renderOnboarding(view: DashboardView, root: HTMLElement): void {
     },
     t("安装规则")
   );
-  step(4, t("让 Agent 写入一次笔记，在「审核」页审批——变更会出现在审计时间线"), () => {
+  step(4, t("让 Agent 写入一次笔记，在「审核」页审批——事件会出现在变更时间线"), () => {
     view.tab = "agent";
     view.render();
   }, t("去审核"));
@@ -142,7 +142,7 @@ function renderAuditSummary(view: DashboardView, root: HTMLElement): void {
   const summary = root.createDiv({ cls: "sd-audit-strip sd-today-audit" });
   summary.createSpan({ cls: "sd-audit-strip-title", text: t("Agent 写入审计") });
   summary.createSpan({
-    text: `${tf("待审写入 · {n}", { n: pending })} · ${t("变更记录")} ${changes} · ${t("快照")} ${snapshots}` +
+    text: `${tf("待审写入 · {n}", { n: pending })} · ${t("写入审查")} ${changes} · ${t("快照")} ${snapshots}` +
       (lastKept?.time ? ` · ${tf("最近采纳 {time}", { time: localHHmm(lastKept.time) })}` : ""),
     attr: { title: lastKept?.path || "" },
   });
