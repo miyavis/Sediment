@@ -72,6 +72,8 @@ const TOOLS = [
         path: { type: "string" },
         content: { type: "string" },
         action: { type: "string", enum: ["create", "append", "overwrite"], description: "默认 create" },
+        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },
+        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },
         idempotencyKey: {
           type: "string",
           description: "可选幂等键；同键重放返回首次结果，不重复落盘",
@@ -99,6 +101,8 @@ const TOOLS = [
         ifMatch: { type: "string" },
         expectedMtime: { type: "number" },
         dryRun: { type: "boolean" },
+        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },
+        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },
         idempotencyKey: {
           type: "string",
           description: "可选幂等键；同键重放返回首次结果，不重复落盘",
@@ -117,6 +121,8 @@ const TOOLS = [
         tags: { type: "array", items: { type: "string" } },
         sourcePath: { type: "string" },
         sourceLine: { type: "number" },
+        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },
+        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },
         idempotencyKey: {
           type: "string",
           description: "可选幂等键；同键重放返回首次结果，不重复落盘",
@@ -139,6 +145,8 @@ const TOOLS = [
         agent: { type: "string" },
         source: { type: "string" },
         links: { type: "array", items: { type: "string" } },
+        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },
+        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },
         idempotencyKey: {
           type: "string",
           description: "可选幂等键；同键重放返回首次结果，不重复落盘",
@@ -161,6 +169,8 @@ const TOOLS = [
         openQuestions: { type: "string" },
         files: { type: "array", items: { type: "string" } },
         tags: { type: "array", items: { type: "string" } },
+        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },
+        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },
         idempotencyKey: {
           type: "string",
           description: "可选幂等键；同键重放返回首次结果，不重复落盘",
@@ -384,6 +394,41 @@ function assertSafePathArgs(toolName, args) {
   }
 }
 
+// Discover the active vault's modules on each list request. The HTTP layer
+// checks every operation too, including calls from clients with stale schemas.
+async function availableTools() {
+  let modules;
+  try { modules = (await call("/health")).modules; }
+  catch { return TOOLS; } // Older servers or offline discovery.
+  if (!Array.isArray(modules)) return TOOLS;
+  const active = new Set(modules);
+  const required = {
+    get_daily_context: ["memo", "logs", "stats", "agentTasks"],
+    add_memo: ["memo"], record_work_log: ["logs"], manage_tasks: ["tasks"],
+  };
+  const tools = TOOLS.filter(tool => (required[tool.name] ?? []).every(key => active.has(key)))
+    .map(tool => JSON.parse(JSON.stringify(tool)));
+  for (const tool of tools) {
+    const props = tool.inputSchema.properties;
+    if (tool.name === "search_notes" && !active.has("semantic")) {
+      tool.description = "全文检索笔记。";
+      props.mode.enum = ["text"];
+    }
+    if (tool.name === "manage_tasks" && !active.has("agentTasks")) {
+      tool.description = "管理待办：list、complete、snapshot。";
+      props.action.enum = ["list", "complete", "snapshot"];
+      props.scope.enum = ["today", "overdue", "all"];
+    }
+    if (tool.name === "get_workspace_state") {
+      const deps = { stats: "stats", pomodoro: "focus", weekly_review: "logs", work_logs: "logs" };
+      props.sections.items.enum = props.sections.items.enum.filter(key => !deps[key] || active.has(deps[key]));
+      tool.description = "查询当前启用的工作区数据。";
+      props.sections.description = props.sections.items.enum.join(", ");
+    }
+  }
+  return tools;
+}
+
 async function dispatch(name, args) {
   const tool = TOOLS.find((candidate) => candidate.name === name);
   if (!tool) throw new Error(`未知工具：${name}`);
@@ -399,6 +444,7 @@ async function dispatch(name, args) {
       ? { "Idempotency-Key": args.idempotencyKey }
       : {};
 
+  const review = { changeSetId: args.changeSetId, rationale: args.rationale };
   switch (name) {
     case "get_daily_context":
       return call("/context", { days: args.days ?? 7 });
@@ -417,9 +463,9 @@ async function dispatch(name, args) {
         ? call("/note-metadata", { path: args.path })
         : call("/note", { path: args.path });
     case "write_note":
-      return call("/note", { path: args.path, content: args.content, mode: args.action ?? "create" }, "POST", idemHeaders);
+      return call("/note", { ...review, path: args.path, content: args.content, mode: args.action ?? "create" }, "POST", idemHeaders);
     case "patch_note":
-      return call("/patch-note", {
+      return call("/patch-note", { ...review,
         path: args.path,
         heading: args.heading ?? "",
         find: args.find ?? "",
@@ -432,14 +478,14 @@ async function dispatch(name, args) {
         dryRun: args.dryRun === true,
       }, "POST", idemHeaders);
     case "add_memo":
-      return call("/memo", {
+      return call("/memo", { ...review,
         text: args.text,
         tags: args.tags ?? [],
         sourcePath: args.sourcePath ?? "",
         sourceLine: args.sourceLine ?? 0,
       }, "POST", idemHeaders);
     case "add_knowledge":
-      return call("/knowledge", {
+      return call("/knowledge", { ...review,
         title: args.title,
         content: args.content,
         category: args.category ?? "",
@@ -450,7 +496,7 @@ async function dispatch(name, args) {
         links: args.links ?? [],
       }, "POST", idemHeaders);
     case "record_work_log":
-      return call("/worklog", {
+      return call("/worklog", { ...review,
         agent: args.agent ?? "",
         task: args.task,
         summary: args.summary,
@@ -473,11 +519,12 @@ async function dispatch(name, args) {
       throw new Error("manage_tasks.action 无效");
     case "get_workspace_state":
       {
-        const allowed = new Set(["stats", "graph", "pomodoro", "weekly_review", "tool_activity", "work_logs", "categories"]);
+        const schema = (await availableTools()).find(item => item.name === name);
+        const allowed = new Set(schema.inputSchema.properties.sections.items.enum);
         const requested = Array.isArray(args.sections)
           ? args.sections.filter((section) => allowed.has(section))
           : ["stats", "pomodoro", "tool_activity", "work_logs", "categories"];
-        const sections = [...new Set(requested)];
+        const sections = [...new Set(requested)].filter(section => allowed.has(section));
         const state = {};
         const reads = [];
         // 单段失败不拖垮整个聚合：把错误留在该段，其余正常返回。
@@ -549,12 +596,12 @@ async function handle(message) {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "sediment", version: "1.6.5" },
+          serverInfo: { name: "sediment", version: "2.0.0" },
         },
       });
       break;
     case "tools/list":
-      send({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
+      send({ jsonrpc: "2.0", id, result: { tools: await availableTools() } });
       break;
     case "tools/call":
       try {

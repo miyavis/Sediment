@@ -21,7 +21,7 @@ export function parseBackupKeep(value: string): { count: number; valid: boolean 
 /** 解析审计记录保留条数：仅正整数有效，非法值回退 fallback，合法值按硬顶截断。 */
 export function parseRetentionCount(value: string, fallback: number): { count: number; valid: boolean } {
   const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return { count: fallback, valid: false };
+  if (!/^\d+$/.test(trimmed) || Number(trimmed) < 1 || !Number.isFinite(Number(trimmed))) return { count: fallback, valid: false };
   return { count: clampRetention(Number(trimmed), fallback), valid: true };
 }
 

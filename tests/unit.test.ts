@@ -1,5 +1,6 @@
 // 测试入口：各 suite 由 helpers 提供共享桩与工具。
 import "./suites/core.test";
+import "./suites/retention.test";
 import "./suites/agent.test";
 import "./suites/views.test";
 import "./suites/misc.test";

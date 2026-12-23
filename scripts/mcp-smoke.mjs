@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { runBridge } from "./node-fixture.mjs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,39 +76,11 @@ const messages = [
   },
 ];
 
-const child = spawn(process.execPath, [path.join(root, "mcp-server/index.mjs")], {
-  cwd: root,
-  env: { ...process.env, SEDIMENT_URL: `http://127.0.0.1:${port}`, SEDIMENT_TOKEN: "smoke-token" },
-  stdio: ["pipe", "pipe", "pipe"],
-});
-let stdout = "";
-let stderr = "";
-child.stdout.setEncoding("utf8");
-child.stderr.setEncoding("utf8");
-child.stdout.on("data", (chunk) => { stdout += chunk; });
-child.stderr.on("data", (chunk) => { stderr += chunk; });
-child.stdin.end(`${messages.map((message) => JSON.stringify(message)).join("\n")}\n`);
-
-// 子进程卡死时不能让整个 check 无限挂起：超时后强杀并按失败退出。
-const WATCHDOG_MS = 60_000;
-let timedOut = false;
-const watchdog = setTimeout(() => {
-  timedOut = true;
-  child.kill("SIGKILL");
-}, WATCHDOG_MS);
-const status = await new Promise((resolve) => {
-  child.on("error", (error) => {
-    console.error(`mcp bridge failed to start: ${error.message}`);
-    resolve(1);
-  });
-  child.on("close", resolve);
-});
-clearTimeout(watchdog);
-await new Promise((resolve) => server.close(resolve));
-if (timedOut) {
-  console.error(`mcp bridge timed out after ${WATCHDOG_MS / 1000}s`);
-  process.exit(1);
-}
+const { status, stdout, stderr } = await runBridge(
+  path.join(root, "mcp-server/index.mjs"),
+  messages.map(message => JSON.stringify(message)).join("\n") + "\n",
+  { ...process.env, SEDIMENT_URL: "http://127.0.0.1:" + port, SEDIMENT_TOKEN: "smoke-token" }
+).finally(() => new Promise(resolve => server.close(resolve)));
 if (status !== 0) {
   console.error(stderr || "mcp bridge failed");
   process.exit(1);

@@ -1,3 +1,4 @@
+import { dialogTitle, dialogActions } from "./dialog-layout";
 import { App, Modal, Notice, Setting } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import { DEFAULT_EXPORT_OPTIONS, exportData, type ExportOptions } from "../features/export";
@@ -14,7 +15,7 @@ export class ExportModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h2", { text: t("导出数据") });
+    dialogTitle(this, t("导出数据"));
     contentEl.createDiv({
       cls: "sd-setup-hint",
       text: t("访问令牌等敏感设置永不导出。速记正文与文件路径默认剔除，勾选后才包含。文件写入库内 sediment-export/ 目录。"),
@@ -79,7 +80,7 @@ export class ExportModal extends Modal {
         })
       );
 
-    new Setting(contentEl).addButton((button) =>
+    new Setting(dialogActions(contentEl)).addButton((button) =>
       button.setButtonText(t("导出")).setCta().onClick(() => {
         button.setDisabled(true);
         void exportData(this.plugin.store, this.plugin.app.vault, this.options)

@@ -48,6 +48,7 @@ export interface BridgeWriteNoteProposal {
   id: string;
   agent: string;
   tool: "write_note";
+  changeSetId?: string;
   note?: string;
   args: { path: string; content: string; mode: "create" | "overwrite" | "append" };
 }
@@ -56,6 +57,7 @@ export interface BridgePatchNoteProposal {
   id: string;
   agent: string;
   tool: "patch_note";
+  changeSetId?: string;
   note?: string;
   args: { input: BridgePatchNoteInput };
 }
@@ -64,6 +66,7 @@ export interface BridgeKnowledgeProposal {
   id: string;
   agent: string;
   tool: "add_knowledge";
+  changeSetId?: string;
   note?: string;
   args: { input: KnowledgeInput };
 }
@@ -190,6 +193,10 @@ export function parseBridgeProposal(id: string, raw: unknown): BridgeParseResult
   const agent = normalizeBridgeAgent(raw.agent);
   if (!agent) return fail("invalid_schema", "agent 必须是非空字符串（≤64 字符）");
   const note = typeof raw.note === "string" ? raw.note.slice(0, BRIDGE_MAX_NOTE_LENGTH) : undefined;
+  if (raw.changeSetId !== undefined && (typeof raw.changeSetId !== "string" || !/^[\w.-]{1,64}$/.test(raw.changeSetId))) {
+    return fail("invalid_schema", "Invalid changeSetId");
+  }
+  const setFields = typeof raw.changeSetId === "string" ? { changeSetId: raw.changeSetId } : {};
   const tool = raw.tool;
   if (tool !== "write_note" && tool !== "patch_note" && tool !== "add_knowledge") {
     return fail("invalid_schema", "tool 只支持 write_note / patch_note / add_knowledge");
@@ -209,7 +216,7 @@ export function parseBridgeProposal(id: string, raw: unknown): BridgeParseResult
         id,
         agent,
         tool: "write_note",
-        ...(note ? { note } : {}),
+        ...setFields, ...(note ? { note } : {}),
         args: { path, content: args.content, mode: mode ?? "create" },
       },
     };
@@ -266,7 +273,7 @@ export function parseBridgeProposal(id: string, raw: unknown): BridgeParseResult
     if (expectedMtime !== undefined) input.expectedMtime = expectedMtime;
     return {
       ok: true,
-      proposal: { id, agent, tool: "patch_note", ...(note ? { note } : {}), args: { input } },
+      proposal: { id, agent, tool: "patch_note", ...setFields, ...(note ? { note } : {}), args: { input } },
     };
   }
 
@@ -296,6 +303,6 @@ export function parseBridgeProposal(id: string, raw: unknown): BridgeParseResult
   if (inputAgent !== undefined) input.agent = inputAgent;
   return {
     ok: true,
-    proposal: { id, agent, tool: "add_knowledge", ...(note ? { note } : {}), args: { input } },
+    proposal: { id, agent, tool: "add_knowledge", ...setFields, ...(note ? { note } : {}), args: { input } },
   };
 }

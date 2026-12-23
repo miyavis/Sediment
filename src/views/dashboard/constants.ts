@@ -1,12 +1,14 @@
 /** 看板共享常量与类型（避免 section 模块反向 import 视图造成运行时循环依赖）。 */
 
-export type TabKey = "today" | "insights" | "agent";
+export type TabKey = "today" | "insights" | "agent" | "clients" | "modules";
 export type RangeKey = "7d" | "30d" | "90d" | "ytd" | "1y";
 
 /** 页签顺序审计优先：打开看板的第一目标是「连接 Agent → 处理待审」，统计在后。 */
 export const TABS: Array<[TabKey, string]> = [
-  ["agent", "审核"],
+  ["agent", "审计中心"],
+  ["clients", "Agent 管理"],
   ["today", "今日"],
+  ["modules", "扩展模块"],
   ["insights", "知识地层"],
 ];
 

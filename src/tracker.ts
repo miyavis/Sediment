@@ -107,6 +107,9 @@ export class Tracker {
   private modifyTimers = new Map<string, number>();
   private startedAt: number;
   private ready = false;
+  private active = true;
+  private registered = false;
+  private generation = 0;
 
   constructor(
     private plugin: Plugin,
@@ -126,6 +129,7 @@ export class Tracker {
 
   /** 插件 onload 用：不 await 全库快照，先注册事件让启动更快。 */
   startDeferred(): void {
+    this.active = true;
     this.registerEvents();
     this.baselineReady = this.snapshotBaseline();
   }
@@ -133,16 +137,19 @@ export class Tracker {
   /** 并发 4 路预取基线，避免大库冷启动时逐个 cachedRead 阻塞。 */
   private async snapshotBaseline(): Promise<void> {
     const vault = this.plugin.app.vault;
+    const generation = ++this.generation;
     const queue = [...vault.getMarkdownFiles()];
     const worker = async (): Promise<void> => {
-      while (queue.length > 0) {
+      while (generation === this.generation && queue.length > 0) {
         const file = queue.shift();
         if (!file || this.baseline.has(file.path)) continue;
         const snap = await this.snapshot(file);
+        if (generation !== this.generation) return;
         if (snap) this.baseline.set(file.path, snap);
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
+    if (generation !== this.generation) return;
 
     // 恢复今天已计过的编辑会话，重启 Obsidian 不重复计分。
     const today = this.store.todayKey();
@@ -153,15 +160,17 @@ export class Tracker {
   }
 
   private registerEvents(): void {
+    if (this.registered) return;
+    this.registered = true;
     const vault = this.plugin.app.vault;
     this.plugin.registerEvent(
       vault.on("create", (file) => {
-        if (file instanceof TFile) void this.onCreate(file);
+        if (this.active && file instanceof TFile) void this.onCreate(file);
       })
     );
     this.plugin.registerEvent(
       vault.on("modify", (file) => {
-        if (file instanceof TFile) this.scheduleModify(file);
+        if (this.active && file instanceof TFile) this.scheduleModify(file);
       })
     );
     this.plugin.registerEvent(
@@ -204,6 +213,10 @@ export class Tracker {
 
   /** 停用插件时清理未执行的去抖修改任务与待结算的 Agent 窗口。 */
   stop(): void {
+    this.active = false;
+    this.ready = false;
+    this.generation++;
+    this.baseline.clear();
     for (const timer of this.modifyTimers.values()) this.clock.clearTimeout(timer);
     this.modifyTimers.clear();
     for (const path of [...this.pendingAgent.keys()]) this.clearPendingAgent(path);
@@ -223,13 +236,14 @@ export class Tracker {
     const timer = this.clock.setTimeout(() => {
       this.modifyTimers.delete(file.path);
       // 启动预取未完成时先等基线，否则会把编辑后的内容当成基线而漏计。
-      void this.baselineReady.then(() => this.onModify(file));
+      void this.baselineReady.then(() => this.active ? this.onModify(file) : undefined);
     }, 120);
     this.modifyTimers.set(file.path, timer);
   }
 
   /** Agent API 写入前调用：标记来源，随后触发的 vault 事件不计入人类统计。 */
   markAgentWrite(path: string): void {
+    if (!this.active) return;
     const now = this.clock.now();
     this.agentWrites.set(path, now);
     for (const [key, at] of this.agentWrites) {
@@ -316,9 +330,11 @@ export class Tracker {
     if (!this.ready || !file.path.endsWith(".md") || this.isExcluded(file.path)) return;
     // Obsidian 启动时会为已有文件补发 create 事件，不能当成"新建笔记"统计。
     if (file.stat.ctime < this.startedAt - 60_000) return;
+    const generation = this.generation;
     let text: string;
     try {
       text = await this.plugin.app.vault.cachedRead(file);
+      if (generation !== this.generation) return;
     } catch {
       // 读不到就不建基线：下一次 modify 会按「无基线」先建基线，避免整篇误计为新增。
       return;
@@ -354,7 +370,9 @@ export class Tracker {
 
   private async onModify(file: TFile): Promise<void> {
     if (!this.ready || !file.path.endsWith(".md") || this.isExcluded(file.path)) return;
+    const generation = this.generation;
     const snap = await this.snapshot(file);
+    if (generation !== this.generation) return;
     // 读取失败时保留原基线，等下一次能读到时再算 diff，避免误计整篇内容。
     if (!snap) return;
 

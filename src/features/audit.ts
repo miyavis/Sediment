@@ -84,6 +84,10 @@ export function readBackup(plugin: SedimentPlugin, name: string): string {
 }
 
 export interface RestoreBackupMeta {
+  pendingId?: string;
+  expectedHash?: string;
+  snapshotHash?: string;
+  checkBase?: (current: string | null) => void;
   tool?: string;
   agent?: string;
 }
@@ -114,6 +118,7 @@ export async function restoreBackup(
     throw new Error(reason);
   }
   const content = snapshot.content;
+  if (meta.snapshotHash && contentHash(content) !== meta.snapshotHash) throw new Error(t("快照内容不匹配"));
   // 恢复本身也必须可再撤销：先保存当前内容，且清理时不得删掉正在恢复的源快照。
   const api = (plugin as SedimentPlugin & {
     agentApi?: { backupNote?: (path: string, content: string, meta?: RestoreBackupMeta, preserveId?: string) => string };
@@ -122,6 +127,8 @@ export async function restoreBackup(
   // 用先前读到的副本建快照会让这次回退本身不可撤销。
   let beforeHash = "";
   await plugin.app.vault.process(file, (current) => {
+    meta.checkBase?.(current);
+    if (meta.expectedHash && contentHash(current) !== meta.expectedHash) throw new Error(t("文件已有后续修改"));
     const rollbackId = api?.backupNote?.(file.path, current, {
       tool: meta.tool ?? "restore_snapshot",
       agent: meta.agent ?? "user",
@@ -136,7 +143,7 @@ export async function restoreBackup(
   // 不可逆恢复必须留下审批决定：审计记录不可静默缺失。
   plugin.store.recordWriteDecision(
     {
-      id: `restore:${name}:${Date.now()}`,
+      id: meta.pendingId ?? `restore:${name}:${Date.now()}`,
       tool: meta.tool ?? "restore_snapshot",
       agent: meta.agent ?? "user",
       path: file.path,

@@ -1,3 +1,4 @@
+import { dialogTitle } from "./dialog-layout";
 import { App, Component, MarkdownRenderer, Modal } from "obsidian";
 
 /** 审核前只读预览 AI 草稿内容，不改变任何文件。 */
@@ -16,7 +17,7 @@ export class DraftPreviewModal extends Modal {
     this.component.load();
     const { contentEl } = this;
     contentEl.addClass("sd-draft-preview");
-    contentEl.createEl("h2", { text: this.titleText });
+    dialogTitle(this, this.titleText);
     const body = contentEl.createDiv({ cls: "sd-review-preview" });
     void MarkdownRenderer.render(this.app, this.content, body, "", this.component);
   }

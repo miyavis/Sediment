@@ -1,4 +1,5 @@
 import { Modal, Notice } from "obsidian";
+import { dialogTitle, dialogActions } from "./dialog-layout";
 import type { SedimentPlugin } from "../main";
 import { listMcpInstallations, uninstallMcp } from "../features/uninstall";
 import { t, tf } from "../i18n";
@@ -12,7 +13,7 @@ export class McpUninstallModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.addClass("sd-mcp-uninstall");
-    contentEl.createEl("h2", { text: t("一键卸载 MCP 接入") });
+    dialogTitle(this, t("一键卸载 MCP 接入"));
     contentEl.createDiv({
       cls: "sd-card-sub",
       text: t("只移除智能体客户端里的 sediment 配置和库内桥接脚本；不会删除笔记、日记或统计数据。客户端配置会先备份为 .bak。"),
@@ -52,7 +53,7 @@ export class McpUninstallModal extends Modal {
       list.createDiv({ cls: "sd-empty", text: t("没有发现已接入的 MCP 配置或桥接脚本。") });
     }
 
-    const actions = contentEl.createDiv({ cls: "sd-uninstall-actions" });
+    const actions = dialogActions(contentEl, "sd-uninstall-actions");
     actions.createEl("button", { text: t("取消") }).onclick = () => this.close();
     const execute = actions.createEl("button", { cls: "mod-warning", text: t("执行卸载") });
     execute.onclick = () => {

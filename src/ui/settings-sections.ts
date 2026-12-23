@@ -29,6 +29,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     title: "Agent 权限",
     keys: [
       "agentWorkMode",
+      "agentReviewFolders",
+      "agentAutoCreateFolder",
+      "agentReviewOverwrites",
       "agentAccessMode",
       "agentAllowedFolders",
       "agentAllowRead",
@@ -100,6 +103,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     title: "一键配置智能体客户端",
     keys: [],
   },
+];
+
+export const SETTINGS_GROUPS: ReadonlyArray<[string, string[]]> = [
+  ["基础", ["basics"]],
+  ["Agent", ["agent", "connection", "clients"]],
+  ["数据", ["backup"]],
+  ["外观", ["appearance"]],
+  ["高级设置", ["stats", "search"]],
 ];
 
 export function settingsSection(id: string): SettingsSection {

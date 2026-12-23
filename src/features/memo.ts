@@ -1,3 +1,4 @@
+import { enabled } from "../modules";
 import { Notice, TFile } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import type { MemoRecord } from "../types";
@@ -184,14 +185,14 @@ export class MemoManager {
     text: string,
     tags: string[] = [],
     source?: { path: string; line: number },
-    options?: { date?: string }
+    options?: { date?: string; path?: string; beforeWrite?: (current: string | null, next: string) => void }
   ): Promise<MemoRecord | null> {
     const clean = text.trim();
     if (!clean) return null;
     const now = new Date();
 
     // 速记框写 #todo 前缀即自动转成待办，无需切换模式或额外输入框。
-    const todo = parseTodoPrefix(clean);
+    const todo = options?.path || !enabled(this.store.settings, "tasks") ? null : parseTodoPrefix(clean);
     if (todo) {
       if (todo.invalidDate) new Notice(t("日期无效，已按今天处理"));
       if (todo.invalidTime) new Notice(t("时间无效，已忽略"));
@@ -225,8 +226,9 @@ export class MemoManager {
 
     // 先落日记再入内存库：反向顺序一旦日记写入失败，用户重试会在列表里多出一条重复记录。
     try {
-      await this.appendToDailyNote(memo);
+      await this.appendToDailyNote(memo, options?.path, options?.beforeWrite);
     } catch (error) {
+      if (options?.path) throw error;
       logError(this.plugin.store, "速记写入日记失败", error);
       new Notice(t("速记写入日记失败，已保留输入，请重试"));
       return null;
@@ -297,20 +299,12 @@ export class MemoManager {
     return this.addTasks({ items: [text] }, date, time);
   }
 
-  private async appendToDailyNote(memo: MemoRecord): Promise<void> {
+  private async appendToDailyNote(memo: MemoRecord, frozenPath?: string, beforeWrite?: (current: string | null, next: string) => void): Promise<void> {
     const vault = this.plugin.app.vault;
-    const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
-    const path = this.dailyNotePath(memo.date);
-
-    await ensureFolder(vault, folder);
+    const path = frozenPath ?? this.dailyNotePath(memo.date);
     await ensureParentFolder(vault, path);
     const existing = vault.getAbstractFileByPath(path);
-    const file: TFile =
-      existing instanceof TFile
-        ? existing
-        : await vault.create(path, `# ${memo.date}\n\n`);
-
-    await vault.process(file, (content) => {
+    const render = (content: string) => {
       const heading = this.memoHeading();
       const callout = `${this.calloutHeader(memo)}\n${memo.text
         .split("\n")
@@ -327,7 +321,18 @@ export class MemoManager {
         next = `${content.trimEnd()}\n\n${heading}\n\n${callout}`;
       }
       return next;
-    });
+    };
+    if (existing instanceof TFile) {
+      await vault.process(existing, (current) => {
+        const next = render(current);
+        beforeWrite?.(current, next);
+        return next;
+      });
+    } else {
+      const next = render(`# ${memo.date}\n\n`);
+      beforeWrite?.(null, next);
+      await vault.create(path, next);
+    }
   }
 
   private calloutHeader(memo: MemoRecord): string {

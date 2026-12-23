@@ -1,3 +1,4 @@
+import { enabled } from "../modules";
 /** 设置页「连接」分区：本地 Agent API、令牌与实验性接入。 */
 import { Notice, Setting } from "obsidian";
 import { generateToken } from "../agent/api";
@@ -159,7 +160,7 @@ export function renderConnectionSection(ctx: SettingsSectionContext): void {
       })
     );
 
-  new Setting(containerEl)
+  if (enabled(settings, "memo")) new Setting(containerEl)
     .setName(t("允许外部协议写入速记"))
     .setDesc(t("允许网页通过 obsidian://sediment?action=memo&text= 写入，默认关闭；开启后单条最多 2000 字。"))
     .addToggle((toggle) =>

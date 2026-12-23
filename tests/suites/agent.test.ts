@@ -1,12 +1,16 @@
 // agent — 从 unit.test.ts 拆出，helpers 来自 ../helpers
 import { test } from "node:test";
+import { normalizeSettings } from "../../src/data/store-sanitize";
+import { features, toggleFeature, FEATURES } from "../../src/modules";
+import { needsReview, reviewRisk } from "../../src/agent/review-policy";
+import { recoveryTarget, restoreSet, scanChanges } from "../../src/features/change-sets";
 import assert from "node:assert/strict";
 import { Notice, TFile, type Plugin } from "obsidian";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { spawnSync } from "node:child_process";
+import { runBridge } from "../../scripts/node-fixture.mjs";
 import { contentHash } from "../../src/utils/hash";
 import { configureAgent, configSnippet, isAgentConfigured, resolveBridgePath } from "../../src/agent/setup";
 import * as setupNs from "../../src/agent/setup";
@@ -1399,6 +1403,127 @@ async function withAgentServer(
   }
 }
 
+test("MCP stdio → HTTP → 审批、驳回和快照回滚", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-mcp-flow-"));
+  try {
+    await withAgentServer({ agentWorkMode: "confirm", agentAllowOverwrite: true, enableAuditSnapshot: true },
+      { "notes/a.md": "original" }, 60000, async ({ ctx }) => {
+        ctx.plugin.app.vault.adapter = { getFullPath: (p: string) => path.join(tmp, p) };
+        ctx.plugin.app.vault.configDir = ".obsidian";
+        const call = async (name: string, args: Record<string, string>) => {
+          const msg = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } };
+          const res = await runBridge(path.resolve("mcp-server/index.mjs"), JSON.stringify(msg) + "\n", {
+            ...process.env, SEDIMENT_URL: "http://127.0.0.1:" + ctx.store.settings.agentServerPort, SEDIMENT_TOKEN: "unit-token",
+          });
+          assert.equal(res.status, 0, res.stderr);
+          const reply = JSON.parse(res.stdout) as { result: { isError?: boolean; content: {text: string}[] } };
+          assert.ok(!reply.result.isError, res.stdout);
+          return reply.result.content[0].text;
+        };
+        const note = { path: "notes/a.md" };
+        assert.match(await call("read_note", note), /original/);
+        await call("write_note", { ...note, action: "append", content: "reject-me" });
+        const rejected = ctx.pendingWrites[0].id;
+        ctx.api.rejectPendingWrite(rejected);
+        assert.match(await call("get_pending_status", { id: rejected }), /rejected/);
+        assert.equal(ctx.files.get(note.path), "original");
+        await call("write_note", { ...note, action: "append", content: "approved-edit" });
+        assert.equal(ctx.files.get(note.path), "original");
+        await ctx.api.approvePendingWrite(ctx.pendingWrites[0].id);
+        assert.match(await call("read_note", note), /approved-edit/);
+        await call("manage_changes", { action: "revert", snapshotId: ctx.store.data.snapshots[0].id });
+        assert.match(ctx.files.get(note.path) ?? "", /approved-edit/);
+        const undo = ctx.pendingWrites[0].id;
+        await ctx.api.approvePendingWrite(undo);
+        assert.equal(ctx.files.get(note.path), "original");
+        assert.match(await call("get_pending_status", { id: undo }), /approved/);
+      });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("1.6.5 数据升级后切换三种模式并重载，速记、快照、调用记录和权限保留", async () => {
+  const legacy = {
+    version: 1,
+    settings: { lastSeenVersion: "1.6.5", backupEnabled: false, agentWorkMode: "confirm",
+      agentAllowOverwrite: false, agentServerToken: "x".repeat(32), knowledgeFolder: "custom/kb" },
+    memos: [{ id: "old", date: "2026-12-01", time: "12:00", text: "旧速记", tags: ["项目"], converted: false }],
+    snapshots: [{ id: "s", path: "notes/a.md", time: "2026-12-01T12:00:00Z" }],
+    toolCalls: [{ agent: "test", tool: "write", time: "2026-12-01T12:00:00Z", path: "notes/a.md" }],
+  };
+  const { plugin } = fakePluginWith(fakeVault().vault, legacy);
+  const store = new Store(plugin);
+  await store.load();
+  assert.deepEqual(features(store.settings), FEATURES);
+  for (const mode of ["simple", "enhanced", "custom"] as const) {
+    store.settings.profile = mode;
+    await store.flush();
+    const copy = new Store(plugin);
+    await copy.load();
+    assert.equal(copy.settings.profile, mode);
+    assert.equal(copy.settings.agentWorkMode, "confirm");
+    assert.equal(copy.settings.agentAllowOverwrite, false);
+    assert.equal(copy.settings.knowledgeFolder, "custom/kb");
+    assert.equal(copy.settings.agentServerToken, legacy.settings.agentServerToken);
+    assert.deepEqual(copy.data.memos, legacy.memos);
+    assert.equal(copy.data.snapshots[0].id, "s");
+    assert.equal(copy.data.toolCalls[0].path, "notes/a.md");
+  }
+});
+
+test("profiles: safe new defaults, legacy migration and reversible dependencies", () => {
+  const s = normalizeSettings({});
+  assert.deepEqual(features(s), []);
+  assert.deepEqual(features(normalizeSettings({ lastSeenVersion: "2.0.0" })), FEATURES);
+  toggleFeature(s, "agentTasks", true);
+  toggleFeature(s, "yearly", true);
+  assert.deepEqual(features(s), ["memo", "tasks", "agentTasks", "stats", "insights", "yearly"]);
+  toggleFeature(s, "memo", false);
+  toggleFeature(s, "stats", false);
+  assert.deepEqual(features(s), ["tasks"]);
+  const saved = normalizeSettings(s);
+  saved.profile = "simple";
+  assert.deepEqual(features(saved), []);
+  saved.profile = "custom";
+  assert.deepEqual(features(saved), ["tasks"]);
+});
+
+test("module changes immediately gate HTTP endpoints and tool discovery", async () => {
+  await withAgentServer({ profile: "simple" }, {}, 60_000, async ({ ctx }) => {
+    const s = ctx.store.settings;
+    const tools = async () => {
+      const result = await runBridge(path.resolve("mcp-server/index.mjs"),
+        JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n",
+        { ...process.env, SEDIMENT_URL: "http://127.0.0.1:" + s.agentServerPort, SEDIMENT_TOKEN: "unit-token" });
+      assert.equal(result.status, 0, result.stderr);
+      const reply = JSON.parse(result.stdout) as { result: { tools: { name: string }[] } };
+      return reply.result.tools.map(tool => tool.name);
+    };
+    const simple = await tools();
+    assert.equal(simple.length, 11);
+    assert.ok(simple.includes("get_pending_status") && !simple.includes("add_memo"));
+    const get = (route: string) => rawHttp(s.agentServerPort,
+      `GET /${route} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAuthorization: Bearer unit-token\r\n\r\n`);
+    assert.match(await get("health"), /"modules":\s*\[\]/);
+    assert.match(await get("memos"), /MODULE_DISABLED/);
+    assert.match(await get("tasks"), /MODULE_DISABLED/);
+    assert.match(await get("pending"), /200 OK/);
+    s.profile = "enhanced";
+    assert.match(await get("health"), /"memo"/);
+    const enhanced = await tools();
+    assert.equal(enhanced.length, 15);
+    assert.ok(enhanced.includes("add_memo") && enhanced.includes("manage_tasks"));
+    assert.match(await get("memos"), /200 OK/);
+    assert.match(await get("pomodoro"), /MODULE_DISABLED/);
+    toggleFeature(s, "agentTasks", false);
+    assert.match(await get("tasks?scope=agent"), /MODULE_DISABLED/);
+    const custom = await tools();
+    assert.equal(custom.length, 14);
+    assert.ok(!custom.includes("get_daily_context") && custom.includes("manage_tasks"));
+  });
+});
+
 const countOf = (text: string, needle: string): number => text.split(needle).length - 1;
 
 test("HTTP 幂等：同 key 重放只落盘一次；不同 key 各自落盘；无 key 行为不变；超窗口可重放", async () => {
@@ -1696,8 +1821,12 @@ interface CapturedCommand {
 function capturePluginCommands(host: Record<string, unknown>): Map<string, CapturedCommand> {
   const commands = new Map<string, CapturedCommand>();
   const proto = SedimentPlugin.prototype as unknown as { registerCommands(this: unknown): void };
+  const store = host.store as { settings: SedimentSettings };
+  store.settings.profile = "custom";
+  store.settings.customModules = "stats,decor";
   proto.registerCommands.call({
     ...host,
+    moduleCommands: new Set(),
     addCommand: (command: CapturedCommand) => {
       commands.set(command.id, command);
       return command;
@@ -2090,5 +2219,125 @@ test("getToday().streak 与看板同一口径：夏令时回拨日不把同一�
     globalThis.Date = previousDate;
     if (previousTz === undefined) delete process.env.TZ;
     else process.env.TZ = previousTz;
+  }
+});
+
+test("approval preserves append payload across rebases and legacy records", async () => {
+  const path = "notes/a.md";
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { [path]: "base" });
+  const append = async (text: string) => pendingIdOf(await ctx.api.writeNote(path, text, "append") as HoldResult);
+  const first = await append("one");
+  const second = await append("two");
+  await ctx.api.approvePendingWrite(first);
+  assert.equal(ctx.files.get(path), "base\n\none");
+  assert.equal(ctx.pendingWrites[0].after, "base\n\none\n\ntwo");
+  await ctx.api.approvePendingWrite(second);
+  const legacy = await append("three");
+  delete ctx.pendingWrites[0].request.args.content;
+  await ctx.api.approvePendingWrite(legacy);
+  assert.equal(ctx.files.get(path), "base\n\none\n\ntwo\n\nthree");
+});
+
+test("approval rechecks content inside process", async () => {
+  const path = "notes/a.md";
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" }, { [path]: "base" });
+  ctx.store.settings.agentAllowOverwrite = true;
+  const id = pendingIdOf(await ctx.api.writeNote(path, "new", "overwrite") as HoldResult);
+  const vault = ctx.plugin.app.vault;
+  const processFile = vault.process.bind(vault);
+  vault.process = (...args: unknown[]) => {
+    ctx.files.set(path, "human");
+    return processFile(...args);
+  };
+  await assert.rejects(ctx.api.approvePendingWrite(id), e => asApiError(e).code === "CONTENT_CHANGED");
+  assert.equal(ctx.files.get(path), "human");
+  assert.equal(ctx.pendingWrites.length, 1);
+});
+
+test("failed memo stays pending and retries on the approved path", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm" });
+  const id = pendingIdOf(await ctx.api.addMemo("memo") as HoldResult);
+  const path = ctx.pendingWrites[0].path;
+  ctx.store.settings.dailyNoteFolder = "different";
+  const add = ctx.plugin.memos.add;
+  ctx.plugin.memos.add = async () => null;
+  await assert.rejects(ctx.api.approvePendingWrite(id), e => asApiError(e).code === "WRITE_FAILED");
+  assert.equal(ctx.store.data.writeDecisions.length, 0);
+  assert.equal(ctx.pendingWrites.length, 1);
+  ctx.plugin.memos.add = add;
+  await ctx.api.approvePendingWrite(id);
+  assert.ok(ctx.files.get(path)?.includes("memo"));
+});
+
+test("review rules preserve protected folders, sets and explicit holds", () => {
+  const s = { ...DEFAULT_SETTINGS, agentAutoCreateFolder: "Inbox", agentReviewFolders: "Inbox/private,Finance" };
+  assert.equal(needsReview(s, "Inbox/x.md", {}, "create"), false);
+  assert.equal(needsReview(s, "Inbox2/x.md", {}, "create"), true);
+  assert.equal(needsReview(s, "Inbox/Private/x.md", {}, "create"), true);
+  assert.equal(needsReview(s, "Inbox/x.md", { hold: true }, "create"), true);
+  assert.equal(needsReview(s, "Inbox/x.md", { changeSetId: "set" }, "create"), true);
+  s.agentWorkMode = "auto";
+  s.agentReviewOverwrites = true;
+  assert.equal(needsReview(s, "Finance/a.md"), true);
+  assert.equal(needsReview(s, "Other/a.md", {}, "overwrite"), true);
+  assert.equal(needsReview(s, "Other/a.md"), false);
+});
+
+test("multi-file approval records reasons and detects later edits", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto" });
+  const ids: string[] = [];
+  for (const path of ["a.md", "b.md"]) {
+    const held = await ctx.api.writeNote(path, "new", "create", false, {
+      agent: "alice", changeSetId: "job-1", rationale: "source note",
+    });
+    ids.push(pendingIdOf(held as HoldResult));
+    assert.equal(reviewRisk(ctx.pendingWrites[0]), "low");
+  }
+  assert.deepEqual((await ctx.api.approvePendingBatch(ids)).approved, ids);
+  assert.equal(ctx.store.data.writeDecisions[0].changeSetId, "job-1");
+  assert.equal(ctx.store.data.writeDecisions[0].rationale, "source note");
+  assert.deepEqual(await scanChanges(ctx.plugin as never), []);
+  ctx.files.set("a.md", "manual");
+  assert.equal((await scanChanges(ctx.plugin as never)).length, 1);
+});
+
+test("restore plan rejects missing snapshots and discontinuous changes", () => {
+  const base = { id: "1", pendingId: "id", time: "", decision: "approved" as const, path: "a.md",
+    tool: "write_note", agent: "alice", changeSetId: "job-1", beforeHash: "a", afterHash: "b", snapshotId: "s1" };
+  const next = { ...base, id: "2", beforeHash: "b", afterHash: "c", snapshotId: "s2" };
+  assert.deepEqual(recoveryTarget([next, base]), { path: "a.md", id: "s1", expectedHash: "c", snapshotHash: "a" });
+  assert.equal(recoveryTarget([{ ...next, beforeHash: "manual" }, base]), null);
+  assert.equal(recoveryTarget([next, { ...base, snapshotId: undefined }]), null);
+  assert.equal(recoveryTarget([next, { ...base, agent: "bob" }]), null);
+});
+
+test("batch restore skips later human edits and takes a rollback snapshot", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-set-"));
+  try {
+    const ctx = fakeConfirmPlugin({ agentWorkMode: "confirm", enableAuditSnapshot: true }, { "a.md": "A", "b.md": "B" });
+    ctx.plugin.agentApi = ctx.api;
+    ctx.plugin.app.vault.adapter = { getFullPath: (p: string) => path.join(tmp, p) };
+    ctx.plugin.app.vault.configDir = ".obsidian";
+    for (const target of ["a.md", "b.md"]) {
+      const held = await ctx.api.writeNote(target, "edit", "append", false, { changeSetId: "test", agent: "alice" });
+      await ctx.api.approvePendingWrite(pendingIdOf(held as HoldResult));
+    }
+    const rows = [...ctx.store.data.writeDecisions];
+    ctx.files.set("b.md", "manual");
+    const report = await restoreSet(ctx.plugin as never, rows);
+    assert.equal(ctx.files.get("a.md"), "A", report.join(", "));
+    assert.equal(ctx.files.get("b.md"), "manual");
+    assert.equal(ctx.store.data.writeDecisions[0].reason, "restore_snapshot");
+    assert.equal(ctx.store.data.snapshots.length, 3);
+    // Restore the pre-rollback snapshot through the same approval path as MCP.
+    ctx.store.settings.agentAllowOverwrite = true;
+    const undo = await ctx.api.revertAgentChange(ctx.store.data.snapshots[0].id);
+    const pendingId = pendingIdOf(undo as HoldResult);
+    await ctx.api.approvePendingWrite(pendingId);
+    assert.equal(ctx.files.get("a.md"), "A\n\nedit");
+    assert.equal(ctx.api.pendingStatus(pendingId)[0].status, "approved");
+    assert.equal(ctx.store.data.writeDecisions.filter(d => d.pendingId === pendingId).length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

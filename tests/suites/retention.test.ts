@@ -73,18 +73,18 @@ test("默认值：全量覆盖默认关闭，保留上限与归档默认开启",
   assert.equal(settings().agentAllowOverwrite, false);
 });
 
-test("logToolCall：上限跟随设置，超出部分先归档再清理", async () => {
-  const ctx = fakeConfirmPlugin({ retentionCalls: 3 });
+test("logToolCall：关闭归档时上限仍跟随设置", async () => {
+  const ctx = fakeConfirmPlugin({ auditAutoArchive: false, retentionCalls: 3 });
   for (let i = 1; i <= 5; i += 1) {
     ctx.store.logToolCall({ time: `2026-12-0${i}T10:00:00.000Z`, tool: "POST /note", agent: "a", path: `notes/${i}.md` });
   }
   assert.equal(ctx.store.data.toolCalls.length, 3);
-  // 最新 3 条留在流水里；最旧的 2 条被挤出（内存桩无 adapter.write，归档静默跳过不炸）。
+  // 最新 3 条留在流水里；最旧的 2 条被挤出（归档写盘另测）。
   assert.deepEqual(ctx.store.data.toolCalls.map((call) => call.path), ["notes/5.md", "notes/4.md", "notes/3.md"]);
 });
 
 test("addSnapshot / addMemo：上限分别跟随 retentionSnapshots / retentionMemos", () => {
-  const ctx = fakeConfirmPlugin({ retentionSnapshots: 2, retentionMemos: 3 });
+  const ctx = fakeConfirmPlugin({ auditAutoArchive: false, retentionSnapshots: 2, retentionMemos: 3 });
   for (let i = 1; i <= 4; i += 1) {
     ctx.store.addSnapshot({ id: `snap-${i}`, path: `notes/${i}.md`, time: `2026-12-0${i}T10:00:00.000Z`, tool: "write_note", agent: "a" });
   }
@@ -96,8 +96,8 @@ test("addSnapshot / addMemo：上限分别跟随 retentionSnapshots / retentionM
   assert.equal(ctx.store.data.memos.length, 3);
 });
 
-test("recordWriteDecision：上限固定 500，审计归档写盘后流水收敛", async () => {
-  const ctx = fakeConfirmPlugin();
+test("recordWriteDecision：关闭归档时上限固定 500", async () => {
+  const ctx = fakeConfirmPlugin({ auditAutoArchive: false });
   for (let i = 1; i <= 502; i += 1) {
     ctx.store.recordWriteDecision(
       { id: `pw-${i}`, tool: "write_note", agent: "a", path: "notes/a.md" },
@@ -111,6 +111,7 @@ test("自动归档：被挤出的调用流水写入归档目录（按月 JSONL�
   const { vault, written } = fakeVault();
   const { plugin } = fakePluginWith(vault, null);
   const store = new Store(plugin);
+  store.data.settings.backupEnabled = false;
   store.data.settings.retentionCalls = 2;
   store.data.settings.archiveFolder = "Sediment/archives";
   store.data.settings.auditAutoArchive = true;
@@ -123,9 +124,8 @@ test("自动归档：被挤出的调用流水写入归档目录（按月 JSONL�
     });
   }
   assert.equal(store.data.toolCalls.length, 2);
-  // 归档是 fire-and-forget：冲刷微任务与一轮真实定时器，等待异步写盘完成。
-  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
-  const archive = written.find(([path]) => path === "Sediment/archives/tool-calls-2026-12.jsonl");
+  await store.flush();
+  const archive = [...written].reverse().find(([path]) => path === "Sediment/archives/tool-calls-2026-12.jsonl");
   assert.ok(archive, "归档文件必须写入库内 Sediment/archives/");
   const lines = archive[1].trimEnd().split("\n");
   assert.equal(lines.length, 3, "被挤出的 3 条全部归档");
@@ -140,23 +140,43 @@ test("自动归档：被挤出的调用流水写入归档目录（按月 JSONL�
       path: `notes/${i}.md`,
     });
   }
-  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  await store.flush();
   const total = written
     .filter(([path]) => path === "Sediment/archives/tool-calls-2026-12.jsonl")
-    .reduce((sum, [, content]) => sum + content.trimEnd().split("\n").length, 0);
-  assert.equal(total, 6, "两次淘汰的记录都留在归档里");
+    .pop();
+  assert.ok(total);
+  assert.deepEqual(total[1].trimEnd().split("\n").map(line => JSON.parse(line).path),
+    [1, 2, 3, 4, 5, 6].map(i => "notes/" + i + ".md"));
+});
+
+test("归档读取失败不覆盖原文件，保存时恢复旧记录并保留最新顺序", async () => {
+  const { vault, written } = fakeVault();
+  vault.adapter.read = async () => { throw new Error("EACCES"); };
+  const { plugin } = fakePluginWith(vault, null);
+  const store = new Store(plugin);
+  Object.assign(store.settings, { retentionCalls: 1, backupEnabled: false, auditAutoArchive: true });
+  for (const p of ["old", "middle", "new"]) {
+    store.logToolCall({ time: "2026-12-02T00:00:00Z", agent: "test", tool: "read", path: p });
+  }
+  await store.flush();
+  assert.equal(written.length, 0);
+  assert.deepEqual(store.data.toolCalls.map(c => c.path), ["new", "middle", "old"]);
+  const reload = new Store(plugin);
+  await reload.load();
+  assert.deepEqual(reload.data.toolCalls.map(c => c.path), ["new", "middle", "old"]);
 });
 
 test("自动归档关闭时不写盘，记录仍按上限清理", async () => {
   const { vault, written } = fakeVault();
   const { plugin } = fakePluginWith(vault, null);
   const store = new Store(plugin);
+  store.data.settings.backupEnabled = false;
   store.data.settings.retentionCalls = 2;
   store.data.settings.auditAutoArchive = false;
   for (let i = 1; i <= 4; i += 1) {
     store.logToolCall({ time: `2026-12-0${i}T10:00:00.000Z`, tool: "POST /note", agent: "a", path: `notes/${i}.md` });
   }
   assert.equal(store.data.toolCalls.length, 2);
-  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  await store.flush();
   assert.equal(written.length, 0);
 });

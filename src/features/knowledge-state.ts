@@ -26,6 +26,13 @@ export interface KnowledgeState {
  * 删除/移动立即反映；source 缺失只记「未登记」，不定罪、不影响其它统计。
  * 纯函数：调用方负责把 vault 文件与 frontmatter 映射成 KnowledgeFile。
  */
+export function knowledgeCategory(file: KnowledgeFile, prefix: string): string {
+  const rest = file.path.slice(prefix.length);
+  const category = file.frontmatter?.category;
+  return rest.includes("/") ? rest.slice(0, rest.indexOf("/"))
+    : typeof category === "string" && category ? category : "(root)";
+}
+
 export function scanKnowledgeState(files: KnowledgeFile[], knowledgeFolder: string): KnowledgeState {
   const base = normalizeFolder(knowledgeFolder);
   const prefix = base ? `${base}/` : "";
@@ -60,12 +67,7 @@ export function scanKnowledgeState(files: KnowledgeFile[], knowledgeFolder: stri
       state.unregistered += 1;
       if (state.unregisteredPaths.length < 20) state.unregisteredPaths.push(file.path);
     }
-    const rest = prefix ? file.path.slice(prefix.length) : file.path;
-    const category = rest.includes("/")
-      ? rest.slice(0, rest.indexOf("/"))
-      : typeof fm.category === "string" && fm.category
-        ? fm.category
-        : "(root)";
+    const category = knowledgeCategory(file, prefix);
     categoryCount.set(category, (categoryCount.get(category) ?? 0) + 1);
     if (file.mtime > latest) latest = file.mtime;
   }

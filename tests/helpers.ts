@@ -268,7 +268,7 @@ export function fakeVault(files: Array<{ path: string; mtime?: number; size?: nu
     adapter: {
       write: async (path: string, content: string) => { written.push([path, content]); },
       read: async (path: string) => {
-        const hit = written.find(([p]) => p === path);
+        const hit = [...written].reverse().find(([p]) => p === path);
         if (!hit) throw new Error(`no such file: ${path}`);
         return hit[1];
       },
@@ -463,7 +463,7 @@ export function fakeConfirmPlugin(partial: Partial<SedimentSettings> = {}, files
       text: string,
       tags: string[] = [],
       source?: { path: string; line: number },
-      options?: { date?: string }
+      options?: { date?: string; path?: string; beforeWrite?: (current: string | null) => void }
     ) => {
       const clean = text.trim();
       if (!clean) return null;
@@ -474,12 +474,13 @@ export function fakeConfirmPlugin(partial: Partial<SedimentSettings> = {}, files
         time: "00:00", text: clean, tags, converted: false,
         ...(source ? { sourcePath: source.path, sourceLine: source.line } : {}),
       };
-      const daily = dailyNotePath(s, parseKey(date));
+      const daily = options?.path ?? dailyNotePath(s, parseKey(date));
       const existing = vault.getAbstractFileByPath(daily);
       const heading = "## 速记";
       const callout = `> ${clean}\n`;
       if (existing) {
         await vault.process(existing as { path: string }, (content: string) => {
+          options?.beforeWrite?.(content);
           const index = content.indexOf(heading);
           if (index >= 0) {
             const lineEnd = content.indexOf("\n", index);

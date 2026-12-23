@@ -1,5 +1,6 @@
 /** 待审写入队列：同源批量采纳/驳回、单条预览与未登记来源登记。 */
 import { Notice, TFile } from "obsidian";
+import { reviewRisk, setKey } from "../../../agent/review-policy";
 import { DiffModal } from "../../../ui/diff-modal";
 import { confirmAction } from "../../../ui/confirm-modal";
 import { localStamp } from "../../../utils/dates";
@@ -78,13 +79,13 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     // expectAbsent 项要求目标不存在，采纳首条后其余同源项会因文件已存在而复验失败，
     // 不能与普通写入组成同源批量；保留为独立待审项逐条处理。
     if (item.stale || item.expectAbsent) continue;
-    const key = `${item.path}|${item.beforeHash ?? ""}`;
+    const key = JSON.stringify([setKey(item), item.path, item.beforeHash]);
     const ids = sourceGroups.get(key) ?? [];
     ids.push(item.id); // pending 按最新在前，popup 里按 time 升序采纳
     sourceGroups.set(key, ids);
   }
   const batchFor = (item: (typeof pending)[number]): string[] | null => {
-    const ids = sourceGroups.get(`${item.path}|${item.beforeHash ?? ""}`) ?? [];
+    const ids = sourceGroups.get(JSON.stringify([setKey(item), item.path, item.beforeHash])) ?? [];
     return ids.length >= 2 ? [...ids].reverse() : null;
   };
   if (pending.length === 0) {
@@ -113,7 +114,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
 
   /** 文档行：只显示文档路径 + 批量操作，下面再挂各条变更。 */
   const renderDocRow = (item: (typeof pending)[number], groupIds: string[], combined: string): void => {
-    const key = `${item.path}|${item.beforeHash ?? ""}`;
+    const key = JSON.stringify([setKey(item), item.path, item.beforeHash]);
     const row = list.createDiv({ cls: "sd-feed-row sd-feed-row-audit sd-feed-row-doc" });
     row.createSpan({ text: item.path, attr: { title: item.path } });
     const actions = row.createDiv({ cls: "sd-audit-actions" });
@@ -134,7 +135,12 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         item.before,
         combined ?? item.after,
         () => confirmReject(view, groupIds, item.path),
-        () => void approvePendingBatch(view, groupIds),
+        async () => {
+          if (combinedWriteResult(pending, groupIds) !== combined) throw new Error(t("预览已变化，请重新打开"));
+          if (groupIds.some(id => pending.some(p => p.id === id && reviewRisk(p) === "high")) &&
+            !await confirmAction(view.plugin.app, t("高风险") + " · " + item.path, t("全部采纳"))) return;
+          await approvePendingBatch(view, groupIds);
+        },
         {
           restore: t("全部驳回"),
           keep: t("全部采纳"),
@@ -172,6 +178,9 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         ? `${pendingToolLabel(item.tool)} · ${t("文件桥")}`
         : pendingToolLabel(item.tool),
     });
+    actions.createSpan({ cls: "sd-audit-badge", text: t({ low: "低风险", medium: "中风险", high: "高风险" }[reviewRisk(item)]) });
+    if (item.changeSetId) row.createSpan({ text: item.changeSetId });
+    if (item.rationale) row.createSpan({ text: t("Agent 自述") + " · " + item.rationale });
     if (item.stale) {
       actions.createSpan({ cls: "sd-audit-badge is-stale", text: t("目标已删除/移动") });
       actions.createEl("button", { text: t("重新检查") }).onclick = () => {
@@ -185,13 +194,19 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
       return;
     }
     actions.createEl("button", { cls: "mod-cta", text: t("预览并审批") }).onclick = () => {
+      const { beforeHash, after } = item;
       new DiffModal(
         view.plugin.app,
         `${item.path} · ${t("待审写入")}`,
         item.before,
         item.after,
         () => confirmReject(view, [item.id], item.path),
-        () => approvePendingWrite(view, item.id),
+        async () => {
+          if (item.beforeHash !== beforeHash || item.after !== after) throw new Error(t("预览已变化，请重新打开"));
+          if (reviewRisk(item) === "high" && !item.afterTruncated &&
+            !await confirmAction(view.plugin.app, t("高风险") + " · " + item.path, t("采纳写入"))) return;
+          await approvePendingWrite(view, item.id);
+        },
         {
           restore: t("驳回丢弃"),
           keep: t("采纳写入"),
@@ -213,7 +228,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
 
   const visibleIds = new Set(pending.slice(0, page.visible).map((item) => item.id));
   for (const item of pending.slice(0, page.visible)) {
-    const groupKey = `${item.path}|${item.beforeHash ?? ""}`;
+    const groupKey = JSON.stringify([setKey(item), item.path, item.beforeHash]);
     const ids = sourceGroups.get(groupKey) ?? [];
     const allGroupIds = ids.length >= 2 ? batchFor(item) ?? ids : ids;
     // 组头操作只覆盖当前分页可见成员，避免操作未显示条目或下一页重复渲染组头。
@@ -295,7 +310,7 @@ export async function approvePendingWrite(view: DashboardView, id: string): Prom
       el.createEl("button", { text: t("回退") }).onclick = () => {
         void (async () => {
           try {
-            await restoreBackup(view.plugin, target, name, { tool: "restore_backup", agent: "user" });
+            await restoreBackup(view.plugin, target, name, { tool: "restore_backup", agent: "user", expectedHash: decision?.afterHash, snapshotHash: decision?.beforeHash });
             new Notice(t("已回退到写入前的版本"));
           } catch (error) {
             new Notice(`${t("回退失败")}: ${error instanceof Error ? error.message : String(error)}`);

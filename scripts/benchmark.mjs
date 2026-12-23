@@ -1,6 +1,6 @@
 // 可重复的纯函数基准：统计贡献分计算在 1k/10k/100k 天样本上的耗时与堆内存。
 // 不依赖真实 vault，也不上传任何数据；结果用于发现明显退化，而非绝对性能指标。
-import { build } from "esbuild";
+import { bundleTest } from "./bundle-test.mjs";
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -8,19 +8,29 @@ import path from "node:path";
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const outfile = path.join(root, "tests", ".bench.bundle.cjs");
 
-await build({
-  entryPoints: [path.join(root, "src", "types.ts")],
-  outfile,
-  bundle: true,
-  platform: "node",
-  format: "cjs",
-  target: "node18",
-  external: ["obsidian"],
-  logLevel: "warning",
-});
+await bundleTest(path.join(root, "src", "types.ts"), outfile);
 
 const require = Module.createRequire(import.meta.url);
 const { computeContribution, createEmptyDay, DEFAULT_SETTINGS } = require(outfile);
+
+// Exercise the dashboard data path separately from DOM rendering.
+const scanBundle = path.join(root, "tests", ".scan.bundle.cjs");
+await bundleTest(path.join(root, "src", "views", "dashboard", "scan-cache.ts"), scanBundle);
+const { scanAgentState } = require(scanBundle);
+const files = Array.from({ length: 50000 }, (_, i) => ({
+  path: (i % 5 ? "other/" : "kb/") + i + ".md", stat: { mtime: i * 12347 % 50000 }
+}));
+const begin = performance.now();
+const scan = scanAgentState({
+  store: { settings: { knowledgeFolder: "kb" } },
+  app: { metadataCache: { getFileCache: () => null }, vault: { getMarkdownFiles: () => files } },
+});
+const scanned = performance.now();
+let checksum = 0;
+for (let i = 0; i < 30; i++) checksum += scan.knowledge.total + scan.notes.length;
+if (checksum !== 600000) throw new Error("Knowledge scan count mismatch");
+console.log("files=50000 scan=" + (scanned - begin).toFixed(2) + "ms 30 reads including first sort=" +
+  (performance.now() - scanned).toFixed(2) + "ms cached=" + scan.notes.length);
 
 const settings = { ...DEFAULT_SETTINGS, contributionDailyCap: 120 };
 const sample = (index) => ({

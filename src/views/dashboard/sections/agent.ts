@@ -9,14 +9,10 @@ import { reviewKeyOf } from "../../../features/review-keys";
 import { localStamp } from "../../../utils/dates";
 import { t, tf } from "../../../i18n";
 import { pendingChangeRows, reviewedChangeRows, toolDisplayName } from "../review-queue";
-import { isAgentTodoMemo } from "../../../features/memo";
-import { shouldShowOnboarding } from "../onboarding";
 import type { DashboardView } from "../../dashboard-view";
-import { renderOnboarding } from "./today";
-import { agentLabel, agentEmptyHint, auditEmptyCard, resolveChangeSnapshot } from "./agent-common";
-import { renderDrafts } from "./agent-drafts";
-import { renderPendingWrites, renderUnregisteredSources } from "./agent-pending";
-import { renderChangeTimeline } from "./agent-timeline";
+import { openSedimentSettings } from "./today";
+import { agentLabel, auditEmptyCard, resolveChangeSnapshot } from "./agent-common";
+
 
 export { agentLabel, combinedWriteResult, rejectConfirmMessage } from "./agent-common";
 export { listDraftFiles, mergeDraft, renderDrafts } from "./agent-drafts";
@@ -25,49 +21,15 @@ export { renderChangeTimeline, renderWorkLogs } from "./agent-timeline";
 
 export function renderAgentHub(view: DashboardView, root: HTMLElement): void {
   const body = root.createDiv({ cls: "sd-body" });
-  const data = view.plugin.store.data;
-  // 首跑引导在审核页同样可见：默认页签是审核，接入三步（API/客户端/规则）在这里完成。
-  if (shouldShowOnboarding(data, view.plugin.store.settings.onboardingDismissed)) {
-    renderOnboarding(view, body);
-  }
-  const drafts = view.agentScan().drafts.length;
-  const pending = data.pendingWrites?.length ?? 0;
-  const changes = pendingChangeRows(
-    data.toolCalls,
-    data.reviewedChanges,
-    (path) => view.plugin.app.vault.getAbstractFileByPath(path) instanceof TFile
-  ).length;
-  const tasks = (data.memos ?? []).filter(isAgentTodoMemo).length;
-
-  // 紧凑状态条始终显示：作为审计队列总览，避免 0→1 项时的高度跳动。
-  const strip = body.createDiv({ cls: "sd-audit-strip sd-audit-strip-workshop" });
-  strip.createSpan({ cls: "sd-audit-strip-title", text: t("审核队列") });
-  strip.createSpan({
-    text: `${t("沉淀草稿")} ${drafts} · ${tf("待审写入 · {n}", { n: pending })} · ${t("写入审查")} ${changes} · ${t("Agent 待办")} ${tasks}`,
-  });
-  strip.createSpan({
-    cls: "sd-audit-strip-open",
-    text: drafts + pending + changes + tasks === 0
-      ? agentEmptyHint(view.plugin.store.settings.agentWorkMode)
-      : t("在下方卡片中逐条审查"),
-  });
-
-  // 有待办的队列排在前面，空卡统一沉底；同组内保持固定顺序，避免状态条与卡片数量漂移。
-  const cards: Array<{ count: number; render: () => void }> = [
-    { count: drafts, render: () => renderDrafts(view, body) },
-    { count: pending, render: () => renderPendingWrites(view, body) },
-    { count: changes, render: () => renderAgentChanges(view, body) },
-    // 待办卡较短，放在长列表之前，避免被时间线顶到屏幕外。
-    { count: tasks, render: () => view.renderTasksCard(body, true) },
-  ];
-  const ordered = [
-    ...cards.filter((card) => card.count > 0),
-    ...cards.filter((card) => card.count === 0),
-  ];
-  for (const card of ordered) card.render();
-  renderUnregisteredSources(view, body);
   renderAgentStatus(view, body);
-  renderChangeTimeline(view, body);
+  const card = body.createEl("details", { cls: "sd-card sd-guide" });
+  card.open = !view.plugin.agentServer.listeningPort;
+  card.createEl("summary", { text: t("接入指南") });
+  for (const text of [t("在设置中启用本地 Agent API，选择确认后写入。"),
+    t("打开客户端配置，选择你的 Agent 并复制配置，重启客户端。"),
+    t("让 Agent 用 write_note 新建测试笔记，附上 changeSetId 和 rationale，然后在待审页检查差异。"),
+    t("直接写文件的其他程序不受审批限制。")]) card.createEl("p", { text });
+
 }
 
 /** 历史卡是否展开，按视图实例记忆，避免每次 render 收回。 */
@@ -248,7 +210,9 @@ export function renderChangeRows(
 /** 只重绘状态卡本体，供看板定时刷新（不触碰滚动位置与其它卡片）。 */
 export function paintAgentStatus(view: DashboardView, card: HTMLElement): void {
   card.empty();
-  card.createDiv({ cls: "sd-card-title", text: t("连接与调用状态") });
+  const header = card.createDiv({ cls: "sd-card-head" });
+  header.createDiv({ cls: "sd-card-title", text: t("连接与调用状态") });
+  header.createEl("button", { text: t("接入与权限设置") }).onclick = () => openSedimentSettings(view);
   const settings = view.plugin.store.settings;
   const now = Date.now();
   const usage = view.plugin.store.data.agentUsage ?? {};
@@ -263,7 +227,8 @@ export function paintAgentStatus(view: DashboardView, card: HTMLElement): void {
     box.createDiv({ cls: "sd-mini-label", text: label });
     box.createDiv({ cls: "sd-mini-value", text: value });
   };
-  item(t("本地 API"), settings.agentServerEnabled ? `${t("在线")} · ${settings.agentServerPort}` : t("未启用"));
+  const port = view.plugin.agentServer.listeningPort;
+  item(t("本地 API"), port ? `${t("在线")} · ${port}` : settings.agentServerEnabled ? t("未连接") : t("未启用"));
   item(t("累计调用"), String(total));
   item(t("近 24 小时"), String(last24h));
   item(t("近 7 天"), String(last7d));
@@ -278,6 +243,17 @@ export function paintAgentStatus(view: DashboardView, card: HTMLElement): void {
     const row = list.createDiv({ cls: "sd-agent-row" });
     if (agent.active) row.addClass("is-live");
     const head = row.createDiv({ cls: "sd-agent-head" });
+    const calls = view.plugin.store.data.toolCalls.filter(call => call.agent === agent.agent).slice(0, 5);
+    if (calls.length) {
+      const toggle = head.createEl("button", { text: t("最近调用"), attr: { "aria-expanded": "false" } });
+      const log = row.createDiv({ cls: "sd-client-log" });
+      log.hidden = true;
+      toggle.onclick = () => {
+        log.hidden = !log.hidden;
+        toggle.setAttribute("aria-expanded", String(!log.hidden));
+      };
+      for (const call of calls) log.createDiv({ text: [localStamp(call.time), call.tool, call.path].filter(Boolean).join(" · ") });
+    }
     head.createSpan({ cls: "sd-agent-name", text: agentLabel(agent.agent) });
     if (agent.active) head.createSpan({ cls: "sd-agent-live", text: t("5 分钟内调用过") });
     head.createSpan({

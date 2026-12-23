@@ -4,10 +4,22 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v1.6.5-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.0-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
 > **Local, controllable AI write auditing for your knowledge vault.**
-> Every write an agent makes into your notes can be approved and traced; changes to existing notes can be rolled back.
+> Review writes submitted through Sediment. Other programs with direct file access can bypass this workflow.
+
+[2.0.0 release notes](CHANGELOG.md#english) · [Chinese release notes](CHANGELOG.md)
+
+## 2.0 Profiles
+
+The dashboard opens in the Audit center. Choose **Extensions** or plugin settings to switch profiles. Simple is the default for new vaults. Enhanced enables memos, work logs, tasks, Agent tasks, stats, insights and semantic search. Custom also offers yearly views, focus timer and artwork. Existing versioned vaults migrate to Custom with previous controls preserved. Disabling extensions retains history and pending approvals. Refresh the MCP tool list or restart the client after switching. Offline discovery and old servers may advertise the full catalog. The local API enforces the current module selection on calls.
+
+### Audit center
+
+Open **Audit center** from the command palette. For each task, use a fresh `changeSetId` (1–64 letters, digits, dots, underscores or hyphens) and a short `rationale` on MCP or HTTP calls for write_note, patch_note, add_memo, add_knowledge and record_work_log. For file bridge proposals, use top-level `changeSetId` and `note`. A change set always requires review. Each request still needs its own idempotency key.
+
+Filtering shows the entire matching group. Approvals and restores run per file and can partially succeed. Review repeated paths and truncated previews individually on the dashboard. Recovery checks retained snapshots and skips new or conflicting files. The manual check compares current files against retained approvals without attributing later edits. Review folders override the optional automatic creation rule, which applies only to write_note creation. Agent memos preserve #todo as literal text to keep the approved path.
 
 **Why Sediment**
 

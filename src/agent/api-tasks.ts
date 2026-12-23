@@ -2,6 +2,7 @@
  *  混入到 AgentApi 原型，对外 API 不变；confirm 挂起与门禁复用类的公开委托方法。 */
 
 import { TFile } from "obsidian";
+import { needsReview } from "./review-policy";
 import { t, tf } from "../i18n";
 import { dateKey, dailyNotePath, isValidDateKey, parseKey } from "../utils/dates";
 import { toggleCheckboxLine } from "../features/tasks";
@@ -39,15 +40,17 @@ export const taskMethods: TaskMethods = {
     this.assertPathAllowed(safe, "patch");
     const file = this.vault.getAbstractFileByPath(safe);
     const exists = file instanceof TFile;
-    if (!bypassConfirm && this.isConfirmMode()) {
+    if (!bypassConfirm && needsReview(this.plugin.store.settings, safe, meta)) {
       const before = exists ? await this.vault.read(file) : "";
       const after = before.split("\n").map((item, index) => (index === line - 1 ? toggleCheckboxLine(item) : item)).join("\n");
       return this.holdForConfirm("complete_task", safe, "task_complete", { path: safe, line }, before, after, meta);
     }
     // 勾选同样要可回退：落盘前给已存在的笔记建快照（新建目标没有可回退的原文）。
-    if (exists) this.backupNote(safe, await this.vault.read(file), meta);
     this.plugin.tracker.markAgentWrite(safe);
-    await this.plugin.tasks.complete(safe, line);
+    await this.plugin.tasks.complete(safe, line, undefined, (current, next) => {
+      meta?.checkBase?.(current, next);
+      this.backupNote(safe, current, meta);
+    });
     return { ok: true as const };
   },
 
@@ -61,7 +64,7 @@ export const taskMethods: TaskMethods = {
     const dailyAbstract = this.vault.getAbstractFileByPath(daily);
     const dailyExists = dailyAbstract instanceof TFile;
     this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
-    if (!bypassConfirm && this.isConfirmMode()) {
+    if (!bypassConfirm && needsReview(this.plugin.store.settings, daily, meta)) {
       const tasks = await this.plugin.tasks.list("all");
       const task = tasks.find((item) => item.path === safe && item.line === line);
       if (!task) throw new ApiError("NOT_FOUND", tf("找不到待办：{path}:{line}", { path: safe, line }), 404);
@@ -88,7 +91,7 @@ export const taskMethods: TaskMethods = {
     const dailyExists = abstract instanceof TFile;
     this.assertPathAllowed(path, dailyExists ? "patch" : "create");
     const accessible = (target: string): boolean => isPathAllowedByMode(target, settings);
-    if (!bypassConfirm && this.isConfirmMode()) {
+    if (!bypassConfirm && needsReview(settings, path, meta)) {
       const overdue = await this.plugin.tasks.list("overdue", { accessible, date });
       const summary = overdue.length
         ? tf("将 {n} 条遗留待办写入 {path}", { n: overdue.length, path })
@@ -110,7 +113,7 @@ export const taskMethods: TaskMethods = {
     const exists = abstract instanceof TFile;
     if (!bypassAccess) {
       this.assertPathAllowed(target, "patch");
-      if (!meta?.hold && !meta?.replay && this.isConfirmMode()) {
+      if (!meta?.replay && needsReview(this.plugin.store.settings, target, meta)) {
         const before = exists ? await this.vault.read(abstract) : "";
         return this.holdForConfirm(
           "claim_agent_task", target, "claim_agent_task", { id, path: target, date: memo.date }, before,
@@ -137,7 +140,7 @@ export const taskMethods: TaskMethods = {
     const exists = abstract instanceof TFile;
     if (!bypassAccess) {
       this.assertPathAllowed(target, "patch");
-      if (!meta?.hold && !meta?.replay && this.isConfirmMode()) {
+      if (!meta?.replay && needsReview(this.plugin.store.settings, target, meta)) {
         const before = exists ? await this.vault.read(abstract) : "";
         return this.holdForConfirm(
           "complete_agent_task", target, "complete_agent_task", { id, resultPath, path: target, date: memo.date }, before,

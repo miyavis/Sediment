@@ -1,11 +1,11 @@
 {
   "name": "sediment",
-  "version": "1.6.5",
+  "version": "2.0.0",
   "description": "Local-first, auditable AI writing layer: approve Agent writes via MCP with diffs, snapshots and a change timeline.",
   "main": "main.js",
   "scripts": {
-    "dev": "node scripts/version-bump.mjs && node scripts/sync-changelog.mjs && node scripts/sync-bridge.mjs && node esbuild.config.mjs",
-    "build": "node scripts/version-bump.mjs && node scripts/sync-changelog.mjs && node scripts/sync-bridge.mjs && tsc --noEmit && node esbuild.config.mjs production && node scripts/package.mjs",
+    "dev": "node scripts/version-bump.mjs && node scripts/sync-styles.mjs && node scripts/sync-changelog.mjs && node scripts/sync-bridge.mjs && node esbuild.config.mjs",
+    "build": "node scripts/version-bump.mjs && node scripts/sync-styles.mjs && node scripts/sync-changelog.mjs && node scripts/sync-bridge.mjs && tsc --noEmit && node esbuild.config.mjs production && node scripts/package.mjs",
     "package": "node scripts/package.mjs",
     "sync-version": "node scripts/version-bump.mjs",
     "release:prepare": "node scripts/release-prepare.mjs",

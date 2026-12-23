@@ -1,3 +1,4 @@
+import { enabled } from "../modules";
 /** 设置页「智能体」分区：工作模式与访问权限。 */
 import { Notice, Setting } from "obsidian";
 import {
@@ -62,6 +63,23 @@ export function renderAgentSections(ctx: SettingsSectionContext): void {
     text: t("Sediment 提供的是工作流约束，不是沙箱：拥有本机文件系统权限的进程仍可绕过这些开关，请保持环境可信。"),
   });
   renderWorkModeSection(ctx);
+  const { settings, save } = ctx;
+  new Setting(ctx.containerEl).setName(t("始终审批的目录")).setDesc(t("多个目录用逗号分隔，优先于自动通过。"))
+    .addText(field => field.setValue(settings.agentReviewFolders).onChange(value => {
+      settings.agentReviewFolders = value;
+      save();
+    }));
+  new Setting(ctx.containerEl).setName(t("自动通过新建笔记的目录"))
+    .setDesc(t("确认模式下仅放行 write_note 的新建操作。留空关闭，文件桥和变更集仍需审批。"))
+    .addText(field => field.setValue(settings.agentAutoCreateFolder).onChange(value => {
+      settings.agentAutoCreateFolder = value.trim();
+      save();
+    }));
+  new Setting(ctx.containerEl).setName(t("覆盖和恢复始终审批"))
+    .addToggle(toggle => toggle.setValue(settings.agentReviewOverwrites).onChange(value => {
+      settings.agentReviewOverwrites = value;
+      save();
+    }));
   renderPermissionSection(ctx);
   renderAgentFoldersSection(ctx);
 }
@@ -183,7 +201,7 @@ function renderPermissionSection(ctx: SettingsSectionContext): void {
 
 function renderAgentFoldersSection(ctx: SettingsSectionContext): void {
   const { containerEl, settings, save } = ctx;
-  new Setting(containerEl)
+  if (enabled(settings, "logs")) new Setting(containerEl)
     .setName(t("Agent 工作日志目录"))
     .setDesc(t("智能体每次工作的沉淀日志，默认按天写入一个文件。"))
     .addText((text) =>

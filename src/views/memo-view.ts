@@ -1,3 +1,5 @@
+import { knowledgeTree, openKnowledge, type KnowledgeBranch } from "../features/knowledge-tree";
+import { enabled } from "../modules";
 import { ItemView, Notice, TFile, type WorkspaceLeaf } from "obsidian";
 import { confirmAction } from "../ui/confirm-modal";
 import type { SedimentPlugin } from "../main";
@@ -10,7 +12,7 @@ import { t, tf } from "../i18n";
 
 export const MEMO_VIEW_TYPE = "sediment-memo";
 
-type MemoTab = "all" | "review" | "walk" | "tags" | "knowledge";
+type MemoTab = "tasks" | "all" | "review" | "walk" | "tags" | "knowledge";
 
 /** 右侧栏速记面板：输入、图片附件、搜索、回顾、漫步与标签树。 */
 /**
@@ -38,10 +40,13 @@ export class MemoView extends ItemView {
   private showArchived = false;
   /** 搜索输入防抖：逐键全量重建最多 2000 条卡片会明显卡顿。 */
   private filterTimer: number | null = null;
-  /** 知识区扫描缓存：避免每次 render() 都全库扫描 markdown 文件。key=数量+目录组合，值={files, ts}。 */
-  private knowledgeScanCache = new Map<string, { files: TFile[]; ts: number }>();
+  private knowledgeQuery = "";
+  private knowledgeSort = "mtime";
+  private expandedFolders = new Set<string>();
   /** 键盘切换页签后整页重建，焦点需回到新的活动页签。 */
   private focusTabAfterRender = false;
+  private draftText = "";
+  private draftTags = "";
   private readonly panelId = "sd-memo-panel";
 
   constructor(leaf: WorkspaceLeaf, private plugin: SedimentPlugin) {
@@ -72,6 +77,7 @@ export class MemoView extends ItemView {
 
   /** 只刷新列表和沉淀区，不碰用户正在输入的速记框。 */
   refreshContent(): void {
+    if (!enabled(this.plugin.store.settings, "memo")) return;
     // 用户正在输入（速记/搜索/标签）时跳过整块重绘，避免焦点与未提交内容被 file-open 冲掉。
     const active = activeDocument.activeElement;
     if (active && this.contentEl.contains(active)) {
@@ -86,9 +92,8 @@ export class MemoView extends ItemView {
     root.querySelector(".sd-memo-list")?.remove();
     root.querySelector(".sd-knowledge-inline")?.remove();
     root.querySelector(".sd-context-card")?.remove();
-    this.renderList(root);
-    this.renderKnowledge(root, 30, true);
-    this.renderContext(root);
+    this.renderList(root.querySelector<HTMLElement>(".sd-memo-panel") ?? root);
+
   }
 
   private findScroller(): HTMLElement | null {
@@ -99,11 +104,21 @@ export class MemoView extends ItemView {
     const root = this.contentEl;
     const scroller = this.findScroller();
     const scrollTop = scroller?.scrollTop ?? 0;
+    const draft = root.querySelector<HTMLTextAreaElement>(".sd-memo-input");
+    if (draft) {
+      this.draftText = draft.value;
+      this.draftTags = root.querySelector<HTMLInputElement>(".sd-memo-row input")?.value ?? "";
+    }
     root.empty();
+    if (!enabled(this.plugin.store.settings, "memo")) {
+      root.createEl("p", { text: t("速记已关闭，可在扩展模块中开启。") });
+      return;
+    }
     root.addClass("sd-memo-view");
     root.setAttribute("data-density", this.plugin.store.settings.layoutDensity);
     root.toggleClass("is-reduced-motion", this.plugin.store.settings.reducedMotion);
 
+    if (this.tab === "tasks" && !enabled(this.plugin.store.settings, "tasks")) this.tab = "all";
     const tabs = root.createDiv({
       cls: "sd-memo-tabs",
       attr: { role: "tablist", "aria-label": t("速记页签") },
@@ -133,7 +148,7 @@ export class MemoView extends ItemView {
     };
     const primary = tabs.createEl("button", {
       cls: `sd-memo-tab ${this.tab === "all" ? "is-active" : ""}`,
-      text: t("全部"),
+      text: t("速记"),
       attr: tabAttrs("all"),
     });
     tabButtons.push(primary);
@@ -143,8 +158,16 @@ export class MemoView extends ItemView {
       this.focusTabAfterRender = true;
       this.render();
     };
+    for (const key of ["tasks", "knowledge"] as const) {
+      if (key === "tasks" && !enabled(this.plugin.store.settings, "tasks")) continue;
+      const button = tabs.createEl("button", { cls: "sd-memo-tab" + (this.tab === key ? " is-active" : ""),
+        text: key === "tasks" ? t("待办") : t("知识"), attr: tabAttrs(key) });
+      tabButtons.push(button);
+      bindTabKeys(button);
+      button.onclick = () => { this.tab = key; this.showMoreTabs = false; this.focusTabAfterRender = true; this.render(); };
+    }
     const more = tabs.createEl("button", {
-      cls: `sd-memo-tab sd-memo-more ${this.showMoreTabs || this.tab !== "all" ? "is-active" : ""}`,
+      cls: `sd-memo-tab sd-memo-more ${this.showMoreTabs || ["review", "tags", "walk"].includes(this.tab) ? "is-active" : ""}`,
       text: t("更多"),
       attr: { "aria-expanded": this.showMoreTabs ? "true" : "false" },
     });
@@ -152,13 +175,13 @@ export class MemoView extends ItemView {
       this.showMoreTabs = !this.showMoreTabs;
       this.render();
     };
-    if (this.showMoreTabs || this.tab !== "all") {
+    if (this.showMoreTabs || ["review", "tags", "walk"].includes(this.tab)) {
       const secondary = root.createDiv({ cls: "sd-memo-subtabs" });
       const options: Array<[MemoTab, string]> = [
         ["review", t("回顾")],
         ...(this.plugin.store.settings.showMemoWander ? [["walk", t("漫步")] as [MemoTab, string]] : []),
         ["tags", t("标签")],
-        ["knowledge", t("沉淀")],
+
       ];
       if (!this.plugin.store.settings.showMemoWander && this.tab === "walk") this.tab = "all";
       for (const [key, label] of options) {
@@ -186,7 +209,30 @@ export class MemoView extends ItemView {
     else if (this.tab === "review") this.renderReview(panel);
     else if (this.tab === "walk") this.renderWalk(panel);
     else if (this.tab === "tags") this.renderTags(panel);
-    else this.renderKnowledge(panel);
+    else if (this.tab === "tasks") void this.renderTaskPanel(panel).catch(error => new Notice(String(error)));
+    else {
+      const tools = panel.createDiv({ cls: "sd-library-tools" });
+      const input = tools.createEl("input", { type: "search", placeholder: t("搜索知识"), attr: { "aria-label": t("搜索知识") } });
+      const sort = tools.createEl("select", { attr: { "aria-label": t("知识") } });
+      sort.createEl("option", { value: "mtime", text: t("最近修改") });
+      sort.createEl("option", { value: "ctime", text: t("最近新增") });
+      sort.createEl("option", { value: "draft", text: t("沉淀草稿") });
+      input.value = this.knowledgeQuery;
+      sort.value = this.knowledgeSort;
+      const folder = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
+      const files = folder ? this.app.vault.getMarkdownFiles().filter(f => f.path.startsWith(folder + "/")) : [];
+      const results = panel.createDiv();
+      const show = () => {
+        results.empty();
+        this.knowledgeQuery = input.value;
+        this.knowledgeSort = sort.value;
+        this.renderKnowledge(results, files, folder);
+      };
+      input.oninput = show;
+      sort.onchange = show;
+      show();
+      this.renderContext(panel);
+    }
     if (this.focusTabAfterRender) {
       this.focusTabAfterRender = false;
       root.querySelector<HTMLButtonElement>(`[role="tab"][aria-selected="true"]`)?.focus();
@@ -199,18 +245,55 @@ export class MemoView extends ItemView {
     }
   }
 
+  private async renderTaskPanel(root: HTMLElement): Promise<void> {
+    const tasks = await this.plugin.tasks.listGrouped();
+    const sections = [
+      [t("今日"), tasks.today], [t("逾期"), tasks.overdue], [t("未来"), tasks.future],
+      [t("未安排"), tasks.unscheduled],
+      [t("Agent 待办"), enabled(this.plugin.store.settings, "agentTasks") ? tasks.agent : []],
+      [t("已完成"), (await this.plugin.tasks.list("all")).filter(r => r.checked)],
+    ] as const;
+    for (const [label, rows] of sections) {
+      if (!rows.length) continue;
+      const group = root.createEl("details");
+      group.open = label !== t("已完成");
+      group.createEl("summary", { text: label + " · " + rows.length });
+      for (const row of rows) {
+        const item = group.createDiv({ cls: "sd-task-item" });
+        if (row.path && !row.checked) {
+          const box = item.createEl("input", { type: "checkbox", attr: { "aria-label": row.text } });
+          box.onchange = async () => {
+            box.disabled = true;
+            try { await this.plugin.tasks.complete(row.path, row.line, row.text); }
+            catch (error) { new Notice(String(error)); }
+            this.render();
+          };
+        }
+        const button = item.createEl("button", { cls: "sd-task-open", text: row.text });
+        const path = row.path || row.sourcePath;
+        if (path) button.onclick = () => void this.app.workspace.openLinkText(path, "", false);
+        else button.disabled = true;
+      }
+    }
+    if (!root.childElementCount) root.createDiv({ cls: "sd-empty", text: t("暂无待办") });
+  }
+
   private renderAll(root: HTMLElement): void {
     const form = root.createDiv({ cls: "sd-memo-form" });
     const area = form.createEl("textarea", { cls: "sd-memo-input" });
-    area.placeholder = t("想到什么，随手记下…（可粘贴图片）\n例：#todo 明天 15:00 功能A: 设计 | 实现");
+    area.placeholder = !enabled(this.plugin.store.settings, "tasks") ? t("想到什么，随手记下…") : t("想到什么，随手记下…（可粘贴图片）\n例：#todo 明天 15:00 功能A: 设计 | 实现");
     area.rows = 3;
     const row = form.createDiv({ cls: "sd-memo-row" });
     const tagInput = row.createEl("input", { type: "text", placeholder: t("标签，空格分隔") });
+    area.value = this.draftText;
+    tagInput.value = this.draftTags;
     const submit = row.createEl("button", { cls: "mod-cta", text: t("记一条") });
 
     // 常用标签快捷按钮：#todo 插正文开头（触发待办），其它标签加到标签框。
     const shortcuts = form.createDiv({ cls: "sd-memo-shortcuts" });
     for (const tag of ["todo", "to-agent", "idea"]) {
+    if (tag === "todo" && !enabled(this.plugin.store.settings, "tasks")) continue;
+    if (tag === "to-agent" && !enabled(this.plugin.store.settings, "agentTasks")) continue;
       const btn = shortcuts.createEl("button", { text: `#${tag}`, attr: { title: t("点击插入标签") } });
       btn.onclick = () => {
         if (tag === "todo") {
@@ -252,7 +335,7 @@ export class MemoView extends ItemView {
       void this.plugin.memos.add(text, tags).then((memo) => {
         if (!memo) return;
         area.value = "";
-        tagInput.value = "";
+        tagInput.value = this.draftTags = this.draftText = "";
         this.walkId = memo.id;
         this.renderList(root);
         area.focus();
@@ -294,9 +377,8 @@ export class MemoView extends ItemView {
       this.renderList(root);
     });
 
-    this.renderList(root);
-    this.renderKnowledge(root, 30, true);
-    this.renderContext(root);
+    this.renderList(root.querySelector<HTMLElement>(".sd-memo-panel") ?? root);
+
   }
 
   /** 与当前打开的笔记相关的历史速记和工作日志。 */
@@ -308,7 +390,7 @@ export class MemoView extends ItemView {
     const relatedMemos = this.plugin.store.data.memos
       .filter((memo) => memo.text.includes(file.basename) || memo.text.includes(file.path))
       .slice(0, 5);
-    const relatedLogs = this.plugin.store.data.workLogs
+    const relatedLogs = (enabled(this.plugin.store.settings, "logs") ? this.plugin.store.data.workLogs : [])
       .filter((log) => log.files.some((item) => item === file.path || item.endsWith(`/${file.basename}`)))
       .slice(0, 5);
     if (relatedMemos.length === 0 && relatedLogs.length === 0) {
@@ -499,7 +581,7 @@ export class MemoView extends ItemView {
         });
       });
     };
-    if (!memo.tags.includes("to-agent") && !memo.converted) {
+    if (enabled(this.plugin.store.settings, "agentTasks") && !memo.tags.includes("to-agent") && !memo.converted) {
       actions.createEl("button", { text: t("转 Agent") }).onclick = () => {
         memo.tags.push("to-agent");
         this.plugin.store.scheduleSave();
@@ -594,94 +676,66 @@ export class MemoView extends ItemView {
     }
   }
 
-  private renderKnowledge(root: HTMLElement, limit = 30, compact = false): void {
-    root.querySelector(".sd-knowledge")?.remove();
-    const settings = this.plugin.store.settings;
-    const folders = [normalizeFolder(settings.knowledgeFolder), normalizeFolder(settings.workLogFolder)]
-      .filter((folder) => folder.length > 0);
-    // 缓存扫描结果：compact 模式下（renderAll 路径）每 5 秒复用一次，避免每次 render() 都全库扫描。
-    // 目录组合进 key：设置改目录后不会继续命中旧目录的缓存。
-    const now = Date.now();
-    const cacheKey = `${limit}|${folders.join("|")}`;
-    const cached = this.knowledgeScanCache.get(cacheKey);
-    let files: TFile[];
-    if (cached && now - cached.ts < 5_000) {
-      files = cached.files;
-    } else {
-      files = this.plugin.app.vault
-        .getMarkdownFiles()
-        .filter((file) => folders.some((folder) => file.path.startsWith(`${folder}/`)))
-        .sort((a, b) => b.stat.mtime - a.stat.mtime)
-        .slice(0, limit);
-      this.knowledgeScanCache.set(cacheKey, { files, ts: now });
-    }
-
-    if (files.length === 0) {
-      if (!compact) {
-        root.createDiv({
-          cls: "sd-empty",
-          text: t("还没有沉淀。让智能体调用 add_knowledge 或 record_work_log 后，笔记会出现在这里。"),
-        });
-      }
+  private renderKnowledge(root: HTMLElement, files: TFile[], folder: string): void {
+    const query = this.knowledgeQuery.trim().toLowerCase();
+    const draft = this.knowledgeSort === "draft";
+    const key = this.knowledgeSort === "ctime" ? "ctime" : "mtime";
+    const matches = files.filter(file => file.path.slice(folder.length + 1).toLowerCase().includes(query) &&
+      (!draft || this.app.metadataCache.getFileCache(file)?.frontmatter?.sediment_status === "draft"));
+    matches.sort((a, b) => b.stat[key] - a.stat[key]);
+    const tree = knowledgeTree(matches, folder);
+    const card = root.createDiv({ cls: "sd-card sd-knowledge sd-library-tree" });
+    card.createDiv({ cls: "sd-card-title", text: t("知识沉淀") + " · " + tree.count });
+    if (!tree.count) {
+      card.createDiv({ cls: "sd-empty", text: query || draft ? t("暂无匹配记录") : t("暂无知识笔记") });
       return;
     }
-
-    const knowledgeFolder = normalizeFolder(settings.knowledgeFolder);
-    const groups = new Map<string, typeof files>();
-    for (const file of files) {
-      let category = t("工作日志");
-      if (knowledgeFolder && file.path.startsWith(`${knowledgeFolder}/`)) {
-        // 相对知识目录取第一段，避免默认两级目录恒为 "knowledge"。
-        const relative = file.path.slice(knowledgeFolder.length + 1);
-        category = relative.split("/")[0] || t("未分类");
+    const paint = (parent: HTMLElement, node: KnowledgeBranch, path: string) => {
+      for (const [name, child] of [...node.children].sort(([a], [b]) => a.localeCompare(b, "zh-CN", { numeric: true }))) {
+        const id = path + "/" + name;
+        const section = parent.createEl("details", { cls: "sd-folder-branch" });
+        const summary = section.createEl("summary");
+        summary.createSpan({ text: name });
+        summary.createSpan({ cls: "sd-category-count", text: String(child.count) });
+        let painted = false;
+        const expand = () => {
+          if (section.open && !painted) {
+            painted = true;
+            paint(section.createDiv({ cls: "sd-folder-contents" }), child, id);
+          }
+        };
+        section.open = !!query || draft || this.expandedFolders.has(id);
+        expand();
+        section.ontoggle = () => {
+          if (!query && !draft) {
+            if (section.open) this.expandedFolders.add(id);
+            else this.expandedFolders.delete(id);
+          }
+          expand();
+        };
       }
-      const group = groups.get(category) ?? [];
-      group.push(file);
-      groups.set(category, group);
-    }
-
-    const card = root.createDiv({ cls: "sd-card sd-knowledge" });
-    if (compact) card.addClass("sd-knowledge-inline");
-    const head = card.createDiv({ cls: "sd-card-head" });
-    head.createDiv({
-      cls: "sd-card-title",
-      text: `${t("知识沉淀")} · ${files.length}`,
-    });
-    if (compact) {
-      const more = head.createEl("button", { text: t("全部") });
-      more.onclick = () => {
-        this.tab = "knowledge";
-        this.render();
+      if (!node.files.length) return;
+      if (node === tree) parent.createDiv({ cls: "sd-card-sub", text: t("根目录") + " · " + node.files.length });
+      const list = parent.createDiv({ cls: "sd-knowledge-list" });
+      const more = parent.createEl("button", { text: t("加载更多") });
+      let offset = 0;
+      const append = () => {
+        for (const file of node.files.slice(offset, offset + 20)) {
+          const row = list.createDiv({ cls: "sd-knowledge-item" });
+          const title = file.basename.replace(/^\d{4}-\d{2}-\d{2}-/, "") || file.basename;
+          const button = row.createEl("button", { cls: "sd-knowledge-open", text: title, attr: { title: file.path } });
+          button.onclick = () => void openKnowledge(this.app, file.path);
+          const tags = frontmatterOf(this.app.metadataCache.getFileCache(file))?.tags;
+          const labels = Array.isArray(tags) ? tags.slice(0, 3).map(tag => "#" + String(tag).replace(/^#/, "")) : [];
+          row.createDiv({ cls: "sd-knowledge-path", text: [dateKey(new Date(file.stat[key])), ...labels].join(" · ") });
+          offset++;
+        }
+        more.hidden = offset >= node.files.length;
       };
-    }
-    for (const [category, items] of groups) {
-      const section = card.createDiv({ cls: "sd-knowledge-group" });
-      const head = section.createDiv({ cls: "sd-knowledge-group-head" });
-      head.createSpan({ cls: "sd-category-badge", text: category });
-      head.createSpan({ cls: "sd-category-count", text: String(items.length) });
-      const list = section.createDiv({ cls: "sd-knowledge-list" });
-      for (const file of items) {
-        const date = (file.basename.match(/^(\d{4}-\d{2}-\d{2})/) ?? [])[1] ?? "";
-        const display = file.basename.replace(/^\d{4}-\d{2}-\d{2}-/, "").replace(/^\d+-/, "");
-        const title = display.length > 26 ? `${display.slice(0, 26)}…` : display;
-        const row = list.createDiv({ cls: "sd-knowledge-item" });
-        const button = row.createEl("button", {
-          cls: "sd-knowledge-open",
-          text: title,
-          attr: { title: file.basename },
-        });
-        button.onclick = () => void this.plugin.app.workspace.openLinkText(file.path, "", false);
-        const cache = this.plugin.app.metadataCache.getFileCache(file);
-        const rawTags = frontmatterOf(cache)?.tags;
-        const tags = Array.isArray(rawTags)
-          ? rawTags.slice(0, 3).map((tag) => `#${String(tag).replace(/^#/, "")}`)
-          : [];
-        row.createDiv({
-          cls: "sd-knowledge-path",
-          text: [date, file.parent?.path ?? "", ...tags].filter(Boolean).join(" · "),
-        });
-      }
-    }
+      more.onclick = append;
+      append();
+    };
+    paint(card, tree, folder);
   }
 
   private renderTags(root: HTMLElement): void {

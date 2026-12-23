@@ -1,0 +1,66 @@
+/* Application shell and Obsidian theme tokens */
+.view-content.sd-dashboard, .sd-dashboard[data-tab], .sd-memo-view[data-density] {
+  container-type: inline-size;
+  --sd-tint: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary));
+  font-family: var(--font-interface);
+  font-size: 14px;
+  color: var(--text-normal);
+  min-width: 0;
+  box-sizing: border-box;
+}
+.sd-dashboard[data-tab] { padding: 0 0 28px; width: 100%; margin-inline: auto; }
+.sd-dashboard .sd-navbar { min-height: 52px; padding: 0 24px; justify-content: flex-start; gap: 24px; }
+.sd-dashboard .sd-brand { background: transparent; color: var(--text-normal); letter-spacing: .09em; padding: 0; }
+.sd-dashboard .sd-brand svg { color: var(--text-accent); }
+.sd-dashboard .sd-tabs { flex: 1; gap: 4px; background: none; min-width: 0; }
+.sd-dashboard .sd-tabs .sd-tab, .sd-memo-view .sd-memo-tabs .sd-memo-tab,
+.sd-dashboard .sd-review-tabs button, .sd-work-switch button {
+  color: var(--text-muted); background: transparent; border: 0; box-shadow: none;
+  border-radius: 0; display: inline-flex; gap: 6px; align-items: center;
+  min-height: 38px; padding: 0 10px; font-size: 14px; white-space: nowrap;
+}
+.sd-dashboard .sd-tabs .sd-tab { min-height: 51px; }
+.sd-tab span svg { display: block; width: 16px; height: 16px; }
+.sd-dashboard .sd-tabs .sd-tab.is-active, .sd-memo-view .sd-memo-tabs .sd-memo-tab.is-active,
+.sd-dashboard .sd-review-tabs button.is-current, .sd-work-switch button.is-current {
+  color: var(--text-accent); box-shadow: inset 0 -2px var(--interactive-accent); font-weight: 600;
+}
+.sd-dashboard .sd-tabs .sd-tab:hover, .sd-dashboard .sd-review-tabs button:hover,
+.sd-dashboard .sd-work-switch button:hover { background: var(--background-modifier-hover); }
+.sd-dashboard .sd-nav-actions button { border: 0; box-shadow: none; border-radius: var(--sd-control-radius); background: transparent; }
+.sd-connection { font-size: 12px; color: var(--text-muted); }
+.sd-connection::before { content: "●"; margin-right: 6px; }
+.sd-connection.is-online::before { color: var(--color-green); }
+.sd-dashboard .sd-banner { height: clamp(72px, 8cqi, 128px); flex-shrink: 0; border-radius: 0; }
+.theme-dark .sd-dashboard .sd-banner { filter: brightness(.68) saturate(.75); }
+.sd-dashboard .sd-body, .sd-dashboard .sd-footer, .sd-dashboard .sd-work-switch {
+  box-sizing: border-box; width: 100%; max-width: 1280px; padding: 20px 24px; margin-inline: auto;
+}
+.sd-dashboard .sd-work-switch { padding-bottom: 0; }
+.sd-dashboard .sd-footer { font-size: 12px; color: var(--text-muted); flex-wrap: wrap; }
+.sd-dashboard[data-tab] .sd-card, .sd-memo-view[data-density] .sd-card {
+  box-shadow: none; background: var(--background-primary); padding: var(--sediment-card-padding);
+  border-radius: var(--sediment-card-radius); border: 1px solid var(--sd-rule);
+}
+.sd-dashboard[data-tab] .sd-card-title { font-size: var(--sd-heading-size); font-weight: 600; }
+.sd-memo-view .sd-memo-tabs { position: sticky; top: 0; z-index: 2; background: var(--background-primary); gap: 0; overflow: auto; }
+.sd-memo-view .sd-memo-panel { display: grid; gap: 12px; min-width: 0; }
+.sd-memo-view .sd-memo-panel > * { min-width: 0; }
+.sd-memo-view .sd-memo-panel summary { cursor: pointer; font-weight: 600; padding-block: 10px; }
+.sd-memo-view .sd-knowledge-item, .sd-dashboard .sd-agent-row { background: transparent; border-bottom: 1px solid var(--sd-rule); border-radius: 0; }
+.sd-dashboard .sd-agent-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.sd-dashboard .sd-agent-head button { order: 4; margin-inline-start: auto; }
+.sd-modes, .sd-review-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.sd-modes button, .sd-review-metrics button {
+  height: auto; text-align: start; display: flex; align-items: flex-start; flex-direction: column;
+  padding: 16px; gap: 6px; white-space: normal; box-shadow: none;
+  border: 1px solid var(--background-modifier-border); background: var(--background-primary);
+  color: var(--text-normal); border-radius: var(--sediment-card-radius);
+}
+.sd-modes button[aria-pressed="true"] { background: var(--background-modifier-hover); border-color: var(--interactive-accent); }
+.sd-modes button[aria-pressed="true"] strong, .sd-modes svg { color: var(--text-accent); }
+.sd-modes button strong { font-size: var(--sd-heading-size); }
+.sd-modes small, .sd-dashboard .sd-card-sub, .sd-modes button span { color: var(--text-muted); font-size: 12px; }
+.sd-module-panel h4 { margin: 24px 0 8px; color: var(--text-muted); }
+.sd-dashboard .sd-module-panel { max-width: 960px; }
+.sd-settings-container .sd-modes { grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); }

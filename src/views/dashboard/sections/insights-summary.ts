@@ -1,6 +1,7 @@
 /** 知识地层页签的摘要、知识库现状与看板概览。 */
 import { isAgentTodoMemo } from "../../../features/memo";
-import { scanKnowledgeState } from "../../../features/knowledge-state";
+import { openKnowledge } from "../../../features/knowledge-tree";
+import { knowledgeCategory } from "../../../features/knowledge-state";
 import { dateKey, lastNDays } from "../../../utils/dates";
 import { mean, ring as ringSvg, sparkline as sparklineSvg } from "../../../utils/charts";
 import { summarizeContribution } from "../../../utils/overview-stats";
@@ -61,7 +62,7 @@ export function renderKnowledgeState(view: DashboardView, root: HTMLElement): vo
   // 空目录会被扫描器当成「整个库」，清空设置时各项数字会虚高，故直接不渲染。
   const knowledgeFolder = normalizeFolder(plugin.store.settings.knowledgeFolder);
   if (!knowledgeFolder) return;
-  const state = scanKnowledgeState(view.agentScan().files, knowledgeFolder);
+  const { notes, knowledge: state } = view.agentScan();
   const card = root.createDiv({ cls: "sd-card sd-knowledge-state" });
   const head = card.createDiv({ cls: "sd-card-head" });
   head.createDiv({ cls: "sd-card-title", text: t("知识库现状") });
@@ -83,15 +84,44 @@ export function renderKnowledgeState(view: DashboardView, root: HTMLElement): vo
       text: tf("{n} 篇未标状态，不计入草稿/已采纳。", { n: state.unstatused }),
     });
   }
-  if (state.categories.length > 0) {
-    card.createDiv({
-      cls: "sd-card-sub",
-      text: state.categories
-        .slice(0, 6)
-        .map((category) => `${category.name} ${category.count}`)
-        .join(" · "),
-    });
+  if (!state.total) {
+    card.createDiv({ cls: "sd-empty", text: t("暂无知识笔记") });
+    return;
   }
+  const prefix = knowledgeFolder + "/";
+  const browser = card.createDiv({ cls: "sd-note-browser" });
+  const tools = browser.createDiv({ cls: "sd-library-tools" });
+  const query = tools.createEl("input", { type: "search", placeholder: t("搜索知识"), attr: { "aria-label": t("搜索知识") } });
+  const category = tools.createEl("select", { attr: { "aria-label": t("知识分类") } });
+  category.createEl("option", { value: "", text: t("全部") + " · " + state.total });
+  for (const { name, count } of state.categories) {
+    category.createEl("option", { value: name, text: (name === "(root)" ? t("根目录") : name) + " · " + count });
+  }
+  const list = browser.createDiv({ cls: "sd-note-results" });
+  const more = browser.createEl("button", { text: t("加载更多") });
+  const refresh = () => {
+    const term = query.value.trim().toLowerCase();
+    const matches = !category.value && !term ? notes : notes.filter(file => (!category.value || knowledgeCategory(file, prefix) === category.value)
+      && file.path.slice(prefix.length).toLowerCase().includes(term));
+    list.empty();
+    if (!matches.length) list.createDiv({ cls: "sd-empty", text: t("暂无匹配记录") });
+    let cursor = 0;
+    const append = () => {
+      for (const file of matches.slice(cursor, cursor + 6)) {
+        const link = list.createEl("button", { cls: "sd-note-link", attr: { title: file.path } });
+        link.createSpan({ text: file.path.slice(prefix.length).replace(/\.md$/i, "") });
+        link.createEl("time", { text: dateKey(new Date(file.mtime)) });
+        link.onclick = () => { void openKnowledge(plugin.app, file.path, true); };
+        cursor++;
+      }
+      more.hidden = cursor >= matches.length;
+    };
+    more.onclick = append;
+    append();
+  };
+  query.oninput = refresh;
+  category.onchange = refresh;
+  refresh();
 }
 
 export function renderOverview(view: DashboardView, root: HTMLElement): void {

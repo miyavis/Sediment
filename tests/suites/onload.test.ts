@@ -64,6 +64,8 @@ function makeHost(): OnloadHost {
   // 私有方法（preloadLocale 等）必须能通过原型链找到：直接以原型为底造宿主。
   const plugin = Object.create(SedimentPlugin.prototype) as SedimentPlugin & Record<string, unknown>;
   Object.assign(plugin, {
+    moduleCommands: new Set<string>(),
+    removeCommand: (id: string) => commands.delete(id),
     manifest: { id: "sediment", dir: ".obsidian/plugins/sediment", version: "1.6.1" },
     app: {
       vault,
@@ -79,6 +81,8 @@ function makeHost(): OnloadHost {
       version: 1,
       settings: {
         ...DEFAULT_SETTINGS,
+        profile: "custom",
+        customModules: "memo,stats,decor,focus",
         language: "zh",
         // 启动期不绑端口、不轮询文件桥、不写备份：只验证启动面本身。
         agentServerEnabled: false,
@@ -95,9 +99,9 @@ function makeHost(): OnloadHost {
     registerEvent: () => {},
     registerInterval: (id: number) => { intervals.push(id); return id; },
     registerObsidianProtocolHandler: (name: string) => { protocols.push(name); },
-    addRibbonIcon: (icon: string) => { ribbons.push(icon); return {}; },
+    addRibbonIcon: (icon: string) => { ribbons.push(icon); return { remove() { ribbons.splice(ribbons.indexOf(icon), 1); } }; },
     addSettingTab: (tab: unknown) => { settingTabs.push(tab); },
-    addStatusBarItem: () => ({ setText() {}, addClass() {}, removeClass() {} }),
+    addStatusBarItem: () => ({ setText() {}, addClass() {}, removeClass() {}, remove() {} }),
   });
 
   return { plugin, views, codeBlocks, commands, ribbons, protocols, settingTabs, intervals, saved };
@@ -137,6 +141,17 @@ test("onload：最小假宿主上完整启动——图标/视图/代码块/命�
     for (const id of ["open-dashboard", "open-memos", "quick-memo", "cycle-art-style", "copy-embed-code"]) {
       assert.ok(host.commands.has(id), `命令 ${id} 必须已注册`);
     }
+    host.plugin.store.settings.profile = "simple";
+    host.plugin.applyModules();
+    assert.deepEqual(host.ribbons, [SEDIMENT_ICON_ID]);
+    assert.ok(host.commands.has("review-center"));
+    for (const id of ["quick-memo", "open-memos", "pomodoro-toggle", "copy-embed-code", "cycle-art-style"]) {
+      assert.ok(!host.commands.has(id), id);
+    }
+    host.plugin.store.settings.profile = "enhanced";
+    host.plugin.applyModules();
+    assert.ok(host.commands.has("quick-memo"));
+    assert.ok(!host.commands.has("pomodoro-toggle"));
     // 启动期不得进入损坏保护（假宿主 loadData 返回合法 v1 数据）。
     assert.equal(host.plugin.store.dataCorrupted, false);
     assert.equal(host.plugin.store.isPersistenceBlocked, false);

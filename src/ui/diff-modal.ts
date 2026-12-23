@@ -1,3 +1,4 @@
+import { dialogTitle, dialogActions } from "./dialog-layout";
 import { App, Component, MarkdownRenderer, Modal, Notice } from "obsidian";
 import { t, tf } from "../i18n";
 import { confirmAction } from "./confirm-modal";
@@ -195,7 +196,7 @@ export class DiffModal extends Modal {
     this.component.load();
     this.containerEl.addClass("sd-diff-modal-container");
     contentEl.addClass("sd-diff-modal");
-    contentEl.createEl("h2", { text: this.titleText });
+    dialogTitle(this, this.titleText);
     if (this.truncation?.after) {
       contentEl.createDiv({
         cls: "sd-diff-truncated",
@@ -243,7 +244,7 @@ export class DiffModal extends Modal {
     this.grid = contentEl.createDiv({ cls: "sd-diff-grid" });
     this.renderMode();
 
-    const actions = contentEl.createDiv({ cls: "sd-diff-actions" });
+    const actions = dialogActions(contentEl, "sd-diff-actions");
     if (this.onRestore) {
       const restore = actions.createEl("button", {
         text: this.labels?.restore ?? t("回退到写入前"),
@@ -265,7 +266,7 @@ export class DiffModal extends Modal {
     const original = button.textContent;
     button.setText(t("处理中…"));
     try {
-      if (confirmKeep && this.truncation?.after) {
+      if (confirmKeep && action && this.truncation?.after) {
         // 预览被截断时，弹窗里看到的内容并不等于即将落盘的内容：必须二次确认。
         const ok = await confirmAction(
           this.app,

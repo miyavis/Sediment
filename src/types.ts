@@ -83,6 +83,8 @@ export type ReviewChangeValue = ReviewDecision | ReviewDecisionRecord;
 
 /** 一次 confirm 待审写入的人工审批决定（采纳/驳回）；写入 data.json 后保留在审计时间线，最多留最近 500 条。 */
 export interface WriteDecisionRecord {
+  changeSetId?: string;
+  rationale?: string;
   id: string;
   time: string;
   /** 对应 pendingWrite / toolCall 的关联 id */
@@ -119,6 +121,8 @@ export interface SnapshotRecord {
  * before/after 仅用于 DiffModal 预览（条目式写入的 after 为摘要文本）。
  */
 export interface PendingWriteRecord {
+  changeSetId?: string;
+  rationale?: string;
   id: string;
   /** 挂起时刻（ISO） */
   time: string;
@@ -254,6 +258,11 @@ export interface SedimentSettings {
   /** 是否记录诊断日志 */
   diagnosticsEnabled: boolean;
   /** Agent 权限工作模式 */
+  profile: import("./modules").Profile;
+  customModules: string;
+  agentReviewFolders: string;
+  agentAutoCreateFolder: string;
+  agentReviewOverwrites: boolean;
   agentWorkMode: "readonly" | "draft" | "confirm" | "auto";
   /** 每天写作目标字数，0 表示关闭 */
   dailyWordGoal: number;
@@ -420,6 +429,11 @@ export const DEFAULT_SETTINGS: SedimentSettings = {
   onboardingDismissed: false,
   settingsOnboardingDismissed: false,
   diagnosticsEnabled: true,
+  profile: "simple",
+  customModules: "",
+  agentReviewFolders: "",
+  agentAutoCreateFolder: "",
+  agentReviewOverwrites: false,
   agentWorkMode: "confirm",
   dailyWordGoal: 1000,
   contributionDailyCap: 120,

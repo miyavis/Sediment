@@ -1,6 +1,64 @@
-# 更新记录
+# 更新记录 / Changelog
 
-本文件记录每个版本的增量变化，格式遵循 [Keep a Changelog](https://keepachangelog.com/)。构建时由 `scripts/sync-changelog.mjs` 同步到插件内，可在看板页脚的「更新记录」里查看。
+[English release notes](#english) · [中文说明](README.zh-CN.md) · [English guide](README.md)
+
+## [2.0.0] - 2026-12-23
+
+### 中文
+
+从 1.6.5 升级后，看板默认打开审计中心。已有版本记录的旧库首次升级时会进入自定义模式，保留原有功能入口。新库默认使用精简模式。最低支持 Obsidian 1.8.7。
+
+#### Agent 写入与审批
+
+- 审计中心提供待审队列、变更历史和版本恢复。可从命令面板打开，按路径、日期、Agent 或变更集检索。点击「今日采纳」只显示本地当天的采纳记录。
+- 待审队列支持左右对比、统一差异、完整预览、方向键切换和多选。批量采纳或驳回前列出涉及的文件。预览截断、内容过期、覆盖和回滚等情况会提示风险。
+- 同一 Agent 可用 `changeSetId` 将多个文件归入一次任务。MCP 和 HTTP 请求可附加 `rationale`，文件桥提案使用 `note`。变更集始终进入审批，每条请求仍需独立的幂等键。批量操作按文件执行，可能部分成功。
+- 支持指定强制审批目录，以及要求覆盖和恢复操作审批。确认模式可为指定目录中的 `write_note` 新建操作配置例外。强制审批优先，风险标签不会授予权限。
+- 可比较历史快照、检查采纳后的修改，并按变更集恢复到首次修改前。恢复会跳过冲突、缺少快照或没有旧版本的新建文件。回滚请求沿用原待审编号，可通过 `get_pending_status` 跟踪结果。
+- 保护范围仅包括经 Sediment 接口提交的操作。直接改写文件的其他插件、终端和同步程序不会经过此审批流程。
+
+#### 模式与工作空间
+
+- 精简模式保留审计、接入及基础笔记工具。增强模式增加速记、日志、待办、Agent 任务、写作统计、知识地层和语义检索。自定义模式可分别控制十个模块，包括年度画像、番茄钟和装饰。
+- 切换模式同步调整导航、命令、设置和本地 API。关闭模块保留历史数据和待审请求。请刷新 MCP 工具列表或重启客户端。离线时客户端可能仍显示完整清单。
+- Agent 管理显示本地 API 状态、调用统计和各客户端最近调用。今日页分栏展示记录、待办、日志与 Agent 动态。启用装饰后，各页签保持相同的横幅高度。
+- 侧栏分为速记、待办和知识，切换页签保留未提交的速记和标签。设置按基础、Agent、数据、外观和高级设置分组，弹窗统一标题与确认操作。
+
+#### 知识导航与数据可靠性
+
+- 侧栏按知识目录递归分组，不再混入独立工作日志目录。先统计全部匹配笔记，再分批显示，修复仅取最近 80 篇导致旧分类缺失的问题。
+- 知识地层支持分类和路径筛选，按修改时间排列。打开笔记后会尝试在文件列表中定位原文件。未启用文件列表时仍可打开笔记。
+- 同页复用知识分类与排序，文件、元数据或目录变更后刷新。关闭统计、番茄钟或语义增强后，相应的编辑计数、计时或增量索引随之停止或暂停。
+- 修复重复追加、速记失败误报和待审期间目标日期变化的问题。Agent 速记保留 `#todo` 原文，避免额外写入其他日记。
+- 月度 JSONL 归档串行写入，保存前等待归档完成。读取失败时保留记录，避免覆盖旧归档。修复速记与快照达到保留上限时可能漏存的问题，并拒绝零值保留条数。
+
+### English
+
+Sediment 2.0 opens in the Audit Center. Vaults upgrading from 1.6.5 with a saved version start in Custom mode to preserve existing features. New vaults start in Simple mode. Requires Obsidian 1.8.7 or later.
+
+#### Agent writes and approvals
+
+- Open the review queue, change history and version recovery from the dashboard or command palette. Search by path, date, agent or change set. Approved Today uses the local calendar date.
+- Review changes side by side or as a unified diff. Use arrow keys to navigate, open a full preview or select multiple requests. Batch confirmations list the affected files. Risk indicators flag stale or truncated previews, overwrites and restores.
+- Group related writes from one agent with `changeSetId`. Supply `rationale` over MCP or HTTP, or `note` in a file bridge proposal. Change sets always require review. Use a separate idempotency key per request. Batch operations run per file and can partially succeed.
+- Require approval for selected folders, overwrites and restores. In confirmation mode, optionally allow `write_note` to create files in one designated folder. Mandatory review takes priority. Risk labels never grant permissions.
+- Compare snapshots, check for edits made after approval and restore a change set to the state before its first edit. Recovery skips conflicts, missing snapshots and newly created files with no earlier version. Track a restore with its original request ID via `get_pending_status`.
+- Review covers operations submitted through Sediment. Other plugins, shell commands and sync clients can write files directly outside this workflow.
+
+#### Profiles and workspace
+
+- Simple keeps auditing, connections and core note tools. Enhanced adds memos, logs, tasks, agent tasks, writing statistics, knowledge insights and semantic search. Custom lets you choose among ten modules, including yearly views, a focus timer and artwork.
+- Profile changes update navigation, commands, settings and local API access. Disabling a module preserves its history and pending requests. Refresh the MCP tool list or restart the client after switching. Offline discovery may still show the full catalog.
+- Agent Management shows local API status, usage totals and recent calls per client. Today groups notes and tasks alongside logs and agent activity. When artwork is enabled, the banner keeps the same height across tabs.
+- Switch between memos, tasks and knowledge without losing unsaved memo text or tags. Settings are grouped into Basics, Agent, Data, Appearance and Advanced. Dialogs share consistent titles and confirmation controls.
+
+#### Knowledge navigation and reliability
+
+- The sidebar follows nested knowledge folders and excludes the separate work-log folder. Counts cover all matching notes before pagination, so older categories no longer disappear beyond the first 80 notes.
+- Filter knowledge by category or path and browse by modification time. Opening a note also attempts to reveal it in File Explorer. Notes still open when File Explorer is disabled.
+- Reuse category totals and sorted results within a tab. File, metadata and folder changes invalidate the cache. Disabling statistics, focus or semantic search stops edit tracking, pauses the timer or stops incremental indexing respectively.
+- Fixed duplicate appends, incorrect memo success reports and date changes while requests awaited approval. Agent memos keep literal `#todo` text to avoid writing into another daily note.
+- Monthly JSONL archive writes run in sequence and finish before saving. Failed reads preserve records instead of overwriting existing archives. Fixed missed saves at memo and snapshot retention limits and rejected zero retention counts.
 
 ## [1.6.5] - 2026-12-22
 

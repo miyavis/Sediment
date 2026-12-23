@@ -1,4 +1,7 @@
-import { ItemView, Menu, Notice, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Menu, Notice, setIcon, type WorkspaceLeaf } from "obsidian";
+import { enabled } from "../modules";
+import { renderModules } from "../ui/modules-panel";
+import { ReviewCenter } from "../ui/review-center";
 import type { SedimentPlugin } from "../main";
 import { ChangelogModal } from "../ui/changelog-modal";
 import { PosterModal } from "../ui/poster-modal";
@@ -9,12 +12,13 @@ import { currentActiveStreak, longestActiveStreak } from "../features/streak";
 import type { TaskItem } from "../features/tasks";
 import { SEDIMENT_ICON_ID, SEDIMENT_LOGO_SVG } from "../ui/logo";
 import { t, tf } from "../i18n";
+import { normalizeFolder } from "../utils/vault";
 import { appendSvg, setSvg } from "../utils/dom";
 import { TABS, type RangeKey, type TabKey } from "./dashboard/constants";
 import { filterAgentTasks, pendingReviewChanges, reviewBadgeCount } from "./dashboard/review-queue";
 import { paintAgentStatus, renderAgentHub } from "./dashboard/sections/agent";
 import { renderInsights } from "./dashboard/sections/insights";
-import { renderToday } from "./dashboard/sections/today";
+import { openSedimentSettings, renderToday } from "./dashboard/sections/today";
 import { scanAgentState, type AgentScan } from "./dashboard/scan-cache";
 
 export const DASHBOARD_VIEW_TYPE = "sediment-dashboard";
@@ -68,6 +72,22 @@ let dashboardPanelSeq = 0;
 export class DashboardView extends ItemView {
   /** 默认落在审核页：这是审计层产品的主角（待审队列 + 连接状态 + 写入审查 / 变更时间线），统计后置。 */
   tab: TabKey = "agent";
+  private reviewCenter: ReviewCenter;
+
+  openAudit(): void {
+    this.tab = "agent";
+    this.reviewCenter.reset();
+    this.render();
+  }
+
+  private visibleTabs() {
+    const s = this.plugin.store.settings;
+    return TABS.filter(([key]) => {
+      if (key === "today") return enabled(s, "focus") || enabled(s, "memo") || enabled(s, "tasks") || enabled(s, "logs") || enabled(s, "stats");
+      if (key === "insights") return enabled(s, "insights");
+      return true;
+    });
+  }
   metric: MetricKey = "contribution";
   range: RangeKey = "1y";
   trendTab: "writing" | "changes" | "time" | "source" = "writing";
@@ -93,7 +113,7 @@ export class DashboardView extends ItemView {
   tasksExpanded = false;
   /** 待审写入分页：默认 20 条，点「再显示」按 20 递增，重渲染后保持。 */
   pendingShown = 20;
-  /** 一次 render 内的 Agent 工坊扫描缓存；render 开头清空。 */
+  /** 同一页签复用扫描结果，文件、元数据或知识目录变更时失效。 */
   private agentScanCache: AgentScan | null = null;
 
   /** 用户正在看板内输入时不自动重绘，避免写日记/速记时丢焦点。 */
@@ -106,12 +126,15 @@ export class DashboardView extends ItemView {
 
   /** 徽章与工坊各卡共用同一次全库扫描。 */
   agentScan(): AgentScan {
-    this.agentScanCache ??= scanAgentState(this.plugin);
+    if (this.agentScanCache?.folder !== normalizeFolder(this.plugin.store.settings.knowledgeFolder)) {
+      this.agentScanCache = scanAgentState(this.plugin);
+    }
     return this.agentScanCache;
   }
 
   constructor(leaf: WorkspaceLeaf, public plugin: SedimentPlugin) {
     super(leaf);
+    this.reviewCenter = new ReviewCenter(plugin);
     this.metric = plugin.store.settings.heatmapMetric;
   }
 
@@ -135,6 +158,8 @@ export class DashboardView extends ItemView {
       this.heatNotesCache = null;
     };
     this.registerEvent(this.app.metadataCache.on("changed", invalidateScan));
+    this.registerEvent(this.app.vault.on("create", invalidateScan));
+    this.registerEvent(this.app.vault.on("modify", invalidateScan));
     this.registerEvent(this.app.vault.on("delete", invalidateScan));
     this.registerEvent(this.app.vault.on("rename", invalidateScan));
     this.registerDomEvent(this.containerEl.ownerDocument, "keydown", (event: KeyboardEvent) => {
@@ -154,6 +179,7 @@ export class DashboardView extends ItemView {
     // 重渲染会移除悬停格，不会触发 mouseleave；先收起 tooltip，避免残留在 body 上。
     this.hideHeatTooltip();
     const root = this.contentEl;
+    if (!this.visibleTabs().some(([key]) => key === this.tab)) this.tab = "agent";
     // 切页签时丢弃扫描缓存；同页签重渲染复用，避免非 Agent 页每次全库扫描。
     if (this.lastRenderedTab !== null && this.lastRenderedTab !== this.tab) this.agentScanCache = null;
     const rerender = this.hasRendered;
@@ -169,12 +195,24 @@ export class DashboardView extends ItemView {
     // 与页签的 aria-controls 对应；同一视图内只有一个面板，切页签时更新 aria-labelledby。
     root.setAttribute("role", "tabpanel");
     root.setAttribute("id", this.panelId);
-    root.setAttribute("aria-labelledby", `sd-tab-${this.tab}`);
+    root.setAttribute("aria-labelledby", `sd-tab-${this.tab === "insights" ? "today" : this.tab}`);
     this.renderHeader(root);
 
+    if (this.tab === "today" || this.tab === "insights") {
+      const sub = root.createDiv({ cls: "sd-work-switch" });
+      for (const [key,label] of this.visibleTabs()) {
+        if (key !== "today" && key !== "insights") continue;
+        sub.createEl("button", { text: t(label), cls: key === this.tab ? "is-current" : "" }).onclick = () => {
+          this.tab = key;
+          this.render();
+        };
+      }
+    }
     if (this.tab === "today") renderToday(this, root);
     else if (this.tab === "insights") renderInsights(this, root);
-    else renderAgentHub(this, root);
+    else if (this.tab === "clients") renderAgentHub(this, root);
+    else if (this.tab === "modules") renderModules(root.createDiv({ cls: "sd-body sd-module-panel" }), this.plugin);
+    else this.reviewCenter.render(this, root.createDiv({ cls: "sd-body" }));
     // 页脚统一在 render() 末尾渲染，三个页签（含今日页）都有；section 内不再各自调用。
     this.renderFooter(root);
     this.lastRenderedTab = this.tab;
@@ -343,11 +381,13 @@ export class DashboardView extends ItemView {
   }
 
   renderHeader(root: HTMLElement): void {
-    const banner = root.createDiv({ cls: "sd-banner" });
-    // 有待审写入时折叠装饰横幅，把首屏留给审批队列。
-    if ((this.plugin.store.data.pendingWrites ?? []).length > 0) banner.addClass("is-compact");
-    appendSvg(banner, this.bannerSvg());
-    this.bannerEl = banner;
+    this.bannerEl = null;
+    if (enabled(this.plugin.store.settings, "decor")) {
+      const banner = root.createDiv({ cls: "sd-banner" });
+      banner.setAttribute("aria-hidden", "true");
+      appendSvg(banner, this.bannerSvg());
+      this.bannerEl = banner;
+    }
 
     const bar = root.createDiv({ cls: "sd-navbar" });
     const brand = bar.createDiv({ cls: "sd-brand" });
@@ -355,24 +395,29 @@ export class DashboardView extends ItemView {
     brand.createSpan({ text: "SEDIMENT" });
     const tabs = bar.createDiv({ cls: "sd-tabs", attr: { role: "tablist", "aria-label": t("主页签") } });
     const buttons: HTMLButtonElement[] = [];
-    for (const [key, label] of TABS) {
-      const active = key === this.tab;
+    for (const [key, original] of this.visibleTabs()) {
+      if (key === "insights" && this.visibleTabs().some(([id]) => id === "today")) continue;
+      const label = key === "today" || key === "insights" ? "工作空间" : original;
+      const active = key === this.tab || (key === "today" && this.tab === "insights");
       const button = tabs.createEl("button", {
         cls: `sd-tab ${active ? "is-active" : ""}`,
         text: t(label),
         attr: {
-          role: "tab",
-          id: `sd-tab-${key}`,
+          role: "tab", "aria-label": t(label), title: t(label),
+          id: `sd-tab-${key === "insights" ? "today" : key}`,
           "aria-selected": active ? "true" : "false",
           "aria-controls": this.panelId,
           // roving tabindex：只有当前页签可 Tab 聚焦，其余用方向键移动。
           tabindex: active ? "0" : "-1",
         },
       });
+      const icon = button.createSpan({ attr: { "aria-hidden": "true" } });
+      setIcon(icon, { agent: "shield-check", clients: "bot", modules: "blocks", today: "layout-dashboard", insights: "layers" }[key]);
+      button.prepend(icon);
       buttons.push(button);
       if (key === "agent") {
         const badge = reviewBadgeCount({
-          drafts: this.agentScan().drafts.length,
+          drafts: this.agentScanCache?.drafts.length ?? 0,
           changes: pendingReviewChanges(
             this.plugin.store.data.toolCalls,
             this.plugin.store.data.reviewedChanges
@@ -400,8 +445,19 @@ export class DashboardView extends ItemView {
         buttons[next]?.focus();
       };
     }
-    const refresh = bar.createEl("button", { cls: "sd-refresh", text: t("刷新视图"), attr: { title: t("重新渲染当前看板（数据已由后台自动更新）") } });
-    refresh.onclick = () => this.render();
+    const actions = bar.createDiv({ cls: "sd-nav-actions" });
+    const port = this.plugin.agentServer.listeningPort;
+    actions.createSpan({ cls: port ? "sd-connection is-online" : "sd-connection", text: port ? t("在线") : t("未连接") });
+    const settings = actions.createEl("button", { cls: "sd-review-launcher", attr: { "aria-label": t("设置") } });
+    setIcon(settings.createSpan({ attr: { "aria-hidden": "true" } }), "settings");
+    settings.createSpan({ text: t("设置") });
+    settings.onclick = () => openSedimentSettings(this);
+    const refresh = actions.createEl("button", {
+      cls: "sd-refresh",
+      attr: { "aria-label": t("刷新视图"), title: t("重新渲染当前看板（数据已由后台自动更新）") },
+    });
+    setIcon(refresh, "refresh-cw");
+    refresh.onclick = () => { this.agentScanCache = null; this.heatNotesCache = null; this.render(); };
   }
 
   /** 待办卡。agentOnly=true 时只渲染 Agent 委派子集（审核队列契约），今日页仍合并今日/遗留/Agent。 */
@@ -409,7 +465,7 @@ export class DashboardView extends ItemView {
     const card = root.createDiv({ cls: "sd-card sd-tasks" });
     card.createDiv({
       cls: "sd-card-title",
-      text: agentOnly ? t("Agent 待办") : t("待办 · 今日 / 遗留 / 未来 / Agent"),
+      text: agentOnly ? t("Agent 待办") : enabled(this.plugin.store.settings, "agentTasks") ? t("待办 · 今日 / 遗留 / 未来 / Agent") : t("待办管理"),
     });
     if (!agentOnly) {
       card.createDiv({
@@ -535,7 +591,7 @@ export class DashboardView extends ItemView {
           ...overdue,
           ...future,
           ...unscheduled,
-          ...agent,
+          ...(enabled(this.plugin.store.settings, "agentTasks") ? agent : []),
         ]);
     void load.then((rawItems) => {
       // 渲染层再兜一次底：即使上游重复，也不在同一张卡片里画两行相同任务。
@@ -628,12 +684,12 @@ export class DashboardView extends ItemView {
     footer.createSpan({ text: `Sediment ${this.plugin.manifest.version} · ${t("数据只留在本地")}` });
     const changelog = footer.createEl("button", { text: t("更新记录") });
     changelog.onclick = () => new ChangelogModal(this.plugin.app).open();
-    if (this.plugin.store.settings.multiArtStyle) {
+    if (enabled(this.plugin.store.settings, "decor") && this.plugin.store.settings.multiArtStyle) {
       const styleButton = footer.createEl("button", { text: t("换画风") });
       styleButton.onclick = (event) => this.showArtStyleMenu(event);
     }
     // 月报入口原在 insights section 内追加到页脚；页脚上移后按页签在此统一挂载。
-    if (this.tab === "insights" && this.plugin.store.settings.showPoster) {
+    if (this.tab === "insights" && enabled(this.plugin.store.settings, "decor") && this.plugin.store.settings.showPoster) {
       footer.createEl("button", { text: t("月报") }).onclick = () => {
         new PosterModal(this.plugin.app, this.plugin.store, this.posterMonth).open();
       };
@@ -683,7 +739,7 @@ ${celestial}
       return `<svg viewBox="0 0 1600 300" preserveAspectRatio="xMidYMid slice" class="sd-banner-svg">
 <rect width="1600" height="300" fill="${daylight ? "#d8b79b" : "#1b2740"}"/>${celestial}${buildings}</svg>`;
     }
-    return `<svg viewBox="0 0 1600 300" preserveAspectRatio="xMidYMid slice" class="sd-banner-svg">
+    return `<svg viewBox="0 36 1600 300" preserveAspectRatio="xMinYMid slice" class="sd-banner-svg">
 <defs>
   <linearGradient id="sd-lake-sky" x1="0" y1="0" x2="0" y2="1">
     <stop offset="0%" stop-color="${daylight ? "#7fb0dc" : "#1c2b47"}"/>
@@ -708,7 +764,7 @@ ${celestial}
 <path d="M138 168 h20 M138 198 h20" stroke="#d9544d" stroke-width="8"/>
 <path d="M136 152 h24 l-6 -14 h-12 Z" fill="#d9544d"/>
 <rect x="143" y="134" width="10" height="8" fill="#ffe9a8"/>
-<rect y="258" width="1600" height="42" fill="url(#sd-lake-water)" opacity="0.85"/>
+<rect y="258" width="1600" height="78" fill="url(#sd-lake-water)" opacity="0.85"/>
 <ellipse cx="${x.toFixed(0)}" cy="276" rx="46" ry="8" fill="${daylight ? "#fff3c4" : "#eef2ff"}" opacity="0.2"/></svg>`;
   }
 

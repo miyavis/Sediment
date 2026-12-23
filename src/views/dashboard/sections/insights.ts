@@ -1,3 +1,4 @@
+import { enabled } from "../../../modules";
 /** 知识地层页签的渲染逻辑。所有共享状态/方法通过 view 访问。 */
 import { MarkdownRenderer, Notice } from "obsidian";
 import { buildWeeklyReview } from "../../../features/review";
@@ -34,12 +35,18 @@ export function renderInsights(view: DashboardView, root: HTMLElement): void {
     ...(view.plugin.store.settings.showMoonPhase ? [["moon", t("月相")] as [typeof view.insightsSection, string]] : []),
     ["review", t("本周复盘")],
   ];
-  if (!view.plugin.store.settings.showMoonPhase && view.insightsSection === "moon") view.insightsSection = "wheel";
-  for (const [key, label] of sections) {
+  const s = view.plugin.store.settings;
+  const visible = sections.filter(([key]) => {
+    if (key === "review") return enabled(s, "logs");
+    if (key === "moon") return enabled(s, "decor") && enabled(s, "yearly");
+    return (key !== "wheel" && key !== "fingerprint") || enabled(s, "yearly");
+  });
+  if (!visible.some(([key]) => key === view.insightsSection)) view.insightsSection = "strata";
+  for (const [key, label] of visible) {
     // 所有入口都保留：窄屏由 CSS 横向滚动承载，不静默阉割功能。
     const button = subnav.createEl("button", {
       cls: key === view.insightsSection ? "is-active" : "",
-      text: label,
+      text: label, attr: { "aria-pressed": String(key === view.insightsSection) },
     });
     button.onclick = () => {
       view.insightsSection = key;
@@ -49,7 +56,10 @@ export function renderInsights(view: DashboardView, root: HTMLElement): void {
 
   const content = body.createDiv({ cls: "sd-insight-content" });
   if (view.insightsSection === "strata") {
-    renderStrata(view, content);
+    renderKnowledgeState(view, content);
+    const history = content.createDiv({ cls: "sd-activity-history" });
+    renderInsightsSummary(view, history);
+    renderStrata(view, history);
     // 热力图降为附属：默认折叠，展开后仍是完整的 WAI-ARIA grid。
     const folded = content.createEl("details", { cls: "sd-strata-heatmap" });
     folded.open = view.strataHeatmapOpen;
@@ -58,9 +68,7 @@ export function renderInsights(view: DashboardView, root: HTMLElement): void {
     };
     folded.createEl("summary", { text: t("年度活跃热力图（附属）") });
     renderHeatmap(view, folded);
-    // 原「脉冲概览」并入地层页：摘要 + 知识现状常驻，详细图表按需展开。
-    renderInsightsSummary(view, content);
-    renderKnowledgeState(view, content);
+
     if (view.insightsExpanded) renderOverview(view, content);
   } else if (view.insightsSection === "trend") {
     renderAnalytics(view, content, "trend");

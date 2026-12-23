@@ -4,9 +4,43 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v1.6.5-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.0-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
 > **本地可控的 AI 写入审计层 —— 让 Agent 写进你知识库的每一笔都可审批、可追溯；对已有笔记的修改可回滚。**
+
+**保护范围**：审批仅覆盖通过 Sediment API、MCP 或文件桥提交的请求。直接写文件的终端、其他插件和同步工具不受此门禁控制。Agent 速记中的 `#todo` 按普通文字写入已审核的路径，避免重定向到其他日期。
+
+[2.0.0 完整更新记录](CHANGELOG.md) · [English release notes](CHANGELOG.md#english)
+
+## 2.0 使用模式
+
+打开看板默认进入「审计中心」。在导航栏的「扩展模块」或插件设置中切换模式。
+
+| 模式 | 行为 |
+|---|---|
+| 精简 | 保留审计、快照、恢复、接入和基础笔记工具。新库默认使用。 |
+| 增强 | 另外启用速记、工作日志、待办、Agent 任务、写作统计、知识地层和语义检索。 |
+| 自定义 | 独立选择 10 个模块，自动处理依赖。可在增强基础上开启年度画像、番茄钟和装饰。 |
+
+已有版本记录的库首次升级时采用自定义模式，保留原有入口和细项设置。选择精简或增强不会清空自定义组合。单独调整模块时，会以当前模式为基础切换到自定义，联动修改依赖前会提示确认。关闭模块不删除历史数据。已挂起提案仍允许在审计中心处理。刷新 MCP 工具列表，必要时重启客户端。客户端离线或连接旧服务时可能显示完整工具清单，实际调用由在线服务检查。
+
+### 审计流程
+
+在命令面板搜索「审计中心」。默认保留原有权限。可在 Agent 权限设置里指定始终审批的目录、仅允许自动新建的目录，或要求覆盖与恢复始终审批。强制审批优先，自动放行仅适用于确认模式下的 `write_note` 新建。风险标签是启发式提示，不会自动授权。
+
+同一 Agent 每个任务使用一个新的 `changeSetId`（1–64 位英文字母、数字、点、下划线或连字符，每条请求单独使用幂等键）。MCP 和 HTTP 的 write_note、patch_note、add_memo、add_knowledge、record_work_log 支持附带 `rationale`。文件桥在提案顶层使用 `changeSetId` 和 `note`。原因由 Agent 提供，未经核实。
+
+例如，连续两次调用 MCP 的 `write_note`，每次传入一组参数：
+
+```json
+{"path":"Inbox/总结.md","action":"create","content":"本周总结","changeSetId":"weekly-20261223","rationale":"整理本周会议记录"}
+```
+
+```json
+{"path":"Inbox/索引.md","action":"append","content":"[[总结]]","changeSetId":"weekly-20261223","rationale":"补充索引"}
+```
+
+待审页以 Agent 名称和任务编号分组。筛选会显示整个匹配组。批量操作逐项执行，允许部分成功。重复路径、截断和失效项请在待审写入中选择「逐条审批」处理。历史版本只使用仍保留的审批记录和快照，恢复到组内每个文件最早保留的修改前状态。新建文件不删除。检查后续修改是手动比较最近已审批版本，无法判断修改来源。
 
 **为什么是 Sediment**
 

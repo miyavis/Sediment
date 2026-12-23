@@ -1,4 +1,5 @@
 import { addIcon, Menu, Notice, Plugin, TFile, WorkspaceSidedock, type WorkspaceLeaf, type WorkspaceParent } from "obsidian";
+import { COMMAND_FEATURE, enabled } from "./modules";
 import { AgentApi, generateToken } from "./agent/api";
 import { AgentServer } from "./agent/server";
 import { SemanticIndex } from "./agent/semantic";
@@ -90,7 +91,7 @@ export class SedimentPlugin extends Plugin {
     }
     this.tracker = new Tracker(this, this.store);
     this.memos = new MemoManager(this);
-    this.pomodoro = new PomodoroManager(this);
+    this.pomodoro = new PomodoroManager(this, {}, false);
     this.tasks = new TaskManager(this);
     this.agentApi = new AgentApi(this);
     this.fileBridge = new FileBridge(this);
@@ -101,15 +102,14 @@ export class SedimentPlugin extends Plugin {
     this.registerView(MEMO_VIEW_TYPE, (leaf) => new MemoView(leaf, this));
 
     this.registerMarkdownCodeBlockProcessor("sediment-heatmap", (source, element) => {
+      if (!enabled(this.store.settings, "stats")) return;
       const options = parseEmbedOptions(source);
       appendSvg(element.createDiv({ cls: "sd-embed" }), heatmapSvg(this.store, options));
     });
     this.registerMarkdownCodeBlockProcessor("sediment-today", (_source, element) => {
+      if (!enabled(this.store.settings, "stats")) return;
       element.createDiv({ cls: "sd-embed-today", text: todayLine(this.store) });
     });
-
-    // 基线并发预取，不阻塞插件启动；modify 事件会等基线就绪后再算 diff。
-    this.tracker.startDeferred();
 
     // 启动对账必须等 Obsidian 文件索引就绪：onload 阶段 getAbstractFileByPath
     // 可能返回 null，把目标仍在的待审写入误标为 stale（界面显示「目标已删除/移动」）。
@@ -122,8 +122,8 @@ export class SedimentPlugin extends Plugin {
     const vault = this.app.vault;
     const onVaultChange = (path: string): void => {
       // 单文件增量更新语义索引，避免大库每次改动全量重建（内部按队列串行，不阻塞事件）。
-      void this.semantic.invalidatePath(path);
-      this.tasks.invalidate(path);
+      if (enabled(this.store.settings, "semantic")) void this.semantic.invalidatePath(path);
+      if (enabled(this.store.settings, "tasks")) this.tasks.invalidate(path);
       this.scheduleRefresh(path);
     };
     this.registerEvent(vault.on("create", (file) => onVaultChange(file.path)));
@@ -156,11 +156,8 @@ export class SedimentPlugin extends Plugin {
     this.addRibbonIcon(SEDIMENT_ICON_ID, t("Sediment：看板"), () => {
       void this.activateView(DASHBOARD_VIEW_TYPE);
     });
-    this.addRibbonIcon(SEDIMENT_MEMO_ICON_ID, t("Sediment：速记"), () => {
-      void this.activateView(MEMO_VIEW_TYPE);
-    });
 
-    this.registerCommands();
+    this.applyModules();
     this.addSettingTab(new SedimentSettingTab(this.app, this));
   }
 
@@ -179,24 +176,76 @@ export class SedimentPlugin extends Plugin {
   }
 
   /** 集中注册全部命令，避免 onload 过长。 */
+  private moduleCommands = new Set<string>();
+  private memoRibbon?: HTMLElement;
+  private tracking?: boolean;
+  private semanticEnabled = false;
+
+  applyModules(): void {
+    const settings = this.store.settings;
+    this.tasks.invalidate();
+    const track = enabled(settings, "stats");
+    if (this.tracking !== track) {
+      this.tracking = track;
+      if (track) this.tracker.startDeferred();
+      else this.tracker.stop();
+    }
+    this.pomodoro.setActive(enabled(settings, "focus"));
+    const semantic = enabled(settings, "semantic");
+    if (semantic !== this.semanticEnabled) {
+      this.semanticEnabled = semantic;
+      this.semantic.invalidate();
+    }
+    const memo = enabled(settings, "memo");
+    if (memo && !this.memoRibbon) {
+      this.memoRibbon = this.addRibbonIcon(SEDIMENT_MEMO_ICON_ID, t("Sediment：速记"), () => {
+        if (enabled(this.store.settings, "memo")) void this.activateView(MEMO_VIEW_TYPE);
+      });
+    }
+    if (this.memoRibbon && !memo) {
+      this.memoRibbon.remove();
+      this.memoRibbon = undefined;
+    }
+    this.registerCommands();
+  }
+
   private registerCommands(): void {
-    this.addCommand({
+    const add = (command: import("obsidian").Command) => {
+      const key = COMMAND_FEATURE[command.id];
+      if (key && !enabled(this.store.settings, key)) {
+        if (this.moduleCommands.delete(command.id)) this.removeCommand(command.id);
+        return;
+      }
+      if (this.moduleCommands.has(command.id)) return;
+      this.addCommand(command);
+      this.moduleCommands.add(command.id);
+    };
+    add({
+      id: "review-center",
+      name: t("审计中心"),
+      callback: () => void this.activateView(DASHBOARD_VIEW_TYPE).then(() => {
+        for (const leaf of this.app.workspace.getLeavesOfType(DASHBOARD_VIEW_TYPE)) {
+          if (leaf.view instanceof DashboardView) leaf.view.openAudit();
+        }
+      }),
+    });
+    add({
       id: "open-dashboard",
       name: t("打开看板"),
       callback: () => void this.activateView(DASHBOARD_VIEW_TYPE),
     });
-    this.addCommand({
+    add({
       id: "open-memos",
       name: t("打开速记面板"),
       callback: () => void this.activateView(MEMO_VIEW_TYPE),
     });
-    this.addCommand({
+    add({
       id: "quick-memo",
       name: t("记一条速记"),
       callback: () =>
         new QuickMemoModal(this.app, (text, tags) => this.memos.add(text, tags)).open(),
     });
-    this.addCommand({
+    add({
       id: "weekly-review",
       name: t("生成本周工作复盘"),
       callback: () =>
@@ -205,17 +254,17 @@ export class SedimentPlugin extends Plugin {
           new Notice(tf("生成周复盘失败：{error}", { error: error instanceof Error ? error.message : String(error) }));
         }),
     });
-    this.addCommand({
+    add({
       id: "pomodoro-toggle",
       name: t("开始 / 暂停专注计时"),
       callback: () => this.pomodoro.toggle(),
     });
-    this.addCommand({
+    add({
       id: "pomodoro-skip",
       name: t("跳过当前专注 / 休息"),
       callback: () => this.pomodoro.skip(),
     });
-    this.addCommand({
+    add({
       id: "snapshot-open-tasks",
       name: t("记录今日遗留待办到日记"),
       callback: () =>
@@ -223,7 +272,7 @@ export class SedimentPlugin extends Plugin {
           new Notice(count > 0 ? tf("已记录 {n} 条遗留待办", { n: count }) : t("没有遗留待办"));
         }),
     });
-    this.addCommand({
+    add({
       id: "export-today-report",
       name: t("导出今日战报图片"),
       callback: () => {
@@ -242,7 +291,7 @@ export class SedimentPlugin extends Plugin {
         });
       },
     });
-    this.addCommand({
+    add({
       id: "backup-data",
       name: t("备份统计数据到库内"),
       callback: () =>
@@ -253,7 +302,7 @@ export class SedimentPlugin extends Plugin {
           new Notice(t("备份失败，请检查设置中的备份目录"));
         }),
     });
-    this.addCommand({
+    add({
       id: "rebuild-history",
       name: t("重建历史统计（按笔记日期补齐空日期）"),
       callback: () =>
@@ -278,32 +327,32 @@ export class SedimentPlugin extends Plugin {
           new Notice(tf("重建历史失败：{error}", { error: error instanceof Error ? error.message : String(error) }));
         }),
     });
-    this.addCommand({
+    add({
       id: "note-health",
       name: t("扫描笔记健康度（孤儿/断链/久未更新）"),
       callback: () => new HealthModal(this.app, this).open(),
     });
-    this.addCommand({
+    add({
       id: "export-data",
       name: t("导出数据（CSV/JSON，默认脱敏）"),
       callback: () => new ExportModal(this.app, this).open(),
     });
-    this.addCommand({
+    add({
       id: "uninstall-mcp",
       name: t("一键卸载 MCP 接入"),
       callback: () => new McpUninstallModal(this).open(),
     });
-    this.addCommand({
+    add({
       id: "show-diagnostics",
       name: t("查看诊断日志"),
       callback: () => new DiagnosticsModal(this.app, this.store.data.diagnostics).open(),
     });
-    this.addCommand({
+    add({
       id: "show-changelog",
       name: t("查看更新记录"),
       callback: () => new ChangelogModal(this.app).open(),
     });
-    this.addCommand({
+    add({
       id: "cycle-art-style",
       name: t("切换看板画风"),
       callback: () => {
@@ -318,7 +367,7 @@ export class SedimentPlugin extends Plugin {
         });
       },
     });
-    this.addCommand({
+    add({
       id: "copy-embed-code",
       name: t("复制嵌入代码"),
       callback: () => {
@@ -344,7 +393,7 @@ export class SedimentPlugin extends Plugin {
     if (this.serverRestartTimer !== null) window.clearTimeout(this.serverRestartTimer);
     if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer);
     this.tracker?.stop();
-    this.pomodoro?.shutdown();
+    if (this.store && enabled(this.store.settings, "focus")) this.pomodoro?.shutdown();
     this.fileBridge?.stop();
     // Plugin.onunload 约定 void；异步收尾放到独立方法，按顺序关 HTTP 再冲刷保存。
     // 显式接住拒绝：卸载阶段没有调用方，未处理的 rejection 既查不到也救不回数据。
@@ -375,7 +424,7 @@ export class SedimentPlugin extends Plugin {
   private async handleProtocol(params: Record<string, string>): Promise<void> {
     const action = (params.action ?? "").toLowerCase();
     if (action === "memo" && params.text) {
-      if (!this.store.settings.enableProtocolMemo) return;
+      if (!enabled(this.store.settings, "memo") || !this.store.settings.enableProtocolMemo) return;
       const text = params.text.slice(0, 2000).trim();
       if (!text) return;
       const tags = (params.tags ?? "")
@@ -408,7 +457,7 @@ export class SedimentPlugin extends Plugin {
     }
     for (const leaf of this.app.workspace.getLeavesOfType(MEMO_VIEW_TYPE)) {
       const view = leaf.view as MemoView;
-      if (soft) view.refreshContent();
+      if (soft && enabled(this.store.settings, "memo")) view.refreshContent();
       else view.render();
     }
   }

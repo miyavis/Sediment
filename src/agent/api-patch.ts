@@ -2,6 +2,7 @@
  *  混入到 AgentApi 原型，对外 API 不变；乐观锁、快照、confirm 挂起复用类的公开方法。 */
 
 import { TFile } from "obsidian";
+import { needsReview } from "./review-policy";
 import { countWords } from "../tracker";
 import { safeAgentPath } from "./api";
 import { ApiError } from "./errors";
@@ -130,7 +131,7 @@ export const patchMethods: PatchMethods = {
 
     // 预览与挂起审批只需要「先前读到的 before」算出的结果；真正落盘时必须以 process 回调的当前内容为基线重算，
     // 否则并发编辑会被覆盖成旧副本，快照也会存下过期内容。
-    if (input.dryRun || (!bypassConfirm && (meta?.hold || this.isConfirmMode()))) {
+    if (input.dryRun || (!bypassConfirm && needsReview(this.plugin.store.settings, safe, meta))) {
       const applied = applyPatchToText(before, input);
       if (!applied.ok) throw patchError(applied, input);
       const { result, createdHeading } = applied;
@@ -153,6 +154,7 @@ export const patchMethods: PatchMethods = {
       base = current;
       const next = applyPatchToText(current, input);
       if (!next.ok) throw patchError(next, input);
+      meta?.checkBase?.(current, next.result);
       snapshotId = this.backupNote(safe, current, meta);
       landed = next.result;
       createdHeading = next.createdHeading;
@@ -175,7 +177,7 @@ export const patchMethods: PatchMethods = {
       throw new ApiError("VERSION_CONFLICT", `版本冲突：${safe} 已被修改，请重新读取后再写入`, 409);
     }
     const result = applyFrontmatterUpdate(before, updates);
-    if (!bypassConfirm && (meta?.hold || this.isConfirmMode())) {
+    if (!bypassConfirm && needsReview(this.plugin.store.settings, safe, meta)) {
       return {
         ...this.holdForConfirm("frontmatter", safe, "frontmatter", { path: safe, updates, ifMatch }, before, result, meta),
         path: safe, version: versionOf(result),
@@ -185,6 +187,7 @@ export const patchMethods: PatchMethods = {
     let landed = "";
     await this.vault.process(file, (current) => {
       landed = applyFrontmatterUpdate(current, updates);
+      meta?.checkBase?.(current, landed);
       this.backupNote(safe, current, meta);
       return landed;
     });

@@ -148,7 +148,7 @@ function renderRecoveryList(ctx: SettingsSectionContext): void {
     actions.createEl("button", { text: t("恢复") }).onclick = () => {
       void confirmAction(
         ctx.app,
-        t("确认从该备份恢复统计数据？当前数据会先另存为恢复副本，恢复后看板立即重载。")
+        t("确认从该备份恢复统计数据？当前数据会先另存为恢复副本，恢复后看板立即重载。"), t("恢复"), true
       ).then((ok) => {
         if (!ok) return;
         void ctx.plugin.store.restoreDataBackup(backup.name).then((result) => {
@@ -238,7 +238,7 @@ export function renderDataCorruptionCard(
             void (async () => {
               const ok = await confirm(
                 ctx.app,
-                t("确认从该备份恢复统计数据？当前数据会先另存为恢复副本，恢复后看板立即重载。")
+                t("确认从该备份恢复统计数据？当前数据会先另存为恢复副本，恢复后看板立即重载。"), t("恢复"), true
               );
               if (!ok) return;
               try {

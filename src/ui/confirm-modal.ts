@@ -1,12 +1,13 @@
-import { App, Modal, Setting } from "obsidian";
+import { dialogTitle, dialogActions } from "./dialog-layout";
+import { App, Modal } from "obsidian";
 import { t } from "../i18n";
 
 /**
  * 用 Obsidian 原生弹窗替代 window.confirm：跟随主题、可键盘操作，
  * 也避免审核规则对浏览器同步确认框的告警。
  */
-export function confirmAction(app: App, message: string, cta = t("继续")): Promise<boolean> {
-  return new Promise((resolve) => new ConfirmModal(app, message, cta, resolve).open());
+export function confirmAction(app: App, message: string, cta = t("继续"), destructive = false): Promise<boolean> {
+  return new Promise((resolve) => new ConfirmModal(app, message, cta, destructive, resolve).open());
 }
 
 class ConfirmModal extends Modal {
@@ -16,17 +17,21 @@ class ConfirmModal extends Modal {
     app: App,
     private readonly message: string,
     private readonly cta: string,
+    private readonly destructive: boolean,
     private readonly resolve: (value: boolean) => void
   ) {
     super(app);
   }
 
   onOpen(): void {
-    this.setTitle(t("请确认"));
+    dialogTitle(this, t("请确认"));
     this.contentEl.createEl("p", { text: this.message });
-    new Setting(this.contentEl)
-      .addButton((button) => button.setButtonText(t("取消")).onClick(() => this.finish(false)))
-      .addButton((button) => button.setButtonText(this.cta).setCta().onClick(() => this.finish(true)));
+    const actions = dialogActions(this.contentEl);
+    const cancel = actions.createEl("button", { text: t("取消") });
+    cancel.onclick = () => this.finish(false);
+    actions.createEl("button", { cls: this.destructive ? "mod-warning" : "mod-cta", text: this.cta })
+      .onclick = () => this.finish(true);
+    cancel.focus();
   }
 
   onClose(): void {

@@ -38,7 +38,7 @@ export interface ReviewMethods {
   approvePendingBatch(ids: string[]): Promise<{ approved: string[]; failed: Array<{ id: string; error: string }> }>;
   rejectPendingWrite(id: string): { ok: true; path: string };
   importBridgeProposal(proposal: BridgeProposal): Promise<{ pendingId: string; path: string }>;
-  replayPending(request: PendingWriteRecord["request"], agent?: string, after?: string): Promise<void>;
+  replayPending(request: PendingWriteRecord["request"], agent?: string, after?: string, checkBase?: WriteMeta["checkBase"], pendingId?: string): Promise<void>;
 }
 
 export const reviewMethods: ReviewMethods = {
@@ -71,12 +71,12 @@ export const reviewMethods: ReviewMethods = {
     // 重放一律走 record.request（write_note 走 record.after），截断不影响落盘内容。
     const beforeTruncated = before.length > PREVIEW_LIMIT;
     const previewBefore = beforeTruncated ? `${before.slice(0, PREVIEW_LIMIT)}${TRUNCATION_NOTE}` : before;
-    // write_note 的 after 就是重放载荷：只存新内容、不截断，也不再在 args 里重复存一份 content。
+    // 新建、覆盖复用完整 after。追加需保留增量，用于同源审批后的预览重算。
     const isWriteNote = kind === "write_note";
     const afterTruncated = !isWriteNote && after.length > PREVIEW_LIMIT;
     const previewAfter = afterTruncated ? `${after.slice(0, PREVIEW_LIMIT)}${TRUNCATION_NOTE}` : after;
     const storedArgs: Record<string, unknown> = { ...args };
-    if (isWriteNote) delete storedArgs.content;
+    if (isWriteNote && args.mode !== "append") delete storedArgs.content;
     // 先把调用标记为挂起，再加待审项：addPendingWrite 会触发界面软刷新，
     // 顺序反了会让尚未 held 的调用短暂出现在「变更审查」。
     if (meta.source !== "bridge") {
@@ -87,6 +87,8 @@ export const reviewMethods: ReviewMethods = {
       time: new Date().toISOString(),
       tool: toolName,
       agent: agentName,
+      ...(meta.changeSetId ? { changeSetId: meta.changeSetId } : {}),
+      ...(meta.rationale ? { rationale: meta.rationale.slice(0, 500) } : {}),
       path,
       request: { kind, args: storedArgs },
       before: previewBefore,
@@ -236,6 +238,11 @@ export const reviewMethods: ReviewMethods = {
     if (this.approving.has(id)) {
       throw new ApiError("PENDING_IN_FLIGHT", t("该待审写入正在采纳中，请稍候"), 409);
     }
+    const lockedPath = this.getPendingWrite(id)?.path;
+    if (lockedPath && this.approvingPaths.has(lockedPath)) {
+      throw new ApiError("PENDING_IN_FLIGHT", t("该待审写入正在采纳中，请稍候"), 409);
+    }
+    if (lockedPath) this.approvingPaths.add(lockedPath);
     this.approving.add(id);
     try {
       const record = this.getPendingWrite(id);
@@ -257,9 +264,23 @@ export const reviewMethods: ReviewMethods = {
       this.plugin.store.exemptFromStale(siblings);
       let replayFailed = false;
       // 重放会为本次落盘建快照；记下已有 id，才能把「本次新建的那条」挂到审批决定上。
+      let committedHash: string | undefined;
       const snapshotsBefore = new Set((this.plugin.store.data.snapshots ?? []).map((snapshot) => snapshot.id));
       try {
-        await this.replayPending(record.request, record.agent, record.after);
+        const expected = record.beforeHash;
+        await this.replayPending(record.request, record.agent, record.after, (current, next) => {
+          if (next !== undefined) {
+            const exact = ["write_note", "patch_note", "frontmatter", "knowledge"].includes(record.request.kind)
+              || (record.request.kind === "worklog" && record.request.args.logTime);
+            if (exact && !record.afterTruncated && next !== record.after) {
+              throw new ApiError("CONTENT_CHANGED", t("预览已变化，请重新打开"), 409);
+            }
+            committedHash = contentHash(next);
+          }
+          if (record.expectAbsent ? current !== null : expected && (current === null || contentHash(current) !== expected)) {
+            throw new ApiError("CONTENT_CHANGED", tf("待审目标内容在挂起后被修改，请驳回后让 Agent 重发：{path}", { path: record.path }), 409);
+          }
+        }, record.id);
       } catch (error) {
         replayFailed = true;
         throw error;
@@ -273,8 +294,18 @@ export const reviewMethods: ReviewMethods = {
       try {
         if (appliedHash) {
           await this.plugin.store.rebasePendingAfterApprove(record.path, appliedHash, (current, sibling) => {
+            if (committedHash && contentHash(current) !== committedHash) {
+              sibling.stale = true;
+              return null;
+            }
             // 整篇写入的 after 是独立内容，不依赖 before，保留原预览即可。
-            if (sibling.request.kind === "write_note") return sibling.after;
+            if (sibling.request.kind === "write_note") {
+              if (sibling.request.args.mode !== "append") return sibling.after;
+              const payload = sibling.request.args.content;
+              if (typeof payload === "string") return `${current.trimEnd()}\n\n${payload}`;
+              sibling.stale = true;
+              return null;
+            }
             if (sibling.request.kind !== "patch_note") return null;
             const input = sibling.request.args.input;
             if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -304,13 +335,13 @@ export const reviewMethods: ReviewMethods = {
           (snapshot) => !snapshotsBefore.has(snapshot.id) && snapshot.path === record.path
         )?.id;
         // record.after 是挂起时的预览（可能被截断）；审计哈希必须取实际落盘内容。
-        let afterHash = contentHash(record.after);
+        let afterHash = committedHash;
         const landed = this.vault.getAbstractFileByPath(record.path);
-        if (landed instanceof TFile) {
+        if (!afterHash && landed instanceof TFile) {
           try {
             afterHash = contentHash(await this.vault.read(landed));
           } catch {
-            // 读回失败不阻断审批结果；退回预览哈希，决定记录仍会留下。
+            // 读回失败时不把摘要当作文件哈希。
           }
         }
         // 预览被截断过（before/after 超 256KB）：落盘的是完整内容，审计必须能回看这一事实。
@@ -334,6 +365,7 @@ export const reviewMethods: ReviewMethods = {
       return { path: record.path };
     } finally {
       this.approving.delete(id);
+      if (lockedPath) this.approvingPaths.delete(lockedPath);
     }
   },
 
@@ -391,6 +423,8 @@ export const reviewMethods: ReviewMethods = {
       id: bridgePendingId(proposal.id),
       hold: true,
       agent: proposal.agent,
+      changeSetId: proposal.changeSetId,
+      rationale: proposal.note,
       source: "bridge",
       proposalId: proposal.id,
     };
@@ -429,9 +463,13 @@ export const reviewMethods: ReviewMethods = {
     this: AgentApi,
     request: PendingWriteRecord["request"],
     agent = "",
-    after?: string
+    after?: string,
+    checkBase?: WriteMeta["checkBase"],
+    pendingId?: string
   ): Promise<void> {
     const meta: WriteMeta = agent ? { agent, replay: true } : { replay: true };
+    meta.checkBase = checkBase;
+    meta.id = pendingId;
     const args = request.args;
     const str = (value: unknown): string =>
       typeof value === "string"
@@ -452,9 +490,10 @@ export const reviewMethods: ReviewMethods = {
     };
     switch (request.kind) {
       case "write_note":
+        meta.frozenAppend = args.mode === "append" && typeof args.content !== "string" && after !== undefined;
         await this.writeNote(
           str(args.path),
-          after !== undefined ? after : str(args.content),
+          args.mode === "append" && typeof args.content === "string" ? args.content : after ?? str(args.content),
           (str(args.mode) || "create") as "create" | "overwrite" | "append",
           true,
           meta
@@ -475,8 +514,8 @@ export const reviewMethods: ReviewMethods = {
       case "knowledge":
         await this.addKnowledge(requireRecord(args.input) as unknown as KnowledgeInput, true, meta);
         return;
-      case "memo":
-        await this.addMemo(
+      case "memo": {
+        const memo = await this.addMemo(
           str(args.text),
           Array.isArray(args.tags) ? args.tags.map(String) : [],
           args.sourcePath ? str(args.sourcePath) : undefined,
@@ -484,8 +523,11 @@ export const reviewMethods: ReviewMethods = {
           true,
           meta
         );
+        if (!memo) throw new ApiError("WRITE_FAILED", t("速记写入日记失败，已保留输入，请重试"), 500);
         return;
+      }
       case "worklog":
+        meta.logTime = str(args.logTime) || undefined;
         await this.recordWorkLog(requireRecord(args.input), true, meta);
         return;
       case "task_complete":

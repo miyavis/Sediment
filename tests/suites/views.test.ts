@@ -1494,6 +1494,63 @@ test("速记漫步分词：CJK 按 Unicode 脚本属性取二元词，扩展区�
 
 // ── 第二批修正：审计与回退闭环 / 预览截断二次确认 / 空状态文案 ──────────
 
+import { knowledgeTree, openKnowledge } from "../../src/features/knowledge-tree";
+import { scanAgentState } from "../../src/views/dashboard/scan-cache";
+import { renderKnowledgeState } from "../../src/views/dashboard/sections/insights-summary";
+
+test("知识树保留子目录及第 81 篇之后的分类，排除日志和同名前缀", () => {
+  const files = Array.from({ length: 81 }, (_, i) => ({ path: "kb/项目/A/" + i + ".md" }));
+  files.push({path:"kb/方法/test.md"}, {path:"kb/note.md"}, {path:"agent-logs/log.md"}, {path:"kb-old/a.md"});
+  const tree = knowledgeTree(files as never, "kb/");
+  assert.equal(tree.count, 83);
+  assert.equal(tree.children.get("项目")?.children.get("A")?.count, 81);
+  assert.equal(tree.children.get("方法")?.count, 1);
+  assert.equal(tree.files.length, 1);
+  assert.equal(knowledgeTree(files as never, "").count, 0);
+});
+
+test("知识跳转按精确路径打开后定位文件树，资源管理器关闭时仍打开", async () => {
+  const file = { path: "kb/项目/a#b.md" };
+  const log: string[] = [];
+  const leaf = { view: {} };
+  const app = { vault: { getFileByPath: () => file }, workspace: {
+    getLeaf: () => ({ openFile: (f: typeof file) => { log.push("open:" + f.path); } }),
+    getLeavesOfType: () => [leaf],
+    revealLeaf: () => { log.push("show"); leaf.view = { revealInFolder: (f: typeof file) => log.push("locate:" + f.path) }; },
+  } };
+  await openKnowledge(app as never, file.path);
+  app.workspace.getLeavesOfType = () => [];
+  await openKnowledge(app as never, file.path);
+  assert.deepEqual(log, ["open:" + file.path, "show", "locate:" + file.path, "open:" + file.path]);
+});
+
+test("知识地层仅列知识目录，按修改时间分页并可按分类打开原文件", () => {
+  const root = fakeEl();
+  const files = Array.from({length: 8}, (_, i) => ({ path: "kb/" + (i ? "project" : "other") + "/" + i + ".md", mtime: i + 1 }));
+  files.push({ path: "kb-old/other/skip.md", mtime: 100 });
+  let opened = "";
+  renderKnowledgeState({
+    plugin: { store: { settings: { knowledgeFolder: "kb" } }, app: { vault: { getFileByPath: (path: string) => ({ path }) }, workspace: { getLeavesOfType: () => [], getLeaf: () => ({ openFile: (file: { path: string }) => { opened = file.path; } }) } } },
+    agentScan: () => scanAgentState({
+      store: { settings: { knowledgeFolder: "kb" } },
+      app: { vault: { getMarkdownFiles: () => files.map(f => ({ path: f.path, stat: f })) },
+        metadataCache: { getFileCache: () => null } },
+    } as never),
+  } as never, root as never);
+  const links = () => collectFake(root).filter(el => el.classes.has("sd-note-link"));
+  assert.equal(links().length, 6);
+  links()[0].onclick?.();
+  assert.equal(opened, "kb/project/7.md");
+  collectFake(root).find(el => el.text === "加载更多")?.onclick?.();
+  assert.equal(links().length, 8);
+  const select = collectFake(root).find(el => el.tag === "select") as FakeEl & { onchange(): void };
+  select.value = "other";
+  select.onchange();
+  assert.equal(links().length, 1);
+  links()[0].onclick?.();
+  assert.equal(opened, "kb/other/0.md");
+});
+
 interface FakeEl {
   tag: string;
   text: string;

@@ -2,6 +2,7 @@
  *  混入到 AgentApi 原型，对外 API 不变；confirm 挂起、门禁与快照复用类的公开方法。 */
 
 import { TFile } from "obsidian";
+import { needsReview } from "./review-policy";
 import { tf } from "../i18n";
 import { countWords } from "../tracker";
 import { dateKey, dailyNotePath, isValidDateKey, parseKey } from "../utils/dates";
@@ -39,15 +40,15 @@ export const noteWriteMethods: NoteWriteMethods = {
     if (mode === "create" && existing) throw new ApiError("CONFLICT", `笔记已存在：${safe}`, 409);
     // append/overwrite 落到不存在的路径时实际会新建文件，必须单独要求「允许新建」。
     if (!(existing instanceof TFile) && mode !== "create") this.assertOperation("create");
-    const previous = existing instanceof TFile ? await this.vault.read(existing) : "";
+    let previous = existing instanceof TFile ? await this.vault.read(existing) : "";
 
     const knowledgeBase = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
     const finalContent =
-      mode === "create" && knowledgeBase.length > 0 && safe.startsWith(`${knowledgeBase}/`)
+      !meta?.replay && mode === "create" && knowledgeBase.length > 0 && safe.startsWith(`${knowledgeBase}/`)
         ? stampAgentProvenance(content, meta?.agent || "agent", dateKey(new Date()))
         : content;
 
-    if (!bypassConfirm && (meta?.hold || this.isConfirmMode())) {
+    if (!bypassConfirm && needsReview(this.plugin.store.settings, safe, meta, mode)) {
       const after = mode === "append" && existing instanceof TFile
         ? `${previous.trimEnd()}\n\n${finalContent}`
         : finalContent;
@@ -63,14 +64,16 @@ export const noteWriteMethods: NoteWriteMethods = {
     await ensureFolder(this.vault, folder);
     this.plugin.tracker.markAgentWrite(safe);
     let written = finalContent;
-    if (mode === "append" && existing instanceof TFile) {
-      this.backupNote(safe, previous, meta);
-      written = `${previous.trimEnd()}\n\n${finalContent}`;
-      await this.vault.modify(existing, written);
-    } else if (existing instanceof TFile) {
-      this.backupNote(safe, previous, meta);
-      await this.vault.modify(existing, finalContent);
+    if (existing instanceof TFile) {
+      await this.vault.process(existing, (current) => {
+        previous = current;
+        written = mode === "append" && !meta?.frozenAppend ? `${current.trimEnd()}\n\n${finalContent}` : finalContent;
+        meta?.checkBase?.(current, written);
+        this.backupNote(safe, current, meta);
+        return written;
+      });
     } else {
+      meta?.checkBase?.(null, finalContent);
       await this.vault.create(safe, finalContent);
     }
     // 只记真实新增：覆盖时减去原文词数，追加时只算追加段。
@@ -90,7 +93,7 @@ export const noteWriteMethods: NoteWriteMethods = {
     const abstract = this.vault.getAbstractFileByPath(daily);
     const dailyExists = abstract instanceof TFile;
     this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
-    if (!bypassConfirm && this.isConfirmMode()) {
+    if (!bypassConfirm && needsReview(this.plugin.store.settings, daily, meta)) {
       const before = dailyExists ? await this.vault.read(abstract) : "";
       const tagStr = tags.length ? `\n标签：${tags.map((tag) => `#${String(tag).replace(/^#/, "")}`).join(" ")}` : "";
       return this.holdForConfirm(
@@ -99,9 +102,15 @@ export const noteWriteMethods: NoteWriteMethods = {
       );
     }
     // 条目式写入同样要可回退：落盘前给已存在的日记建快照。
-    if (dailyExists) this.backupNote(daily, await this.vault.read(abstract), meta);
+
     return this.plugin.memos.add(
-      text, tags, sourcePath ? { path: sourcePath, line: sourceLine ?? 1 } : undefined, { date: today }
+      text, tags, sourcePath ? { path: sourcePath, line: sourceLine ?? 1 } : undefined, {
+        date: today, path: daily,
+        beforeWrite: (current, next) => {
+          meta?.checkBase?.(current, next);
+          if (current !== null) this.backupNote(daily, current, meta);
+        },
+      }
     );
   },
 };

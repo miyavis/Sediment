@@ -1,4 +1,5 @@
 import { App, Modal, Notice } from "obsidian";
+import { dialogTitle, dialogActions } from "./dialog-layout";
 import { t } from "../i18n";
 
 /** 命令「记一条速记」弹出的轻量输入框。 */
@@ -16,7 +17,7 @@ export class QuickMemoModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.addClass("sd-modal");
-    contentEl.createEl("h2", { text: t("记一条速记") });
+    dialogTitle(this, t("记一条速记"));
 
     const area = contentEl.createEl("textarea", { cls: "sd-modal-input" });
     area.placeholder = t("想到什么，随手记下…");
@@ -39,7 +40,7 @@ export class QuickMemoModal extends Modal {
       this.tags = tagInput.value;
     });
 
-    const actions = contentEl.createDiv({ cls: "sd-modal-actions" });
+    const actions = dialogActions(contentEl, "sd-modal-actions");
     const cancel = actions.createEl("button", { text: t("取消") });
     cancel.onclick = () => this.close();
     const save = actions.createEl("button", { cls: "mod-cta", text: t("保存") });

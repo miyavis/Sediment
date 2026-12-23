@@ -1,3 +1,4 @@
+import { enabled } from "../modules";
 import { App, Notice, PluginSettingTab, Setting, type SettingDefinitionItem } from "obsidian";
 import {
   migrateLegacyFolders,
@@ -13,9 +14,10 @@ import { confirmAction } from "./confirm-modal";
 import type { SedimentPlugin } from "../main";
 import { METRICS, type DiagnosticRecord, type MetricKey, type SedimentSettings } from "../types";
 import { resolveLocale, setLocale, t, tf } from "../i18n";
-import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS } from "./settings-sections";
+import { SETTINGS_GROUPS, settingsSection, SIMPLE_SECTION_IDS } from "./settings-sections";
 import type { SettingsSectionContext } from "./settings-context";
 import { parseDailyNoteFormat, validateFolderInput } from "./settings-pure";
+import { renderModules } from "./modules-panel";
 import { renderAgentSections } from "./settings-agent";
 import { renderBackupSection, renderDataCorruptionCard } from "./settings-backup";
 import { renderStatsSection } from "./settings-stats";
@@ -176,7 +178,10 @@ export class SedimentSettingTab extends PluginSettingTab {
     renderDataCorruptionCard(this.settingsContext(containerEl, settings, save));
 
     // 上手引导可关闭：关闭状态持久化，并留一行重新显示入口，避免误关后找不回来。
-    renderOnboardingCards({
+    const modules = containerEl.createEl("details", { cls: "sd-settings-modules" });
+    modules.createEl("summary", { text: t("扩展模块") });
+    renderModules(modules, this.plugin, () => { this.renderSettings(); const panel = containerEl.querySelector<HTMLDetailsElement>(".sd-settings-modules"); if (panel) panel.open = true; });
+    if (settings.profile !== "simple") renderOnboardingCards({
       containerEl,
       settings,
       save,
@@ -221,20 +226,38 @@ export class SedimentSettingTab extends PluginSettingTab {
 
     // 分区 IA 的单一事实源在 settings-sections.ts；这里按声明顺序渲染标题与内容。
     // 简洁模式下非核心分区只隐藏不卸载，切换「全部」时无需重建整页。
-    for (const section of SETTINGS_SECTIONS) {
-      const sectionEl = containerEl.createDiv({
-        cls: `sd-settings-section${SIMPLE_SECTION_IDS.has(section.id) ? " is-simple" : ""}`,
-      });
-      sectionEl.setAttribute("data-section", section.id);
-      new Setting(sectionEl).setName(t(section.title)).setHeading();
-      if (section.id === "basics") this.renderBasics(sectionEl, settings, save);
-      else if (section.id === "appearance") this.renderAppearanceSettings(sectionEl, settings, save);
-      else if (section.id === "agent") renderAgentSections(this.settingsContext(sectionEl, settings, save));
-      else if (section.id === "backup") renderBackupSection(this.settingsContext(sectionEl, settings, save));
-      else if (section.id === "stats") renderStatsSection(this.settingsContext(sectionEl, settings, save));
-      else if (section.id === "search") renderSearchSection(this.settingsContext(sectionEl, settings, save));
-      else if (section.id === "connection") renderConnectionSection(this.settingsContext(sectionEl, settings, save));
-      else renderClientsSection(this.settingsContext(sectionEl, settings, save));
+    const links = containerEl.createDiv({ cls: "sd-section-links" });
+    for (const [label, ids] of SETTINGS_GROUPS) {
+      const title = t(label);
+      const sections = ids.map(settingsSection)
+        .filter(section => (section.id !== "stats" || enabled(settings, "stats")) &&
+          (section.id !== "search" || enabled(settings, "semantic")));
+      if (!sections.length) continue;
+      const simpleGroup = sections.some(section => SIMPLE_SECTION_IDS.has(section.id));
+      const group = containerEl.createEl("section", { cls: "sd-settings-group", attr: { "aria-label": title } });
+      group.toggleClass("is-simple", simpleGroup);
+      group.tabIndex = -1;
+      const link = links.createEl("button", { text: title });
+      link.toggleClass("is-simple", simpleGroup);
+      link.onclick = () => {
+        group.focus({ preventScroll: true });
+        group.scrollIntoView({ block: "start" });
+      };
+      for (const section of sections) {
+        const sectionEl = group.createDiv({
+          cls: "sd-settings-section" + (SIMPLE_SECTION_IDS.has(section.id) ? " is-simple" : ""),
+        });
+        sectionEl.setAttribute("data-section", section.id);
+        new Setting(sectionEl).setName(t(section.title)).setHeading();
+        if (section.id === "basics") this.renderBasics(sectionEl, settings, save);
+        else if (section.id === "appearance") this.renderAppearanceSettings(sectionEl, settings, save);
+        else if (section.id === "agent") renderAgentSections(this.settingsContext(sectionEl, settings, save));
+        else if (section.id === "backup") renderBackupSection(this.settingsContext(sectionEl, settings, save));
+        else if (section.id === "stats") renderStatsSection(this.settingsContext(sectionEl, settings, save));
+        else if (section.id === "search") renderSearchSection(this.settingsContext(sectionEl, settings, save));
+        else if (section.id === "connection") renderConnectionSection(this.settingsContext(sectionEl, settings, save));
+        else renderClientsSection(this.settingsContext(sectionEl, settings, save));
+      }
     }
 
     this.applySettingsFilter(containerEl);
@@ -310,7 +333,7 @@ export class SedimentSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
+    if (enabled(settings, "memo") || enabled(settings, "tasks")) new Setting(containerEl)
       .setName(t("日记文件夹"))
       .setDesc(t("速记写入的目录，留空表示库根目录。"))
       .addText((text) =>
@@ -329,7 +352,7 @@ export class SedimentSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
+    if (enabled(settings, "memo") || enabled(settings, "tasks")) new Setting(containerEl)
       .setName(t("日记文件名格式"))
       .setDesc(t("支持 YYYY / MM / DD 占位符。"))
       .addText((text) =>
@@ -347,7 +370,7 @@ export class SedimentSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
+    if (enabled(settings, "memo")) new Setting(containerEl)
       .setName(t("速记段落标题"))
       .addText((text) =>
         text
@@ -359,7 +382,7 @@ export class SedimentSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
+    if (enabled(settings, "stats") || enabled(settings, "logs")) new Setting(containerEl)
       .setName(t("每周起始日"))
       .addDropdown((dropdown) =>
         dropdown
@@ -373,7 +396,7 @@ export class SedimentSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
+    if (enabled(settings, "stats")) new Setting(containerEl)
       .setName(t("热力图默认指标"))
       .addDropdown((dropdown) => {
         for (const metric of METRICS) dropdown.addOption(metric.key, t(metric.label));
@@ -384,7 +407,7 @@ export class SedimentSettingTab extends PluginSettingTab {
         });
       });
 
-    new Setting(containerEl)
+    if (enabled(settings, "stats")) new Setting(containerEl)
       .setName(t("统计有效编辑会话"))
       .setDesc(t("同一文件同一天最多记一次，避免连续键入刷分。"))
       .addToggle((toggle) =>
@@ -394,7 +417,7 @@ export class SedimentSettingTab extends PluginSettingTab {
         })
       );
 
-    new Setting(containerEl)
+    if (enabled(settings, "logs")) new Setting(containerEl)
       .setName(t("复盘归档文件夹"))
       .addText((text) =>
         text
@@ -442,7 +465,7 @@ export class SedimentSettingTab extends PluginSettingTab {
 
   /** 外观、写作偏好与实验性开关：不属于审计核心，简洁模式下整区收起。 */
   private renderAppearanceSettings(containerEl: HTMLElement, settings: SedimentSettings, save: () => void): void {
-    new Setting(containerEl)
+    if (enabled(settings, "stats")) new Setting(containerEl)
       .setName(t("每日写作目标"))
       .setDesc(t("看板今天卡片显示进度，0 表示关闭。"))
       .addText((text) =>
@@ -473,7 +496,7 @@ export class SedimentSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
+    if (enabled(settings, "focus")) new Setting(containerEl)
       .setName(t("启用专注时长采集"))
       .setDesc(t("在「知识地层」显示专注按钮；完成后计入当日专注分钟与地层专注层。关闭后专注层为 0。"))
       .addToggle((toggle) =>
@@ -495,6 +518,7 @@ export class SedimentSettingTab extends PluginSettingTab {
         })
       );
 
+    if (!enabled(settings, "decor") && !enabled(settings, "memo")) return;
     new Setting(containerEl).setName(t("实验性功能")).setHeading();
     const experimental: Array<[keyof SedimentSettings, string, string]> = [
       ["showMoonPhase", t("月相日历"), t("年度画像中显示月相页签（装饰性，默认关闭）。")],
@@ -503,6 +527,9 @@ export class SedimentSettingTab extends PluginSettingTab {
       ["multiArtStyle", t("多画风切换"), t("开放像素湖面 / 水墨 / 城市三种画风切换（默认关闭，固定湖面）。")],
     ];
     for (const [key, name, desc] of experimental) {
+      if (!enabled(settings, key === "showMemoWander" ? "memo" : "decor")) continue;
+      if (key === "showMoonPhase" && !enabled(settings, "yearly")) continue;
+      if (key === "showPoster" && !enabled(settings, "insights")) continue;
       new Setting(containerEl)
         .setName(name)
         .setDesc(desc)
@@ -515,7 +542,7 @@ export class SedimentSettingTab extends PluginSettingTab {
         );
     }
 
-    if (settings.multiArtStyle) new Setting(containerEl)
+    if (enabled(settings, "decor") && settings.multiArtStyle) new Setting(containerEl)
       .setName(t("看板画风"))
       .setDesc(t("像素湖面 / 水墨山水 / 像素城市，也可在看板页脚点「换画风」。"))
       .addDropdown((dropdown) =>

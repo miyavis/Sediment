@@ -2,6 +2,7 @@
  *  混入到 AgentApi 原型，对外 API 不变；confirm 挂起与门禁复用类的公开委托方法。 */
 
 import { TFile } from "obsidian";
+import { needsReview } from "./review-policy";
 import { t, tf } from "../i18n";
 import { countWords } from "../tracker";
 import { dateKey, hhmm, isValidDateKey } from "../utils/dates";
@@ -35,7 +36,7 @@ export const knowledgeMethods: KnowledgeMethods = {
     const log: WorkLogRecord = {
       id: `${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       date,
-      time: hhmm(now),
+      time: meta?.logTime ?? hhmm(now),
       agent: String(input.agent || "agent").slice(0, 40),
       task: String(input.task || "").trim(),
       summary: String(input.summary || "").trim(),
@@ -67,13 +68,13 @@ export const knowledgeMethods: KnowledgeMethods = {
       "",
     ].join("\n");
 
-    if (!bypassConfirm && this.isConfirmMode()) {
+    if (!bypassConfirm && needsReview(this.plugin.store.settings, path, meta)) {
       const abstract = this.vault.getAbstractFileByPath(path);
       const exists = abstract instanceof TFile;
       const previous = exists ? await this.vault.read(abstract) : "";
       const preview = exists ? previous : `# ${t("工作日志")} ${log.date}\n\n`;
       return this.holdForConfirm(
-        "record_work_log", path, "worklog", { input, path, date: log.date }, previous,
+        "record_work_log", path, "worklog", { input, path, date: log.date, logTime: log.time }, previous,
         `${preview.trimEnd()}\n\n${block}`, meta
       );
     }
@@ -81,12 +82,17 @@ export const knowledgeMethods: KnowledgeMethods = {
     await ensureFolder(this.vault, folder);
     const abstract = this.vault.getAbstractFileByPath(path);
     const existed = abstract instanceof TFile;
-    const file: TFile = existed ? abstract : await this.vault.create(path, `# ${t("工作日志")} ${log.date}\n\n`);
-    const previous = await this.vault.read(file);
     this.plugin.tracker.markAgentWrite(path);
-    // 条目式写入同样要可回退：落盘前给已存在的日志建快照；本次新建的文件没有可回退的原文。
-    if (existed) this.backupNote(path, previous, meta);
-    await this.vault.modify(file, `${previous.trimEnd()}\n\n${block}`);
+    if (existed) {
+      await this.vault.process(abstract, (current) => {
+        meta?.checkBase?.(current, `${current.trimEnd()}\n\n${block}`);
+        this.backupNote(path, current, meta);
+        return `${current.trimEnd()}\n\n${block}`;
+      });
+    } else {
+      meta?.checkBase?.(null, `# ${t("工作日志")} ${log.date}\n\n${block}`);
+      await this.vault.create(path, `# ${t("工作日志")} ${log.date}\n\n${block}`);
+    }
     this.plugin.store.updateDay(log.date, (day) => { day.aiWordsAdded += countWords(block); });
     this.plugin.store.addWorkLog(log);
     return log;
@@ -169,12 +175,13 @@ export const knowledgeMethods: KnowledgeMethods = {
     ].join("\n");
 
     this.assertPathAllowed(path, "create");
-    if (!bypassConfirm && (meta?.hold || this.isConfirmMode())) {
+    if (!bypassConfirm && needsReview(this.plugin.store.settings, path, meta)) {
       // 固化路径与日期：跨零点采纳必须写回挂起时算好的文件名，不能按当前时间重算。
       return { ...this.holdForConfirm("add_knowledge", path, "knowledge", { input, path, date: today }, "", doc, meta), path };
     }
     await ensureFolder(this.vault, folder);
     this.plugin.tracker.markAgentWrite(path);
+    meta?.checkBase?.(null, doc);
     await this.vault.create(path, doc);
     this.plugin.store.updateDay(today, (day) => { day.aiWordsAdded += countWords(doc); });
     return {

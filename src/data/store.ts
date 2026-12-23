@@ -103,6 +103,7 @@ export class Store {
   private persistenceBlocked = false;
   private saveTimer: number | null = null;
   /** 保存与备份串行链：避免并发 save/backup/restore 互相覆盖。 */
+  private archiveChain: Promise<void> = Promise.resolve();
   private saveChain: Promise<void> = Promise.resolve();
   private backupChain: Promise<number> = Promise.resolve(0);
   private lastBackupAt = 0;
@@ -372,6 +373,7 @@ export class Store {
   /** 只等待在途 IO 落地，不额外保存当前内存态（恢复前调用：旧数据反正要被替换）。 */
   private async waitForIdleIO(): Promise<void> {
     this.cancelSaveTimer();
+    await this.archiveChain;
     await this.saveChain;
     await this.backupChain;
   }
@@ -393,7 +395,10 @@ export class Store {
   async save(): Promise<void> {
     if (this.persistenceBlocked || this.restoring) return;
     this.cancelSaveTimer();
-    const next = this.saveChain.then(() => this.persistWithRetry());
+    const next = this.saveChain.then(async () => {
+      await this.archiveChain;
+      await this.persistWithRetry();
+    });
     // 保存失败不向调用方抛错（沿用旧语义），但失败链不能阻塞后续保存。
     this.saveChain = next.catch(() => {});
     return next;
@@ -682,24 +687,32 @@ export class Store {
     return day;
   }
 
-/**
- * 被保留上限挤出的审计记录先归档到库内 JSONL（按月分文件），再从 data.json 清理：
- * 「时间线只留最近 N 条」不再等于「审计链断在 N 条前」。归档失败只记诊断,
- * 不阻塞淘汰本身；快照只归档索引元数据，不含笔记正文。
- *
- * retention 上限 vs auditAutoArchive 关系：
- * - retentionCalls/retentionMemos/retentionSnapshots: 主动截断，立即从 data.json 移除
- * - auditAutoArchive: 被动归档，在截断前将记录移至 archives/ 目录（月 JSONL）
- * - 建议：始终启用 auditAutoArchive，以免审计链在记录被截断前断裂
- * - 即使未启用，记录仍会被截断（只是不会先归档），用户可手动查看 archives/
- * - 快照仅归档索引元数据（不含笔记正文），tool-calls/decision 归档完整记录
- */
-  /** 返回 Promise 供调用方决定成败：无归档需求时用 resolved Promise，失败则 reject 让调用方恢复数据。 */
+  /** Serialize monthly writes, including adapters that implement append via read/write. */
+  private prune<T extends { time?: string }>(
+    rows: T[], cap: number, kind: "tool-calls" | "decisions" | "snapshots" | "memos"
+  ): void {
+    if (rows.length <= cap) return;
+    const removed = rows.splice(cap);
+    if (!this.settings.auditAutoArchive) return;
+    const folder = normalizeFolder(this.settings.archiveFolder);
+    this.archiveChain = this.archiveChain.then(async () => {
+      for (const [month, batch] of partitionByMonth(removed)) {
+        try { await this.archivePruned(archiveFilePath(folder, kind, month), batch, folder); }
+        catch (error) {
+          for (let i = 0; i < batch.length; i += 1000) {
+            rows.splice(Math.min(cap + i, rows.length), 0, ...batch.slice(i, i + 1000));
+          }
+          logError(this, "归档失败，已保留记录", error);
+        }
+      }
+    });
+  }
+
   private async archivePruned(
-    kind: "tool-calls" | "decisions" | "snapshots" | "memos",
-    records: readonly unknown[]
+    path: string,
+    records: readonly unknown[],
+    folder: string
   ): Promise<void> {
-    if (!this.data.settings.auditAutoArchive || records.length === 0) return;
     const vault = this.plugin.app?.vault;
     const adapter = vault?.adapter as
       | {
@@ -708,40 +721,24 @@ export class Store {
           append?: (path: string, data: string) => Promise<void>;
         }
       | undefined;
-    // adapter 连 write 都没有（测试桩/异常环境）时放弃归档：淘汰照常，不丢数据之外的东西。
-    if (!vault || typeof adapter?.write !== "function") return;
-    const folder = normalizeFolder(this.data.settings.archiveFolder);
+    if (!vault || !adapter) throw new Error("Archive adapter unavailable");
     if (folder) await ensureFolder(vault, folder);
-    for (const [month, items] of partitionByMonth(records as Array<{ time?: string }>)) {
-      const path = archiveFilePath(folder, kind, month);
-      const text = toJsonl(items);
-      if (!text) continue;
-      if (typeof adapter.append === "function") {
-        await adapter.append(path, text);
-      } else {
-        const previous = await adapter.read?.(path).catch(() => "");
-        await adapter.write(path, `${previous ?? ""}${text}`);
-      }
+    const text = toJsonl(records);
+    if (adapter.append) return adapter.append(path, text);
+    if (!adapter.read || !adapter.write) throw new Error("Archive adapter cannot append");
+    let previous = "";
+    try { previous = await adapter.read(path); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !/no such file/i.test(String(error))) throw error;
     }
+    await adapter.write(path, previous + text);
   }
 
   addMemo(memo: MemoRecord): void {
     this.data.memos.unshift(memo);
     const cap = clampRetention(this.data.settings.retentionMemos, 2000);
-    if (this.data.memos.length > cap) {
-      const memosToArchive = this.data.memos.slice(cap);
-      this.data.memos.length = cap;
-      // 先归档，归档成功后才截断（确保审计链不断）
-      void this.archivePruned("memos", memosToArchive).then(() => {
-        // 归档完成：memosToArchive 已保存，data.memos 已被截断
-      }).catch((error) => {
-        // 归档失败：恢复 memos，避免丢失审计记录
-        this.data.memos.unshift(...memosToArchive);
-        logError(this, "归档速记失败，已恢复", error);
-      });
-    } else {
-      this.scheduleSave();
-    }
+    this.prune(this.data.memos, cap, "memos");
+    this.scheduleSave();
   }
 
   addWorkLog(log: WorkLogRecord): void {
@@ -761,18 +758,7 @@ export class Store {
     if (!record.reviewKey) record.reviewKey = allocateReviewKey(record, this.data.toolCalls);
     this.data.toolCalls.unshift(record);
     const callCap = clampRetention(this.data.settings.retentionCalls, 500);
-    if (this.data.toolCalls.length > callCap) {
-      const recordsToArchive = this.data.toolCalls.slice(callCap);
-      this.data.toolCalls.length = callCap;
-      // 先归档，归档成功后才截断（确保审计链不断）
-      void this.archivePruned("tool-calls", recordsToArchive).then(() => {
-        // 归档完成：recordsToArchive 已保存，data.toolCalls 已被截断
-      }).catch((error) => {
-        // 归档失败：恢复 records，避免丢失审计记录
-        this.data.toolCalls.unshift(...recordsToArchive);
-        logError(this, "归档工具调用记录失败，已恢复", error);
-      });
-    }
+    this.prune(this.data.toolCalls, callCap, "tool-calls");
     if (countUsage) recordAgentUsage(this.data.agentUsage, record.agent, record.time, record.tool);
     this.scheduleSave(2000);
     return record;
@@ -833,6 +819,8 @@ export class Store {
       beforeHash?: string;
       afterHash?: string;
       snapshotId?: string;
+      changeSetId?: string;
+      rationale?: string;
       previewTruncated?: boolean;
     },
     decision: WriteDecisionRecord["decision"],
@@ -843,6 +831,8 @@ export class Store {
       id: `decision:${record.id}:${decision}`,
       time: new Date().toISOString(),
       pendingId: record.id,
+      ...(record.changeSetId ? { changeSetId: this.redact(record.changeSetId) } : {}),
+      ...(record.rationale ? { rationale: this.redact(record.rationale) } : {}),
       decision,
       tool: this.redact(record.tool),
       agent: this.redact(record.agent),
@@ -853,18 +843,7 @@ export class Store {
       ...(record.snapshotId ? { snapshotId: record.snapshotId } : {}),
       ...(record.previewTruncated ? { previewTruncated: true } : {}),
     });
-    if (this.data.writeDecisions.length > DECISIONS_CAP) {
-      const decisionsToArchive = this.data.writeDecisions.slice(DECISIONS_CAP);
-      this.data.writeDecisions.length = DECISIONS_CAP;
-      // 先归档，归档成功后才截断（确保审计链不断）
-      void this.archivePruned("decisions", decisionsToArchive).then(() => {
-        // 归档完成：decisionsToArchive 已保存，data.writeDecisions 已被截断
-      }).catch((error) => {
-        // 归档失败：恢复 decisions，避免丢失审计记录
-        this.data.writeDecisions.unshift(...decisionsToArchive);
-        logError(this, "归档审计决策记录失败，已恢复", error);
-      });
-    }
+    this.prune(this.data.writeDecisions, DECISIONS_CAP, "decisions");
     this.scheduleSave();
   }
 
@@ -1009,20 +988,8 @@ export class Store {
   addSnapshot(record: SnapshotRecord): void {
     this.data.snapshots.unshift(record);
     const cap = clampRetention(this.data.settings.retentionSnapshots, 200);
-    if (this.data.snapshots.length > cap) {
-      const snapshotsToArchive = this.data.snapshots.slice(cap);
-      this.data.snapshots.length = cap;
-      // 先归档，归档成功后才截断（确保审计链不断）
-      void this.archivePruned("snapshots", snapshotsToArchive).then(() => {
-        // 归档完成：snapshotsToArchive 已保存，data.snapshots 已被截断
-      }).catch((error) => {
-        // 归档失败：恢复 snapshots，避免丢失审计记录
-        this.data.snapshots.unshift(...snapshotsToArchive);
-        logError(this, "归档快照失败，已恢复", error);
-      });
-    } else {
-      this.scheduleSave(2000);
-    }
+    this.prune(this.data.snapshots, cap, "snapshots");
+    this.scheduleSave(2000);
   }
 
   addFocusSession(record: FocusSessionRecord): void {

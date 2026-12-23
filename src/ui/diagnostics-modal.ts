@@ -1,3 +1,4 @@
+import { dialogTitle, dialogActions } from "./dialog-layout";
 import { App, Modal, Notice } from "obsidian";
 import type { DiagnosticRecord } from "../types";
 import { DIAGNOSTICS_CAP } from "../data/store";
@@ -28,7 +29,7 @@ export class DiagnosticsModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.addClass("sd-diagnostics-modal");
-    contentEl.createEl("h2", { text: t("诊断日志") });
+    dialogTitle(this, t("诊断日志"));
     contentEl.createDiv({
       cls: "sd-card-sub",
       text: t("这里记录数据迁移、Agent 权限拒绝、慢查询与存储异常。不含令牌或笔记正文。"),
@@ -55,7 +56,7 @@ export class DiagnosticsModal extends Modal {
         }),
       });
     }
-    contentEl.createEl("button", { text: t("复制日志") }).onclick = () => {
+    dialogActions(contentEl).createEl("button", { text: t("复制日志") }).onclick = () => {
       const { text, exported, total } = diagnosticExport(this.records);
       void navigator.clipboard
         .writeText(text)

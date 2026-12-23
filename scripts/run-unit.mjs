@@ -1,6 +1,6 @@
 // 纯函数单测运行器：esbuild 把 TS 测试打成 CJS，用 fake obsidian 顶替真实模块后在 Node 里跑。
 // 不引入任何测试框架依赖，只用 Node 内置 node:test。
-import { build } from "esbuild";
+import { bundleTest } from "./bundle-test.mjs";
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -9,16 +9,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const stubPath = path.join(root, "tests", "obsidian-stub.cjs");
 const outfile = path.join(root, "tests", ".unit.bundle.cjs");
 
-await build({
-  entryPoints: [path.join(root, "tests", "unit.test.ts")],
-  outfile,
-  bundle: true,
-  platform: "node",
-  format: "cjs",
-  target: "node18",
-  external: ["obsidian"],
-  logLevel: "warning",
-});
+await bundleTest(path.join(root, "tests", "unit.test.ts"), outfile);
 
 // 拦截 require("obsidian")，返回无副作用的桩模块。
 const origLoad = Module._load;

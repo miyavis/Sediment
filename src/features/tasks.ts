@@ -253,7 +253,7 @@ export class TaskManager {
    * 勾选待办。expectedText 来自扫描结果：落盘前复验该行，避免行号漂移勾错行/假成功。
    * 子项全部完成时，同一 vault.process 内自动勾选父项；返回父项行号供 UI 就地更新。
    */
-  async complete(path: string, line: number, expectedText?: string): Promise<{ parentLines: number[] }> {
+  async complete(path: string, line: number, expectedText?: string, beforeWrite?: (current: string, next: string) => void): Promise<{ parentLines: number[] }> {
     if (!Number.isInteger(line) || line < 1) throw new Error(t("行号必须为正整数"));
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) throw new Error(`笔记不存在：${path}`);
@@ -296,7 +296,9 @@ export class TaskManager {
         checked.set(parentNo, true);
         currentLine = parentNo;
       }
-      return lines.join("\n");
+      const next = lines.join("\n");
+      beforeWrite?.(data, next);
+      return next;
     });
     return { parentLines };
   }

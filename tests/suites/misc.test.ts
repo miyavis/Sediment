@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { spawnSync } from "node:child_process";
+import { runNodeSync } from "../../scripts/node-fixture.mjs";
 import { contentHash } from "../../src/utils/hash";
 import { configureAgent, configSnippet, isAgentConfigured, resolveBridgePath } from "../../src/agent/setup";
 import * as setupNs from "../../src/agent/setup";
@@ -1119,9 +1119,8 @@ test("发版准备：按脚本自身位置解析仓库根，仓库外调用不�
     fs.writeFileSync(path.join(tmp, "CHANGELOG.md"), "# 更新记录\n\n## [Unreleased]\n\n- 条目\n", "utf8");
     fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "demo", version: "1.2.0" }, null, 2) + "\n", "utf8");
 
-    const run = spawnSync(process.execPath, [path.join(scripts, "release-prepare.mjs"), "1.3.0"], {
+    const run = runNodeSync([path.join(scripts, "release-prepare.mjs"), "1.3.0"], {
       cwd: elsewhere,
-      encoding: "utf8",
     });
     assert.equal(run.status, 0, `仓库外调用应成功：${run.stderr ?? ""}`);
     assert.match(fs.readFileSync(path.join(tmp, "CHANGELOG.md"), "utf8"), /## \[1\.3\.0\]/);
@@ -1136,9 +1135,8 @@ test("发版校验与更新记录提取：按脚本自身位置解析仓库根�
   // verify-release 直接跑真实仓库：断言它不会因为「调用目录里没有仓库文件」而失败。
   const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-cwd-"));
   try {
-    const verify = spawnSync(process.execPath, [path.resolve(process.cwd(), "scripts", "verify-release.mjs")], {
+    const verify = runNodeSync([path.resolve(process.cwd(), "scripts", "verify-release.mjs")], {
       cwd: elsewhere,
-      encoding: "utf8",
     });
     assert.ok(
       !/ENOENT|no such file or directory/i.test(`${verify.stderr ?? ""}`),
@@ -1154,9 +1152,8 @@ test("发版校验与更新记录提取：按脚本自身位置解析仓库根�
       fs.mkdirSync(cwdElsewhere, { recursive: true });
       fs.copyFileSync(path.resolve(process.cwd(), "scripts", "latest-changelog.mjs"), path.join(scripts, "latest-changelog.mjs"));
       fs.writeFileSync(path.join(tmp, "CHANGELOG.md"), "# 更新记录\n\n## [9.9.9] - 2026-01-01\n\n- 临时仓库条目\n", "utf8");
-      const run = spawnSync(process.execPath, [path.join(scripts, "latest-changelog.mjs"), "9.9.9"], {
+      const run = runNodeSync([path.join(scripts, "latest-changelog.mjs"), "9.9.9"], {
         cwd: cwdElsewhere,
-        encoding: "utf8",
       });
       assert.equal(run.status, 0, `仓库外调用应成功：${run.stderr ?? ""}`);
       assert.match(run.stdout, /## \[9\.9\.9\]/);
@@ -1182,7 +1179,7 @@ test("打包：产物存在但为空时拒绝打包，不产出空 main.js 安�
     fs.writeFileSync(path.join(tmp, "mcp-server", "index.mjs"), "export {};\n", "utf8");
     fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ version: "1.2.0" }), "utf8");
 
-    const run = spawnSync(process.execPath, [path.join(scripts, "package.mjs")], { cwd: tmp, encoding: "utf8" });
+    const run = runNodeSync([path.join(scripts, "package.mjs")], { cwd: tmp });
     assert.notEqual(run.status, 0, "空产物必须让打包失败");
     assert.match(run.stderr ?? "", /main\.js/);
     assert.ok(!fs.existsSync(path.join(tmp, "dist", "sediment", "main.js")), "不得产出空安装包");

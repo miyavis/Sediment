@@ -1,3 +1,4 @@
+import { enabled } from "../../../modules";
 /** 今日页签的渲染逻辑。所有共享状态/方法通过 view 访问。
  *  工作日志与连接状态卡自智能体工坊迁入（D2=B）；番茄唯一入口是今日卡内 toggle。 */
 import { Notice } from "obsidian";
@@ -18,42 +19,54 @@ export function renderToday(view: DashboardView, root: HTMLElement): void {
   const data = view.plugin.store.data;
   const showOnboarding = shouldShowOnboarding(data, view.plugin.store.settings.onboardingDismissed);
   if (showOnboarding) renderOnboarding(view, body);
-  // 完全空库只展示引导；已有笔记/速记时引导与今日面板并存，不遮挡用户数据。
-  const hasLocalActivity = Object.keys(data.days ?? {}).length > 0 || (data.memos ?? []).length > 0;
-  if (showOnboarding && !hasLocalActivity) return;
   const actions = body.createDiv({ cls: "sd-today-actions" });
-  const memoAction = actions.createEl("button", {
-    cls: "sd-today-action is-primary",
-    text: `↓ ${t("去记速记")}`,
-    attr: { title: t("滚动到下方速记输入框") },
-  });
-  memoAction.onclick = () => {
-    const area = root.querySelector<HTMLTextAreaElement>(".sd-quick-memo textarea");
-    if (!area) return;
-    view.scrollToElement(area, "center");
-    area.focus({ preventScroll: true });
-  };
-  const taskAction = actions.createEl("button", {
-    cls: "sd-today-action",
-    text: `↓ ${t("查看今日任务")}`,
-    attr: { title: t("滚动到下方待办卡片") },
-  });
-  taskAction.onclick = () => {
-    const tasks = root.querySelector<HTMLElement>(".sd-tasks");
-    if (tasks) view.scrollToElement(tasks);
-  };
-  const bento = body.createDiv({ cls: "sd-bento" });
-  renderTodayCard(view, bento);
-  renderQuickMemo(view, bento);
-  view.renderTasksCard(bento);
-  renderTodayAgent(view, bento);
-  bento.querySelector(".sd-today")?.addClass("sd-bento-today");
-  bento.querySelector(".sd-quick-memo")?.addClass("sd-bento-memo");
-  bento.querySelector(".sd-tasks")?.addClass("sd-bento-tasks");
-  bento.querySelector(".sd-agent-feed")?.addClass("sd-bento-agent");
-  // 工作日志保持可达；连接状态卡已归入智能体工坊页。
-  renderWorkLogs(view, body.createDiv({ cls: "sd-secondary" }));
-  renderHints(view, body);
+  const settings = view.plugin.store.settings;
+  if (enabled(settings, "focus")) {
+    const focus = actions.createEl("button", { cls: "sd-pomodoro-button" });
+    focus.onclick = () => {
+      const timer = view.plugin.pomodoro;
+      if (timer.state().disabled) timer.takeOver();
+      else timer.toggle();
+      view.updatePomodoroButton();
+    };
+    view.updatePomodoroButton();
+  }
+  if (enabled(settings, "memo")) {
+    const memoAction = actions.createEl("button", {
+      cls: "sd-today-action is-primary",
+      text: `↓ ${t("去记速记")}`,
+      attr: { title: t("滚动到下方速记输入框") },
+    });
+    memoAction.onclick = () => {
+      const area = root.querySelector<HTMLTextAreaElement>(".sd-quick-memo textarea");
+      if (!area) return;
+      view.scrollToElement(area, "center");
+      area.focus({ preventScroll: true });
+    };
+  }
+  if (enabled(settings, "tasks")) {
+    const taskAction = actions.createEl("button", {
+      cls: "sd-today-action",
+      text: `↓ ${t("查看今日任务")}`,
+      attr: { title: t("滚动到下方待办卡片") },
+    });
+    taskAction.onclick = () => {
+      const tasks = root.querySelector<HTMLElement>(".sd-tasks");
+      if (tasks) view.scrollToElement(tasks);
+    };
+  }
+  if (!actions.childElementCount) actions.remove();
+  if (enabled(settings, "stats")) renderTodayCard(view, body);
+  const layout = body.createDiv({ cls: "sd-day-layout" });
+  if (enabled(settings, "memo") || enabled(settings, "tasks")) {
+    const work = layout.createDiv({ cls: "sd-day-column" });
+    if (enabled(settings, "memo")) renderQuickMemo(view, work);
+    if (enabled(settings, "tasks")) view.renderTasksCard(work);
+  }
+  const activity = layout.createDiv({ cls: "sd-day-column" });
+  if (enabled(settings, "logs")) renderWorkLogs(view, activity);
+  renderTodayAgent(view, activity);
+  if (settings.profile !== "simple" && enabled(settings, "memo") && enabled(settings, "tasks")) renderHints(view, body);
 }
 
 /** 空库引导：告诉用户下一步做什么，而不是展示一片 0；可关闭且状态持久化。
@@ -114,7 +127,7 @@ export function renderOnboarding(view: DashboardView, root: HTMLElement): void {
 }
 
 /** 打开 Sediment 设置页；不同版本 API 可能不可用，退回文字提示。 */
-function openSedimentSettings(view: DashboardView): void {
+export function openSedimentSettings(view: DashboardView): void {
   const setting = (view.plugin.app as unknown as {
     setting?: { open(): void; openTabById(id: string): void };
   }).setting;
@@ -231,6 +244,8 @@ export function renderQuickMemo(view: DashboardView, root: HTMLElement): void {
   // 常用标签快捷按钮：点击把标签插到文本开头，省去手打。
   const shortcuts = card.createDiv({ cls: "sd-memo-shortcuts" });
   for (const tag of ["todo", "to-agent", "idea"]) {
+    if (tag === "todo" && !enabled(view.plugin.store.settings, "tasks")) continue;
+    if (tag === "to-agent" && !enabled(view.plugin.store.settings, "agentTasks")) continue;
     const btn = shortcuts.createEl("button", { text: `#${tag}`, attr: { title: t("点击插入标签") } });
     btn.onclick = () => {
       const text = area.value;
@@ -278,7 +293,8 @@ export function renderTodayAgent(view: DashboardView, root: HTMLElement): void {
   card.createDiv({ cls: "sd-card-title", text: t("今日 Agent 动态") });
   const today = dateKey(new Date());
   const calls = view.plugin.store.data.toolCalls.filter((call) => isSameLocalDay(call.time, today));
-  const logs = (view.plugin.store.data.workLogs ?? []).filter((log) => log.date === today);
+  const logs = enabled(view.plugin.store.settings, "logs")
+    ? (view.plugin.store.data.workLogs ?? []).filter((log) => log.date === today) : [];
   if (calls.length === 0 && logs.length === 0) {
     card.createDiv({ cls: "sd-empty", text: t("今天还没有智能体活动。") });
     return;

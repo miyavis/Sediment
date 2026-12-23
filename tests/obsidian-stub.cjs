@@ -57,6 +57,7 @@ class Modal extends Component {
     this.containerEl = { addClass() {} };
     createdModals.push(this);
   }
+  setTitle(title) { this.title = title; return this; }
   open() {}
   close() {}
 }

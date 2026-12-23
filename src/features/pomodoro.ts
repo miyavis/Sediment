@@ -113,16 +113,34 @@ export class PomodoroManager {
   private listeners = new Set<() => void>();
   private statusEl: HTMLElement | null = null;
 
-  constructor(private plugin: SedimentPlugin, deps: PomodoroDeps = {}) {
+  private interval?: number;
+  private initialized = false;
+
+  constructor(private plugin: SedimentPlugin, deps: PomodoroDeps = {}, active = true) {
     this.now = deps.now ?? (() => Date.now());
     this.instanceId = `${this.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     this.storage = deps.storage ?? defaultStorage();
     this.releaseKey = releaseKeyFor(plugin);
-    this.restore();
-    this.statusEl = plugin.addStatusBarItem();
+    if (active) this.setActive(true, deps);
+  }
+
+  setActive(active: boolean, deps: PomodoroDeps = {}): void {
+    if (active === (this.interval !== undefined)) return;
+    if (!active) {
+      if (this.running) this.pause();
+      window.clearInterval(this.interval);
+      this.interval = undefined;
+      this.statusEl?.remove();
+      this.statusEl = null;
+      return;
+    }
+    if (!this.initialized) this.restore();
+    this.initialized = true;
+    this.statusEl = this.plugin.addStatusBarItem();
     this.updateStatus();
     const setIntervalFn = deps.setInterval ?? ((fn, ms) => window.setInterval(fn, ms));
-    plugin.registerInterval(setIntervalFn(() => this.tick(), 1000));
+    this.interval = setIntervalFn(() => this.tick(), 1000);
+    this.plugin.registerInterval(this.interval);
   }
 
   /** 恢复上次状态；运行中离开的这段时间按真实流逝扣减，到期补记归属实际到期日。 */

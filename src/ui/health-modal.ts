@@ -1,3 +1,4 @@
+import { dialogTitle, dialogActions } from "./dialog-layout";
 import { App, Modal, Notice } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import {
@@ -24,7 +25,7 @@ export class HealthModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h2", { text: t("笔记健康度") });
+    dialogTitle(this, t("笔记健康度"));
     contentEl.createDiv({
       cls: "sd-setup-hint",
       text: t("孤儿笔记＝无出链无反链；断链＝链接指向不存在的笔记；草稿滞留＝知识库草稿超过 14 天未采纳；疑似重复＝同名笔记；空壳＝内容几乎为空；久未更新＝90 天以上。勾选后转为 Agent 任务，智能体整理完成会标记 #agent-done。"),
@@ -77,7 +78,7 @@ export class HealthModal extends Modal {
       body.createDiv({ cls: "sd-health-detail", text: issue.detail });
     });
 
-    const footer = contentEl.createDiv({ cls: "sd-health-footer" });
+    const footer = dialogActions(contentEl, "sd-health-footer");
     this.button = footer.createEl("button", { cls: "mod-cta" });
     this.updateButton();
     this.button.onclick = () => {

@@ -1,3 +1,4 @@
+import { features, routeEnabled } from "../modules";
 import { Notice } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import {
@@ -35,6 +36,8 @@ function readIdempotencyKey(request: NodeHttpRequest, body: Record<string, unkno
 /** 127.0.0.1 上的轻量 HTTP API，供 MCP 桥接与本地脚本调用。 */
 export class AgentServer {
   private server: NodeHttpServer | null = null;
+  get listeningPort(): number | null { return this.running?.port ?? null; }
+
   private running: { enabled: boolean; port: number; token: string } | null = null;
   /** 配置变更串行链：防快速连续改端口/开关时并发 listen → EADDRINUSE。 */
   private settingsChain: Promise<void> = Promise.resolve();
@@ -236,6 +239,11 @@ export class AgentServer {
     try {
       const api = this.plugin.agentApi;
       const query = url.searchParams;
+      if (!routeEnabled(this.plugin.store.settings, url.pathname, query.get("scope"))) {
+        request.resume?.();
+        this.json(response, 403, { code: "MODULE_DISABLED", error: "Module disabled in Sediment" });
+        return;
+      }
       const body = request.method === "POST" ? await this.readBody(request) : {};
       const str = (value: string | null, fallback = ""): string => value ?? fallback;
       const num = (value: string | null, fallback: number): number => {
@@ -285,10 +293,19 @@ export class AgentServer {
       failedCall = call;
       // 每次请求独立的写上下文，杜绝并发请求串 agent / pendingId。
       const writeMeta = api.callMeta(tool, agent, call);
+      if (body.changeSetId !== undefined) {
+        if (typeof body.changeSetId !== "string" || !/^[\w.-]{1,64}$/.test(body.changeSetId)
+          || !["/note", "/patch-note", "/memo", "/knowledge", "/worklog"].includes(url.pathname)) {
+          throw new ApiError("INVALID_INPUT", "Invalid or unsupported changeSetId", 400);
+        }
+        writeMeta.changeSetId = body.changeSetId;
+        writeMeta.hold = true;
+      }
+      if (typeof body.rationale === "string") writeMeta.rationale = body.rationale.trim().slice(0, 500);
 
       switch (`${request.method} ${url.pathname}`) {
         case "GET /health":
-          this.json(response, 200, { ok: true, plugin: "sediment", version: this.plugin.manifest.version, agentApiVersion: AGENT_API_VERSION });
+          this.json(response, 200, { ok: true, plugin: "sediment", version: this.plugin.manifest.version, agentApiVersion: AGENT_API_VERSION, modules: features(this.plugin.store.settings) });
           return;
         case "GET /notes":
           this.json(response, 200, api.listNotes(str(query.get("folder")), num(query.get("limit"), 50)));

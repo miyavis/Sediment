@@ -14,7 +14,13 @@ import {
   workModeDescription,
   workModeSwitchConfirmText,
 } from "../../src/ui/settings-agent";
-import { SETTINGS_SECTIONS, SIMPLE_SECTION_IDS, settingsSection } from "../../src/ui/settings-sections";
+import { SETTINGS_GROUPS, SETTINGS_SECTIONS, SIMPLE_SECTION_IDS, settingsSection } from "../../src/ui/settings-sections";
+
+test("设置导航完整覆盖每个分区且无重复", () => {
+  const ids = SETTINGS_GROUPS.flatMap(([, keys]) => keys);
+  assert.deepEqual(ids.sort(), SETTINGS_SECTIONS.map(s => s.id).sort());
+  assert.deepEqual(SETTINGS_GROUPS.find(([name]) => name === "Agent")?.[1], ["agent", "connection", "clients"]);
+});
 import { Modal, type App, type Setting } from "obsidian";
 import { DEFAULT_SETTINGS, type SedimentSettings } from "../../src/types";
 import { getLocale, setLocale } from "../../src/i18n";

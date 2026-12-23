@@ -1,4 +1,5 @@
 import { Modal, type App } from "obsidian";
+import { dialogTitle, dialogActions } from "./dialog-layout";
 import type { Store } from "../data/store";
 import { t, tf } from "../i18n";
 
@@ -26,7 +27,7 @@ export class PosterModal extends Modal {
   private renderPoster(): void {
     const { contentEl } = this;
     contentEl.empty();
-    contentEl.createEl("h2", { text: t("月报海报") });
+    dialogTitle(this, t("月报海报"));
     const head = contentEl.createDiv({ cls: "sd-poster-head" });
     const prev = head.createEl("button", { text: "‹", attr: { "aria-label": t("上个月"), title: t("上个月") } });
     const title = head.createDiv({
@@ -74,7 +75,7 @@ export class PosterModal extends Modal {
         `background:var(--interactive-accent);opacity:${value > 0 ? 0.2 + Math.min(0.8, value / 12) : 0.06}`
       );
     }
-    contentEl.createEl("button", { cls: "sd-poster-export", text: t("导出 PNG") }).onclick = () =>
+    dialogActions(contentEl).createEl("button", { cls: "sd-poster-export", text: t("导出 PNG") }).onclick = () =>
       void this.exportPoster(title.textContent ?? "", monthTotal, monthWords, monthActive);
   }
 

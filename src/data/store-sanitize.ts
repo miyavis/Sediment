@@ -1,3 +1,4 @@
+import { FEATURES } from "../modules";
 /** store 的纯校验与清洗函数：不依赖 Store 实例，便于单测与复用。 */
 import {
   computeContribution,
@@ -180,6 +181,10 @@ export function normalizeSettings(raw: unknown): SedimentSettings {
     }
   }
   // 工作模式决定权限下限：未知档位一律回落只读，避免手改配置越权写入。
+  if (source.profile === undefined && typeof source.lastSeenVersion === "string" && source.lastSeenVersion) {
+    next.profile = "custom";
+    next.customModules = FEATURES.join(",");
+  } else if (!["simple", "enhanced", "custom"].includes(next.profile)) next.profile = "simple";
   if (!(WORK_MODES as readonly string[]).includes(next.agentWorkMode)) {
     next.agentWorkMode = "readonly";
   }

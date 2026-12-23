@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { spawnSync } from "node:child_process";
+import { runNodeSync } from "../../scripts/node-fixture.mjs";
 import { contentHash } from "../../src/utils/hash";
 import { configureAgent, configSnippet, isAgentConfigured, redactConfigBackup, resolveBridgePath } from "../../src/agent/setup";
 import * as setupNs from "../../src/agent/setup";
@@ -441,9 +441,8 @@ test("resolveBridgePath：库内缺失时自动落盘嵌入式桥接并可握手
       method: "initialize",
       params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "smoke", version: "0" } },
     });
-    const res = spawnSync(process.execPath, [bridge], {
+    const res = runNodeSync([bridge], {
       input: init + "\n",
-      encoding: "utf8",
       timeout: 15000,
     });
     assert.equal(res.status, 0, `桥接进程应正常退出：${res.stderr}`);

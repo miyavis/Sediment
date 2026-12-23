@@ -139,6 +139,11 @@ export interface WriteMeta {
   id?: string;
   /** 采纳重放：仍过门禁但不再挂起 */
   replay?: boolean;
+  changeSetId?: string;
+  rationale?: string;
+  logTime?: string;
+  frozenAppend?: boolean;
+  checkBase?: (current: string | null, next?: string) => void;
   /** 挂起时目标是否必须不存在；缺省由目标在库内是否存在判定，不再靠 before 是否为空推断 */
   expectAbsent?: boolean;
   /** 重放时固化的目标路径：跨零点采纳不得按当前时间重新推导日期路径 */
@@ -258,6 +263,7 @@ export class AgentApi {
   }
 
   /** 正在采纳中的待审 id；防止并发双击 approve 导致同一请求落盘两次。 */
+  public approvingPaths = new Set<string>();
   public approving = new Set<string>();
 
   /** 构造一次请求专属的写上下文。共享可变字段会让并发请求串上下文，故显式传参。 */
@@ -706,7 +712,7 @@ export class AgentApi {
     return reviewMethods.importBridgeProposal.call(this, proposal);
   }
 
-  replayPending(request: PendingWriteRecord["request"], agent = "", after?: string): Promise<void> {
-    return reviewMethods.replayPending.call(this, request, agent, after);
+  replayPending(request: PendingWriteRecord["request"], agent = "", after?: string, checkBase?: WriteMeta["checkBase"], pendingId?: string): Promise<void> {
+    return reviewMethods.replayPending.call(this, request, agent, after, checkBase, pendingId);
   }
 }

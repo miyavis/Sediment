@@ -1,3 +1,4 @@
+import { needsReview } from "./review-policy";
 /** AgentApi 的只读查询/状态方法：混入到 AgentApi 原型，对外 API 不变。
  *  只依赖公开成员（this.plugin / this.vault / 其他委托方法），故可用 this: AgentApi。 */
 
@@ -243,7 +244,7 @@ export const queryMethods: QueryMethods = {
       throw new ApiError("FORBIDDEN", `撤销被拒绝：${safe} 带有禁止访问的标签`, 403);
     }
     // confirm 档下撤销也是写操作，必须挂起审批；UI 的恢复按钮走另一条已确认路径。
-    if (!meta?.replay && this.isConfirmMode()) {
+    if (!meta?.replay && needsReview(this.plugin.store.settings, safe, meta, "overwrite")) {
       const before = await this.vault.read(file);
       const backup = readBackupResult(this.plugin, snapshotId);
       if (!backup.ok) throw new ApiError("NOT_FOUND", "快照文件已被清理，无法撤销", 404);
@@ -254,6 +255,8 @@ export const queryMethods: QueryMethods = {
     }
     // 恢复本身会先给当前内容做快照并写一条 restore 决定，避免这次恢复不可逆。
     await restoreBackup(this.plugin, file, snapshotId, {
+      pendingId: meta?.replay ? meta.id : undefined,
+      checkBase: meta?.checkBase,
       tool: "revert_agent_change",
       agent: meta?.agent || "agent",
     });

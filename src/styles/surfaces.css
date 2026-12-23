@@ -1,0 +1,73 @@
+/* Shared work surfaces. Keep all overrides scoped to Sediment. */
+.sd-dashboard[data-tab] :is(.sd-body,.sd-footer,.sd-work-switch) {
+  width: 100%; max-width: 1240px; padding-inline: clamp(12px, 3cqi, 32px);
+  margin-inline: auto; min-width: 0;
+}
+.sd-dashboard[data-tab] .sd-body > .sd-card { margin-bottom: var(--sd-panel-gap); animation: none; }
+.sd-dashboard[data-tab] .sd-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+.sd-dashboard[data-tab] .sd-status-grid { display: grid; grid-template-columns: 1.5fr repeat(3,1fr); gap: 10px; }
+.sd-dashboard[data-tab] .sd-status-item { padding: 12px; background: var(--sd-surface); border-radius: 8px; }
+.sd-dashboard[data-tab] .sd-mini-value { font-size: 20px; font-variant-numeric: tabular-nums; }
+.sd-dashboard .sd-agent-rows .sd-agent-row { padding: 12px 0; }
+.sd-dashboard .sd-agent-row .sd-agent-head { justify-content: flex-start; }
+.sd-dashboard .sd-agent-window { color: var(--text-muted); font-size: 13px; }
+.sd-dashboard .sd-agent-last, .sd-dashboard .sd-client-log { overflow-wrap: anywhere; color: var(--text-muted); font-size: 12px; }
+.sd-client-log { padding: 10px; background: var(--sd-surface); margin-top: 8px; line-height: 1.9; }
+.sd-settings-modules > summary, .sd-dashboard .sd-guide summary, .sd-dashboard .sd-strata-heatmap summary {
+  cursor: pointer; font-size: 15px; font-weight: 600; color: var(--text-normal);
+}
+.sd-guide p { margin: 10px 0 0; line-height: 1.6; color: var(--text-muted); }
+.sd-dashboard .sd-decisions h4 { margin: 18px 0 4px; font-size: 14px; }
+.sd-decisions .sd-recent { display: grid; grid-template-columns: auto minmax(0,1fr) minmax(60px,14%) auto; gap: 14px; align-items: center; }
+.sd-recent strong { font-weight: 500; color: var(--text-normal); }
+.sd-recent strong, .sd-recent > span, .sd-file-path { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sd-file-path, .sd-recent time { font-size: 12px; color: var(--text-muted); }
+.sd-result { padding: 3px 8px; font-size: 12px; border-radius: 5px; background: var(--sd-surface); }
+.sd-result.is-approved { background: color-mix(in srgb,var(--color-green) 13%,transparent); color: var(--text-normal); }
+.sd-result.is-rejected { background: color-mix(in srgb,var(--color-red) 13%,transparent); color: var(--text-normal); }
+.sd-dashboard .sd-review-empty p { margin: 6px 0; color: var(--text-muted); }
+.sd-dashboard .sd-review-center .sd-review-empty { margin-top: 12px; background: var(--sd-surface); border: none; }
+.sd-dashboard .sd-work-switch, .sd-dashboard .sd-subnav, .sd-dashboard .sd-today-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.sd-dashboard .sd-subnav button, .sd-dashboard .sd-today-actions button:not(.mod-cta),
+.sd-memo-view .sd-memo-shortcuts button, .sd-section-links button, .sd-dialog button:not(.mod-cta,.mod-warning,.clickable-icon,.is-active) {
+  background: var(--sd-surface); color: var(--text-normal); border: none; border-radius: var(--sd-control-radius); box-shadow: none;
+}
+.sd-dashboard .sd-subnav button.is-active, .sd-section-links button:hover, .sd-memo-view .sd-memo-shortcuts button:hover {
+  color: var(--text-accent); background: var(--background-modifier-hover);
+}
+.sd-dashboard .sd-strata-slot { overflow-x: auto; padding-block: 10px; }
+.sd-dashboard .sd-strata-slot .sd-strata-svg { min-width: 500px; display: block; }
+.sd-dashboard .sd-insight-content > .sd-strata-heatmap { padding: 14px; border-block: 1px solid var(--sd-rule); margin-block: 12px; }
+.sd-dashboard .sd-strata-hit:focus-visible { stroke: var(--interactive-accent); stroke-width: 2px; }
+.sd-memo-view[data-density] .sd-memo-form { background: var(--sd-surface); border: 0; border-radius: 8px; box-shadow: none; padding: 10px; }
+.sd-memo-view .sd-memo-panel .sd-memo-input { resize: vertical; min-height: 84px; line-height: 1.55; }
+.sd-library-tools { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+.sd-library-tools > *, .sd-memo-view .sd-memo-row input { min-width: 0; width: 100%; }
+.sd-memo-view .sd-memo-panel .sd-knowledge-item { padding: 10px 4px; box-shadow: none; transform: none; }
+.sd-memo-view .sd-memo-panel .sd-knowledge-path { opacity: 1; color: var(--text-muted); font-size: 12px; }
+.sd-memo-view .sd-memo-panel .sd-knowledge-list { gap: 0; }
+.sd-memo-view .sd-memo-panel .sd-task-item { display: flex; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--sd-rule); }
+.sd-memo-view .sd-memo-panel .sd-task-open { height: auto; white-space: normal; overflow-wrap: anywhere; text-align: start; background: transparent; box-shadow: none; }
+.sd-settings-modules { padding: 14px; border: 1px solid var(--background-modifier-border); border-radius: 8px; margin-block: 12px; }
+.sd-settings-modules[open] > summary { margin-bottom: 12px; }
+.sd-section-links { display: flex; gap: 6px; flex-wrap: wrap; margin-block: 12px; }
+.sd-settings-container.is-simple .sd-section-links button:not(.is-simple), .sd-settings-container.is-searching .sd-section-links { display: none; }
+.sd-settings-container .sd-settings-section { scroll-margin-top: 16px; padding-top: 8px; }
+.sd-settings-container .sd-settings-section > .setting-item-heading { color: var(--text-accent); border-bottom: 1px solid var(--background-modifier-border); padding-bottom: 10px; }
+.sd-settings-container .setting-item-control { flex-wrap: wrap; gap: 6px; }
+.modal-content.sd-dialog { line-height: 1.55; overflow-wrap: anywhere; }
+.modal-content.sd-dialog > p { white-space: pre-wrap; margin-block: 12px; }
+.modal-content.sd-dialog .setting-item-control { gap: 8px; flex-wrap: wrap; }
+.sd-dialog button:focus-visible, .sd-dashboard button:focus-visible, .sd-memo-view button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+@container (max-width: 680px) {
+  .sd-dashboard[data-tab] .sd-status-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sd-dashboard[data-tab] .sd-mini-value { font-size: 16px; }
+  .sd-decisions .sd-recent { grid-template-columns: auto minmax(0,1fr); gap: 6px 10px; }
+  .sd-recent time { text-align: end; }
+  .sd-dashboard .sd-agent-head .sd-agent-window { order: 5; width: 100%; }
+  .sd-dashboard .sd-navbar .sd-tabs { overflow-x: auto; flex-wrap: nowrap; }
+  .sd-dashboard .sd-navbar .sd-tabs .sd-tab { flex-shrink: 0; }
+}
+@container (max-width: 290px) {
+  .sd-library-tools { grid-template-columns: 1fr; }
+}
