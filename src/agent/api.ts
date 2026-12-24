@@ -4,6 +4,7 @@ import type { PomodoroState } from "../features/pomodoro";
 import type { DayRecord, MemoRecord, PendingWriteRecord, ToolCallRecord, WorkLogRecord } from "../types";
 import { vaultGetFullPath } from "../utils/vault";
 import { logError } from "../utils/log-error";
+import { contentHash } from "../utils/hash";
 import { ensureDirectory, fileExists, listDirectory, removeFile, realPath, writeTextFile } from "../utils/node";
 import { tf } from "../i18n";
 import {
@@ -280,11 +281,11 @@ export class AgentApi {
         this.plugin.app.vault,
         `${this.plugin.app.vault.configDir}/plugins/sediment/backups`
       );
-      if (!directory) return "";
+      if (!directory) throw new Error("Snapshot directory is unavailable");
       ensureDirectory(directory, { recursive: true });
       // 随机后缀避免同一毫秒内 a/b.md 与 a_b.md 的扁平化文件名相撞。
       const random = Math.random().toString(36).slice(2, 8);
-      const id = `${Date.now()}-${random}-${path.replace(/[\\/]/g, "_")}`;
+      const id = meta?.id ? `${Date.now()}-${random}-${contentHash(path).slice(0, 12)}-tx-${contentHash(meta.id).slice(0, 16)}.md` : `${Date.now()}-${random}-${path.replace(/[\\/]/g, "_")}`;
       writeTextFile(`${directory}/${id}`, content, "utf8");
       const files = listDirectory(directory).sort();
       // 单笔记保留上限：高频写入的笔记不能把其它笔记的历史快照挤掉。
@@ -320,7 +321,7 @@ export class AgentApi {
     } catch (error) {
       // 快照失败不阻断写入，但不再静默：记控制台与诊断，供真实环境排查。
       logError(this.plugin.store, "写入前快照创建失败", error);
-      return "";
+      throw new ApiError("SNAPSHOT_FAILED", "Cannot create rollback snapshot; write cancelled", 503);
     }
   }
 
@@ -341,6 +342,9 @@ export class AgentApi {
   }
 
   assertOperation(operation: AgentOperation): void {
+    if (operation !== "read" && this.plugin.store.isPersistenceBlocked) {
+      throw new ApiError("AUDIT_UNAVAILABLE", "Audit storage is unavailable; write cancelled", 503);
+    }
     if (!isOperationAllowed(operation, this.plugin.store.settings)) {
       const message =
         operation !== "read" && this.plugin.store.settings.agentWorkMode === "readonly"
@@ -361,7 +365,7 @@ export class AgentApi {
       throw new ApiError("FORBIDDEN", message, 403);
     }
     // 写操作也必须遵守禁止标签：目标文件存在时检查其标签。
-    if (operation !== "read" && this.deniedTags().length > 0) {
+    if (this.deniedTags().length > 0) {
       const file = this.vault.getAbstractFileByPath(path);
       if (file instanceof TFile && this.hasDeniedTag(file)) {
         const message = tf("写入被拒绝：{path} 带有禁止访问的标签", { path });
@@ -382,12 +386,16 @@ export class AgentApi {
    * （黑名单目录 + 白名单模式 + 禁止标签）。列表类读接口用它过滤条目，
    * 单资源类读接口用它决定是否 403；空路径（速记/日志等无笔记路径的条目）放行。
    */
-  isReadablePath(path: string): boolean {
+  isReadablePath(path: string, knownFile?: TFile): boolean {
     const value = String(path ?? "").trim();
     if (!value) return true;
-    if (!this.isAllowedByMode(value)) return false;
-    const file = this.vault.getAbstractFileByPath(value);
-    return !(file instanceof TFile && this.hasDeniedTag(file));
+    try {
+      const safe = safeAgentReferencePath(value, this.vault?.configDir ?? "");
+      if (safe !== value || !this.isAllowedByMode(safe)) return false;
+      assertNoExternalSymlink(this.vault?.adapter as { getFullPath?: (path: string) => string }, safe);
+    } catch { return false; }
+    const file = knownFile ?? this.vault?.getAbstractFileByPath?.(value);
+    return knownFile ? !this.hasDeniedTag(knownFile) : !(file instanceof TFile && this.hasDeniedTag(file));
   }
 
   // -------------------------------------------------------------------------
@@ -409,6 +417,19 @@ export class AgentApi {
       }
     }
     return [...tags];
+  }
+
+  isReadableMemo(memo: import("../types").MemoRecord): boolean {
+    return !this.hasDeniedRecordTags(memo.tags) && this.isReadablePath(memo.vaultPath ?? "") && this.isReadablePath(memo.sourcePath ?? "") && this.isReadablePath(memo.resultPath ?? "");
+  }
+
+  isReadableWorkLog(log: WorkLogRecord): boolean {
+    return !this.hasDeniedRecordTags(log.tags) && this.isReadablePath(log.vaultPath ?? "") && (log.files ?? []).every(file => this.isReadablePath(file));
+  }
+
+  hasDeniedRecordTags(tags: readonly string[] = []): boolean {
+    const denied = this.deniedTags();
+    return tags.some(tag => denied.includes(tag.replace(/^#/, "")));
   }
 
   hasDeniedTag(file: TFile): boolean {
@@ -706,6 +727,14 @@ export class AgentApi {
 
   rejectPendingWrite(id: string): { ok: true; path: string } {
     return reviewMethods.rejectPendingWrite.call(this, id);
+  }
+
+  async rejectPendingPersisted(id: string): Promise<{ ok: true; path: string }> {
+    const record = this.getPendingWrite(id);
+    const result = reviewMethods.rejectPendingWrite.call(this, id, false);
+    await this.plugin.store.saveCritical();
+    if (record?.source === "bridge") this.bridgeSink?.notifyDecision(record, "rejected", record.stale ? "stale" : "user_rejected");
+    return result;
   }
 
   importBridgeProposal(proposal: BridgeProposal): Promise<{ pendingId: string; path: string }> {

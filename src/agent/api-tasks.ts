@@ -6,7 +6,6 @@ import { needsReview } from "./review-policy";
 import { t, tf } from "../i18n";
 import { dateKey, dailyNotePath, isValidDateKey, parseKey } from "../utils/dates";
 import { toggleCheckboxLine } from "../features/tasks";
-import { isPathAllowedByMode } from "./access";
 import type { MemoRecord } from "../types";
 import { ApiError, safeAgentPath, safeAgentReferencePath } from "./api";
 import type { AgentApi, WithPending, AgentPendingResult, WriteMeta } from "./api";
@@ -28,10 +27,9 @@ function assertLine(line: number): void {
 
 export const taskMethods: TaskMethods = {
   async listTasks(this: AgentApi, scope = "all") {
-    const settings = this.plugin.store.settings;
-    return this.plugin.tasks.list(scope as "today" | "overdue" | "all" | "agent", {
-      accessible: (target: string) => !target || isPathAllowedByMode(target, settings),
-    });
+    const results = await this.plugin.tasks.list(scope as "today" | "overdue" | "all" | "agent", { accessible: target => this.isReadablePath(target) });
+    const memos = new Map(this.plugin.store.data.memos.map(memo => [memo.id, memo]));
+    return results.filter(task => this.isReadablePath(task.path) && this.isReadablePath(task.sourcePath ?? "") && (!task.memoId || (memos.has(task.memoId) && this.isReadableMemo(memos.get(task.memoId)!))));
   },
 
   async completeTask(this: AgentApi, path: string, line: number, bypassConfirm = false, meta?: WriteMeta) {
@@ -77,8 +75,10 @@ export const taskMethods: TaskMethods = {
       );
     }
     // 委派会往日记追加速记：落盘前给已存在的日记建快照。
-    if (dailyExists) this.backupNote(daily, await this.vault.read(dailyAbstract), meta);
-    return { id: await this.plugin.tasks.delegate(safe, line, today) };
+    return { id: await this.plugin.tasks.delegate(safe, line, today, { path: daily, beforeWrite: (current, next) => {
+      meta?.checkBase?.(current, next);
+      if (current !== null) this.backupNote(daily, current, meta);
+    } }) };
   },
 
   async snapshotTasks(this: AgentApi, bypassConfirm = false, meta?: WriteMeta) {
@@ -90,7 +90,7 @@ export const taskMethods: TaskMethods = {
     const abstract = this.vault.getAbstractFileByPath(path);
     const dailyExists = abstract instanceof TFile;
     this.assertPathAllowed(path, dailyExists ? "patch" : "create");
-    const accessible = (target: string): boolean => isPathAllowedByMode(target, settings);
+    const accessible = (target: string): boolean => this.isReadablePath(target);
     if (!bypassConfirm && needsReview(settings, path, meta)) {
       const overdue = await this.plugin.tasks.list("overdue", { accessible, date });
       const summary = overdue.length
@@ -100,19 +100,22 @@ export const taskMethods: TaskMethods = {
       return this.holdForConfirm("snapshot_tasks", path, "task_snapshot", { path, date: today }, before, summary, meta);
     }
     // 遗留待办快照会改写日记：落盘前给已存在的日记建快照。
-    if (dailyExists) this.backupNote(path, await this.vault.read(abstract), meta);
-    return { count: await this.plugin.tasks.snapshot({ accessible, date }) };
+    return { count: await this.plugin.tasks.snapshot({ accessible, date, path, beforeWrite: (current, next) => {
+      meta?.checkBase?.(current, next);
+      if (current !== null) this.backupNote(path, current, meta);
+    } }) };
   },
 
   async claimAgentTask(this: AgentApi, id: string, bypassAccess = false, meta?: WriteMeta) {
     const memo = this.plugin.store.data.memos.find((item) => item.id === id);
     if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
     if (!memo.tags.includes("to-agent")) throw new ApiError("INVALID_INPUT", tf("速记 {id} 不是待办任务", { id }), 400);
-    const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
+    const target = meta?.path ?? memo.vaultPath ?? dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
     const abstract = this.vault.getAbstractFileByPath(target);
     const exists = abstract instanceof TFile;
     if (!bypassAccess) {
       this.assertPathAllowed(target, "patch");
+      if (!this.isReadableMemo(memo)) throw new ApiError("FORBIDDEN", "Memo is outside the allowed scope", 403);
       if (!meta?.replay && needsReview(this.plugin.store.settings, target, meta)) {
         const before = exists ? await this.vault.read(abstract) : "";
         return this.holdForConfirm(
@@ -121,12 +124,14 @@ export const taskMethods: TaskMethods = {
         );
       }
     }
-    memo.tags = memo.tags.filter((tag) => tag !== "to-agent");
-    if (!memo.tags.includes("agent-in-progress")) memo.tags.push("agent-in-progress");
+    const next = { ...memo, tags: memo.tags.filter(tag => tag !== "to-agent") };
+    if (!next.tags.includes("agent-in-progress")) next.tags.push("agent-in-progress");
+    await this.plugin.memos.syncTags(next, target, (current, after) => {
+      meta?.checkBase?.(current, after);
+      if (current !== null) this.backupNote(target, current, meta);
+    });
+    Object.assign(memo, next);
     this.plugin.store.scheduleSave();
-    // 改标签会重写日记里的速记行：落盘前给已存在的日记建快照。
-    if (exists) this.backupNote(target, await this.vault.read(abstract), meta);
-    await this.plugin.memos.syncTags(memo);
     return memo;
   },
 
@@ -135,11 +140,12 @@ export const taskMethods: TaskMethods = {
     if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
     // resultPath 只是结果引用（可为 .json/.png 等），按库内路径口径校验，拒绝越界/系统目录与不可见字符。
     const safeResultPath = resultPath ? safeAgentReferencePath(resultPath, this.vault.configDir) : undefined;
-    const target = dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
+    const target = meta?.path ?? memo.vaultPath ?? dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
     const abstract = this.vault.getAbstractFileByPath(target);
     const exists = abstract instanceof TFile;
     if (!bypassAccess) {
       this.assertPathAllowed(target, "patch");
+      if (!this.isReadableMemo(memo)) throw new ApiError("FORBIDDEN", "Memo is outside the allowed scope", 403);
       if (!meta?.replay && needsReview(this.plugin.store.settings, target, meta)) {
         const before = exists ? await this.vault.read(abstract) : "";
         return this.holdForConfirm(
@@ -148,14 +154,15 @@ export const taskMethods: TaskMethods = {
         );
       }
     }
-    memo.tags = memo.tags.filter((tag) => tag !== "to-agent" && tag !== "agent-in-progress" && tag !== "agent-done");
-    memo.tags.push("agent-done");
-    memo.converted = true;
-    if (safeResultPath) memo.resultPath = safeResultPath;
+    const next = { ...memo, tags: memo.tags.filter(tag => tag !== "to-agent" && tag !== "agent-in-progress" && tag !== "agent-done"), converted: true };
+    next.tags.push("agent-done");
+    if (safeResultPath) next.resultPath = safeResultPath;
+    await this.plugin.memos.syncTags(next, target, (current, after) => {
+      meta?.checkBase?.(current, after);
+      if (current !== null) this.backupNote(target, current, meta);
+    });
+    Object.assign(memo, next);
     this.plugin.store.scheduleSave();
-    // 改标签会重写日记里的速记行：落盘前给已存在的日记建快照。
-    if (exists) this.backupNote(target, await this.vault.read(abstract), meta);
-    await this.plugin.memos.syncTags(memo);
     return memo;
   },
 };

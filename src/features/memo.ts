@@ -226,7 +226,8 @@ export class MemoManager {
 
     // 先落日记再入内存库：反向顺序一旦日记写入失败，用户重试会在列表里多出一条重复记录。
     try {
-      await this.appendToDailyNote(memo, options?.path, options?.beforeWrite);
+      memo.vaultPath = options?.path ?? this.dailyNotePath(memo.date);
+      await this.appendToDailyNote(memo, memo.vaultPath, options?.beforeWrite);
     } catch (error) {
       if (options?.path) throw error;
       logError(this.plugin.store, "速记写入日记失败", error);
@@ -381,15 +382,17 @@ export class MemoManager {
   }
 
   /** 把 data.json 里的最新标签同步回日记 Callout（claim/complete/编辑后调用）。 */
-  async syncTags(memo: MemoRecord): Promise<void> {
-    const file = this.plugin.app.vault.getAbstractFileByPath(this.dailyNotePath(memo.date));
-    if (!(file instanceof TFile)) return;
+  async syncTags(memo: MemoRecord, frozenPath?: string, beforeWrite?: (current: string | null, next: string) => void): Promise<void> {
+    const file = this.plugin.app.vault.getAbstractFileByPath(frozenPath ?? memo.vaultPath ?? this.dailyNotePath(memo.date));
+    if (!(file instanceof TFile)) { beforeWrite?.(null, ""); return; }
     await this.plugin.app.vault.process(file, (data) => {
       const lines = data.split("\n");
       const range = this.findCalloutRange(lines, memo);
       if (!range) return data; // 日记可能被手动编辑过，找不到就不动
       lines[range.start] = this.calloutHeader(memo);
-      return lines.join("\n");
+      const next = lines.join("\n");
+      beforeWrite?.(data, next);
+      return next;
     });
   }
 

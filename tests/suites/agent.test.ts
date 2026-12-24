@@ -541,7 +541,7 @@ test("写路径：目标文件带禁止标签时 assertPathAllowed 拒绝（A3�
     (e: unknown) => e instanceof ApiError && e.code === "FORBIDDEN"
   );
   // 读路径不应因本守卫抛错（标签门禁在读路径另有实现）。
-  assert.doesNotThrow(() => api.assertPathAllowed("笔记/secret.md", "read"));
+  assert.throws(() => api.assertPathAllowed("笔记/secret.md", "read"), (error: unknown) => error instanceof ApiError && error.code === "FORBIDDEN");
 });
 
 test("confirm 档：writeNote 挂起不落盘；采纳落盘、驳回丢弃、门禁先于挂起", async () => {
@@ -2340,4 +2340,62 @@ test("batch restore skips later human edits and takes a rollback snapshot", asyn
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+
+test("2.0.1 snapshot failure cancels an existing-note write", async () => {
+  const ctx = fakeConfirmPlugin({ agentWorkMode: "auto", enableAuditSnapshot: true }, { "a.md": "original" });
+  await assert.rejects(ctx.api.writeNote("a.md", "next", "append"), error => asApiError(error).code === "SNAPSHOT_FAILED");
+  assert.equal(ctx.files.get("a.md"), "original");
+});
+
+test("2.0.1 in-flight idempotency claims cannot be evicted or expire", async () => {
+  let now = 0;
+  const store = new IdempotencyStore({ttlMs: 10, maxEntries: 1, now: () => now});
+  assert.equal(store.claim("a"), null);
+  const waiter = store.claim("a");
+  now = 100;
+  assert.equal(store.claim("a"), waiter);
+  assert.equal(store.claim("b"), null);
+  store.settle("a", {status: 200, body: "ok"});
+  assert.deepEqual(await Promise.race([waiter, new Promise(resolve => setTimeout(() => resolve("timeout"), 100))]), {status: 200, body: "ok"});
+  store.settle("b", {status: 200, body: "ok"});
+});
+
+test("2.0.1 repeated idempotency key with different payload is rejected", async () => {
+  await withAgentServer({}, {"a.md": "base"}, 60000, async ({post,ctx}) => {
+    assert.match(await post({path: "a.md", content: "first", mode: "append"}, "same"), /^HTTP\/1\.1 200/);
+    assert.match(await post({path: "a.md", content: "other", mode: "append"}, "same"), /IDEMPOTENCY_CONFLICT/);
+    assert.equal(ctx.files.get("a.md"), "base\n\nfirst");
+    assert.ok(ctx.store.data.requestReceipts?.some(r => r.state === "completed"));
+  });
+});
+
+test("2.0.1 interrupted approval recovery verifies content and never replays", async () => {
+  const ctx = fakeConfirmPlugin({agentWorkMode: "confirm", agentAllowOverwrite: true}, {"a.md": "base", "b.md": "base"});
+  const first = pendingIdOf(await ctx.api.writeNote("a.md", "expected", "overwrite"));
+  const second = pendingIdOf(await ctx.api.writeNote("b.md", "expected", "overwrite"));
+  for (const record of ctx.pendingWrites) record.transactionState = "applying";
+  ctx.files.set("a.md", "expected");
+  ctx.files.set("b.md", "unexpected");
+  await ctx.store.recoverInterruptedWrites();
+  assert.equal(ctx.api.pendingStatus(first)[0].transactionState, "applied");
+  assert.equal(ctx.api.pendingStatus(second)[0].transactionState, "failed");
+  assert.equal(ctx.files.get("b.md"), "unexpected");
+  assert.equal(await ctx.store.revalidatePendingStale(second), false);
+  await assert.rejects(ctx.api.approvePendingWrite(second));
+});
+
+test("2.0.1 read gates also filter stored memo and log search matches", async () => {
+  const ctx = fakeConfirmPlugin({deniedFolders: "Private"});
+  ctx.store.data.memos.push({id:"m", date:dateKey(new Date()), time:"00:00", text:"needle", tags:[], converted:false, sourcePath:"Private/note.md"});
+  ctx.store.data.workLogs.push({id:"w", date:dateKey(new Date()), time:"00:00", agent:"test", task:"needle", summary:"needle", decisions:"", files:["Private/note.md"], learnings:"", openQuestions:"", tags:[]});
+  assert.deepEqual(await ctx.api.searchNotes("needle"), []);
+});
+
+test("2.0.1 interrupted request receipts persist as failed instead of replaying", async () => {
+  const ctx = fakeConfirmPlugin();
+  await ctx.store.beginRequestReceipt({scope:"scope", fingerprint:"fp", state:"applying", expiresAt:100}, 0);
+  await ctx.store.recoverInterruptedWrites();
+  assert.equal(ctx.store.getRequestReceipt("scope", 1000)?.state, "failed");
 });

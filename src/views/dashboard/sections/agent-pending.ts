@@ -13,9 +13,12 @@ import { auditEmptyCard, combinedWriteResult, rejectConfirmMessage } from "./age
 
 /** 批量采纳失败项，渲染时提供「重试失败项」入口。 */
 const failedBatch = new WeakMap<DashboardView, string[]>();
+const activeBatches = new WeakSet<DashboardView>();
 
 /** 批量采纳同源待审写入：按时间升序依次采纳，同源 patch 的基线会自动 rebase。 */
 async function approvePendingBatch(view: DashboardView, ids: string[]): Promise<void> {
+  if (activeBatches.has(view)) return;
+  activeBatches.add(view);
   try {
     const result = await view.plugin.agentApi.approvePendingBatch(ids);
     if (result.failed.length === 0) failedBatch.delete(view);
@@ -28,7 +31,7 @@ async function approvePendingBatch(view: DashboardView, ids: string[]): Promise<
         }));
   } catch (error) {
     new Notice(error instanceof Error ? error.message : String(error));
-  }
+  } finally { activeBatches.delete(view); }
   view.render();
 }
 
@@ -78,7 +81,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
   for (const item of pending) {
     // expectAbsent 项要求目标不存在，采纳首条后其余同源项会因文件已存在而复验失败，
     // 不能与普通写入组成同源批量；保留为独立待审项逐条处理。
-    if (item.stale || item.expectAbsent) continue;
+    if (item.stale || item.expectAbsent || item.transactionState === "applying" || item.transactionState === "failed") continue;
     const key = JSON.stringify([setKey(item), item.path, item.beforeHash]);
     const ids = sourceGroups.get(key) ?? [];
     ids.push(item.id); // pending 按最新在前，popup 里按 time 升序采纳
@@ -136,7 +139,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         combined ?? item.after,
         () => confirmReject(view, groupIds, item.path),
         async () => {
-          if (combinedWriteResult(pending, groupIds) !== combined) throw new Error(t("预览已变化，请重新打开"));
+          if (combinedWriteResult(view.plugin.store.data.pendingWrites, groupIds) !== combined) throw new Error(t("预览已变化，请重新打开"));
           if (groupIds.some(id => pending.some(p => p.id === id && reviewRisk(p) === "high")) &&
             !await confirmAction(view.plugin.app, t("高风险") + " · " + item.path, t("全部采纳"))) return;
           await approvePendingBatch(view, groupIds);
@@ -181,6 +184,15 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
     actions.createSpan({ cls: "sd-audit-badge", text: t({ low: "低风险", medium: "中风险", high: "高风险" }[reviewRisk(item)]) });
     if (item.changeSetId) row.createSpan({ text: item.changeSetId });
     if (item.rationale) row.createSpan({ text: t("Agent 自述") + " · " + item.rationale });
+    if (item.transactionState === "applying") {
+      actions.createSpan({ cls: "sd-audit-badge", text: t("正在提交审计事务") });
+      return;
+    }
+    if (item.transactionState === "failed") {
+      actions.createSpan({ cls: "sd-audit-badge is-stale", text: t("事务中断，需人工检查") });
+      actions.createEl("button", { text: t("驳回") }).onclick = () => confirmReject(view, [item.id], item.path);
+      return;
+    }
     if (item.stale) {
       actions.createSpan({ cls: "sd-audit-badge is-stale", text: t("目标已删除/移动") });
       actions.createEl("button", { text: t("重新检查") }).onclick = () => {
@@ -202,7 +214,7 @@ export function renderPendingWrites(view: DashboardView, root: HTMLElement): voi
         item.after,
         () => confirmReject(view, [item.id], item.path),
         async () => {
-          if (item.beforeHash !== beforeHash || item.after !== after) throw new Error(t("预览已变化，请重新打开"));
+          if (!view.plugin.store.data.pendingWrites.some(current => current.id === item.id && !current.stale && current.beforeHash === beforeHash && current.after === after)) throw new Error(t("预览已变化，请重新打开"));
           if (reviewRisk(item) === "high" && !item.afterTruncated &&
             !await confirmAction(view.plugin.app, t("高风险") + " · " + item.path, t("采纳写入"))) return;
           await approvePendingWrite(view, item.id);
@@ -330,7 +342,7 @@ export async function approvePendingWrite(view: DashboardView, id: string): Prom
 
 async function rejectPendingWrite(view: DashboardView, id: string, silent = false): Promise<void> {
   try {
-    view.plugin.agentApi.rejectPendingWrite(id);
+    await view.plugin.agentApi.rejectPendingPersisted(id);
     if (!silent) new Notice(t("已驳回，未写入任何内容"));
   } catch (error) {
     if (!silent) new Notice(error instanceof Error ? error.message : String(error));

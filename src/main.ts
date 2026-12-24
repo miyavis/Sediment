@@ -71,6 +71,7 @@ export class SedimentPlugin extends Plugin {
     // 迁移警告按用户语言输出（EN 用户不再看到默认中文提示）。
     await this.preloadLocale();
     await this.store.load();
+    await this.store.recoverInterruptedWrites();
     if (this.store.migrationWarning) {
       // 写入被阻塞时启动阶段提示一次，并告知恢复副本位置。
       new Notice(

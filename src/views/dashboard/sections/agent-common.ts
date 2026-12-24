@@ -62,7 +62,7 @@ export function resolveChangeSnapshot(
  */
 export function combinedWriteResult(pending: PendingWriteRecord[], ids: string[]): string | null {
   const items = ids.map((id) => pending.find((p) => p.id === id)).filter((p): p is PendingWriteRecord => !!p);
-  if (items.length === 0 || items.some((item) => item.expectAbsent)) return null;
+  if (items.length === 0 || items.length !== ids.length || items.some((item) => item.expectAbsent || item.stale || item.beforeTruncated || item.afterTruncated || item.transactionState === "applying" || item.transactionState === "failed")) return null;
   let text = items[0].before;
   for (const item of items) {
     if (item.request.kind === "patch_note") {
@@ -76,6 +76,7 @@ export function combinedWriteResult(pending: PendingWriteRecord[], ids: string[]
     if (item.request.kind === "write_note") {
       const rawMode = item.request.args.mode;
       const mode = typeof rawMode === "string" ? rawMode : "create";
+      if (mode === "append" && typeof item.request.args.content === "string") { text = `${text.trimEnd()}\n\n${item.request.args.content}`; continue; }
       if (mode !== "create" && mode !== "overwrite") return null;
       text = item.after;
       continue;

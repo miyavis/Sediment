@@ -48,6 +48,7 @@ export const knowledgeMethods: KnowledgeMethods = {
     };
     const folder = normalizeFolder(this.plugin.store.settings.workLogFolder);
     const path = meta?.path ?? (folder ? `${folder}/${log.date}.md` : `${log.date}.md`);
+    log.vaultPath = path;
     const logExists = this.vault.getAbstractFileByPath(path) instanceof TFile;
     this.assertPathAllowed(path, logExists ? "patch" : "create");
 

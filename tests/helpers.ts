@@ -329,7 +329,7 @@ export function fakePluginWith(vault: ReturnType<typeof fakeVault>["vault"], raw
 /** 构造只够跑门禁路径的假 SedimentPlugin（拒绝分支不触碰 vault）。
  * 这些用例验证权限层，默认钉在 auto 档（无 confirm 挂起，通过即直接落盘）。 */
 export function fakeAgentPlugin(partial: Partial<SedimentSettings> = {}, extra: Record<string, unknown> = {}) {
-  const s = settings({ agentWorkMode: "auto", ...partial });
+  const s = settings({ agentWorkMode: "auto", enableAuditSnapshot: false, ...partial });
   const calls: Record<string, unknown[]> = { complete: [], delegate: [], snapshot: [] };
   const plugin = {
     store: {
@@ -426,7 +426,7 @@ export function memoryVault(files: Record<string, string> = {}) {
  *  队列/决策/重放等状态机直接跑真实 Store，避免 fake 自己实现导致真实实现坏了测试仍绿。 */
 export function fakeConfirmPlugin(partial: Partial<SedimentSettings> = {}, files: Record<string, string> = {}) {
   // 测试默认关闭自动备份：内存 vault 没有 adapter，定时保存后备份必然失败并污染 console 断言。
-  const s = settings({ backupEnabled: false, ...partial });
+  const s = settings({ backupEnabled: false, enableAuditSnapshot: false, ...partial });
   const { store: fileStore, vault } = memoryVault(files);
   const storeHost = {
     loadData: async () => null,

@@ -2,6 +2,23 @@
 
 [English release notes](#english) · [中文说明](README.zh-CN.md) · [English guide](README.md)
 
+## [2.0.1] - 2026-12-24
+
+### 修复与优化
+
+- 统一读取路径、标签及速记/日志的权限过滤；快照失败时阻止启用快照的已有笔记写入。
+- 修复进行中的幂等请求被缓存淘汰、重复键不同请求以及提交时版本冲突。
+- 待审批写入在执行前持久化 applying 状态，重启后按内容哈希恢复可确认结果，无法确认的事务保留为失败，禁止盲目重放。
+- 保存 HTTP 请求收据，并在审计持久化失败时返回明确错误。
+- 限制大文件差异渲染行数、保留变更计数；截断提案逐项审核，批量操作核对最新预览；搜索使用有界并行读取。
+
+### English
+
+- Unified access checks and made enabled rollback snapshots fail closed.
+- Fixed in-flight idempotency eviction, conflicting retries, and commit-time version checks.
+- Persisted approval checkpoints and request receipts; recover hash-verified writes and block uncertain replays after restart.
+- Bounded large diff rendering, improved batch review and accelerated text search with bounded parallel reads.
+
 ## [2.0.0] - 2026-12-23
 
 ### 中文

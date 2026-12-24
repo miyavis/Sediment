@@ -1,5 +1,7 @@
 /** 中文源串 → 英文词典；由 i18n.ts 的 t()/tf() 使用。 */
 export const EN: Record<string, string> = {
+  "正在提交审计事务": "Committing audit transaction",
+  "事务中断，需人工检查": "Transaction interrupted; manual inspection required",
   "快照内容不匹配": "Snapshot contents do not match",
   "文件已有后续修改": "File changed after approval",
   "无可用快照或版本不连续": "No available snapshot or discontinuous versions",

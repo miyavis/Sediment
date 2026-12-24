@@ -4,16 +4,16 @@ import { t, tf } from "../i18n";
 
 /** Agent 周复盘：围绕「写入—待审—采纳/驳回」闭环，而不是人类写作产出。
  *  数据来自 toolCalls / writeDecisions / pendingWrites / days.aiWordsAdded。 */
-export function buildWeeklyReview(store: Store, anchor: Date): string {
+export function buildWeeklyReview(store: Store, anchor: Date, canRead: (path: string) => boolean = () => true): string {
   const weekStart = store.settings.weekStart;
   const start = startOfWeek(anchor, weekStart);
   const end = endOfWeek(anchor, weekStart);
   const keys = eachDay(start, end);
   const prevKeys = eachDay(addDays(start, -7), addDays(end, -7));
 
-  const calls = store.data.toolCalls ?? [];
-  const decisions = store.data.writeDecisions ?? [];
-  const pending = (store.data.pendingWrites ?? []).filter((p) => !p.stale);
+  const calls = (store.data.toolCalls ?? []).filter(call => canRead(call.path));
+  const decisions = (store.data.writeDecisions ?? []).filter(decision => canRead(decision.path));
+  const pending = (store.data.pendingWrites ?? []).filter((p) => !p.stale && canRead(p.path));
 
   const inWeek = <T extends { time?: string }>(items: T[], days: string[]): T[] =>
     items.filter((x) => x.time && days.includes(dateKey(new Date(x.time))));

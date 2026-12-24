@@ -201,6 +201,8 @@ export class ReviewCenter {
         new DiffModal(this.app, current.path, current.before, current.after, undefined, undefined, { keep: t("关闭") },
           undefined, { before: current.beforeTruncated, after: current.afterTruncated }).open();
       const diff = computeDiffResult(current.before, current.after);
+      pane.createDiv({ cls: "sd-card-sub", text: tf("+{n} 行", {n: diff.addedCount}) + " / " + tf("-{n} 行", {n: diff.removedCount}) });
+      if (current.transactionState === "applying" || current.transactionState === "failed") pane.createDiv({ cls: "sd-card-sub", text: t(current.transactionState === "applying" ? "正在提交审计事务" : "事务中断，需人工检查") });
       const grid = pane.createDiv({ cls: "sd-code" + (this.unified ? " is-unified" : "") });
       for (const l of diff.lines) {
         const line = grid.createDiv({ cls: "sd-line is-" + l.type });
@@ -216,7 +218,7 @@ export class ReviewCenter {
       const versions = new Map(items.map(row => [row.id, [row.beforeHash, row.after]]));
       const decide = async (accept: boolean) => {
         const rows = selected().length ? selected() : [current];
-        if (accept && (new Set(rows.map(r => r.path)).size !== rows.length || rows.some(r => r.stale || r.beforeTruncated || r.afterTruncated))) {
+        if (accept && (new Set(rows.map(r => r.path)).size !== rows.length || rows.some(r => r.stale || r.transactionState === "applying" || r.transactionState === "failed" || r.beforeTruncated || r.afterTruncated))) {
           new Notice(t("重复路径、失效或截断项请在「逐条审批」中处理。"));
           return;
         }
@@ -228,7 +230,7 @@ export class ReviewCenter {
           const result = await api.approvePendingBatch(rows.map(r => r.id).reverse());
           this.report = [tf("成功 {n} 项", { n: result.approved.length }), ...result.failed.map(f => f.error)];
         } else for (const r of rows) {
-          try { api.rejectPendingWrite(r.id); } catch (error) { this.report.push(String(error)); }
+          try { await api.rejectPendingPersisted(r.id); } catch (error) { this.report.push(String(error)); }
         }
         this.checked.clear();
         this.refresh();

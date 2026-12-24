@@ -121,6 +121,9 @@ export interface SnapshotRecord {
  * before/after 仅用于 DiffModal 预览（条目式写入的 after 为摘要文本）。
  */
 export interface PendingWriteRecord {
+  transactionState?: "pending" | "applying" | "failed";
+  expectedAfterHash?: string;
+  failureReason?: string;
   changeSetId?: string;
   rationale?: string;
   id: string;
@@ -154,6 +157,7 @@ export interface PendingWriteRecord {
 }
 
 export interface MemoRecord {
+  vaultPath?: string;
   id: string;
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
@@ -173,6 +177,7 @@ export interface MemoRecord {
 
 /** Agent 一次工作会话的沉淀记录。 */
 export interface WorkLogRecord {
+  vaultPath?: string;
   id: string;
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
@@ -347,7 +352,18 @@ export interface FolderMigrationRecord {
   dailyNotesFolderBefore?: string;
 }
 
+export interface AgentRequestReceipt {
+  scope: string;
+  fingerprint: string;
+  path?: string;
+  state: "applying" | "completed" | "failed";
+  expiresAt: number;
+  status?: number;
+  body?: string;
+}
+
 export interface SedimentData {
+  requestReceipts?: AgentRequestReceipt[];
   version: number;
   days: Record<string, DayRecord>;
   memos: MemoRecord[];
@@ -517,6 +533,7 @@ export const DEFAULT_DATA: SedimentData = {
   snapshots: [],
   reviewedChanges: {},
   pendingWrites: [],
+  requestReceipts: [],
   writeDecisions: [],
   diagnostics: [],
   editSessions: {},

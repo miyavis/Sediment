@@ -152,6 +152,9 @@ export const patchMethods: PatchMethods = {
     this.plugin.tracker.markAgentWrite(safe);
     await this.vault.process(file, (current) => {
       base = current;
+      if (input.ifMatch && versionOf(current) !== input.ifMatch || typeof input.expectedMtime === "number" && input.expectedMtime !== file.stat.mtime) {
+        throw new ApiError("VERSION_CONFLICT", "Note changed before patch commit", 409);
+      }
       const next = applyPatchToText(current, input);
       if (!next.ok) throw patchError(next, input);
       meta?.checkBase?.(current, next.result);
@@ -186,6 +189,9 @@ export const patchMethods: PatchMethods = {
     this.plugin.tracker.markAgentWrite(safe);
     let landed = "";
     await this.vault.process(file, (current) => {
+      if (ifMatch && versionOf(current) !== ifMatch) {
+        throw new ApiError("VERSION_CONFLICT", "Note changed before frontmatter commit", 409);
+      }
       landed = applyFrontmatterUpdate(current, updates);
       meta?.checkBase?.(current, landed);
       this.backupNote(safe, current, meta);

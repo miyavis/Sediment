@@ -2,7 +2,7 @@ import { requestUrl, TFile } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import type { SedimentSettings } from "../types";
 import { tf } from "../i18n";
-import { isPathAllowedByMode, splitList } from "./access";
+import { AgentApi } from "./api";
 import { OllamaEmbeddingClient, cosineSimilarity, hashText, type RequestFn } from "./embedding";
 
 export interface SemanticHit {
@@ -195,26 +195,8 @@ export class SemanticIndex {
     }
   }
 
-  private deniedTags(): string[] {
-    return splitList(this.plugin.store.settings.deniedTags);
-  }
-
-  /** 索引准入：黑名单目录 + 禁止标签，与 buildOnce 同口径。 */
   private fileAllowed(file: TFile): boolean {
-    if (!this.isReachable(file.path)) return false;
-    const denied = this.deniedTags();
-    if (denied.length === 0) return true;
-    const cache = this.plugin.app.metadataCache.getFileCache(file);
-    const tags = [...(cache?.tags ?? []).map((tag) => tag.tag.replace(/^#/, ""))];
-    const frontmatter = (cache?.frontmatter ?? {}) as Record<string, unknown>;
-    const frontmatterTags = frontmatter.tags;
-    if (Array.isArray(frontmatterTags)) tags.push(...frontmatterTags.map(String));
-    return !tags.some((tag) => denied.includes(tag.replace(/^#/, "")));
-  }
-
-  /** 语义索引必须与 Agent 访问策略同口径：黑名单目录 + 白名单模式统一走 access.ts。 */
-  private isReachable(path: string): boolean {
-    return isPathAllowedByMode(path, this.plugin.store.settings);
+    return (this.plugin.agentApi ?? new AgentApi(this.plugin)).isReadablePath(file.path, file);
   }
 
   /** 查询期门禁：索引可能在建好后才收紧标签/目录，逐条按当前设置复核。 */

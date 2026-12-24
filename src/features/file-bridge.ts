@@ -195,6 +195,13 @@ export class FileBridge {
       let imported = 0;
       for (const id of candidates) {
         if (this.stopped) break;
+        const prior = this.plugin.store.data.writeDecisions?.find(decision => decision.pendingId === bridgePendingId(id));
+        if (prior) {
+          try { await this.plugin.store.saveCritical(); } catch { continue; }
+          const approved = prior.decision === "approved";
+          this.decisions.set(id, buildBridgeDecision({ id, pendingId: prior.pendingId, decision: approved ? "approved" : "rejected", reason: approved ? "user_approved" : prior.decision === "stale" ? "stale" : "user_rejected", agent: prior.agent, tool: toolOfRecord(prior.tool), path: prior.path }));
+          continue;
+        }
         if (imported >= BRIDGE_MAX_IMPORTS_PER_SCAN) break;
         if ((this.plugin.store.data.pendingWrites ?? []).length >= BRIDGE_MAX_PENDING) {
           this.logQueueFull();
@@ -245,6 +252,10 @@ export class FileBridge {
             id
           );
         } catch (error) {
+          if (error instanceof ApiError && error.code === "AUDIT_UNAVAILABLE") {
+            this.plugin.store.logDiagnostic("storage", error.message, id);
+            continue;
+          }
           const mapped = mapImportError(error);
           this.reject(id, mapped.reason, mapped.message, parsed.proposal);
         }

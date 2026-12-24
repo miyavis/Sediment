@@ -26,6 +26,8 @@ const MAX_RENDER_LINES = 2_000;
 
 export interface DiffResult {
   lines: DiffLine[];
+  addedCount: number;
+  removedCount: number;
   /** 是否做了显示裁剪（省略未变更行）；仅影响渲染行数，不代表差异算错。 */
   truncated: boolean;
   /** 差异过大，已降级为「整段删除 + 整段新增」；与纯裁剪区分，避免误报整段变更。 */
@@ -124,29 +126,29 @@ export function computeDiffResult(before: string, after: string): DiffResult {
 
   // 统一裁剪：前后缀不随内容长度无限增长，降到 DOM 可承受的行数。
   // 只保留第一个/最后一个变更行前后各 CONTEXT_LINES 行，其余折叠为 omit 提示。
-  const firstChange = lines.findIndex((line) => line.type !== "same" && line.type !== "omit");
-  if (firstChange >= 0) {
-    const lastChange = lines.findLastIndex((line) => line.type !== "same" && line.type !== "omit");
-    const keepStart = Math.max(0, firstChange - CONTEXT_LINES);
-    const keepEnd = Math.min(lines.length, lastChange + CONTEXT_LINES + 1);
-    if (keepStart > 0 || keepEnd < lines.length) {
-      const clipped: DiffLine[] = [];
-      if (keepStart > 0) clipped.push({ type: "omit", text: tf("省略前 {n} 行未变更内容", { n: keepStart }) });
-      clipped.push(...lines.slice(keepStart, keepEnd));
-      if (keepEnd < lines.length) {
-        clipped.push({ type: "omit", text: tf("省略后 {n} 行未变更内容", { n: lines.length - keepEnd }) });
-      }
-      return { lines: clipped, truncated: true, degraded };
-    }
+  const addedCount = lines.filter(line => line.type === "add").length;
+  const removedCount = lines.filter(line => line.type === "remove").length;
+  const clipped: DiffLine[] = [];
+  for (let i = 0; i < lines.length;) {
+    if (lines[i].type !== "same") { clipped.push(lines[i++]); continue; }
+    let j = i + 1;
+    while (j < lines.length && lines[j].type === "same") j += 1;
+    const startKeep = i === 0 ? 0 : CONTEXT_LINES;
+    const endKeep = j === lines.length ? 0 : CONTEXT_LINES;
+    if (j - i > startKeep + endKeep + CONTEXT_LINES) {
+      clipped.push(...lines.slice(i, i + startKeep));
+      clipped.push({ type: "omit", text: tf("省略中间 {n} 行", { n: j - i - startKeep - endKeep }) });
+      clipped.push(...lines.slice(j - endKeep, j));
+      truncated = true;
+    } else for (let k = i; k < j; k++) clipped.push(lines[k]);
+    i = j;
   }
-  // 没有变更行但内容极长（理论上 prefix 覆盖全文件）：只保留首末各 CONTEXT_LINES 行。
-  if (lines.length > MAX_RENDER_LINES) {
-    const clipped = lines.slice(0, CONTEXT_LINES);
-    clipped.push({ type: "omit", text: tf("省略中间 {n} 行", { n: lines.length - CONTEXT_LINES * 2 }) });
-    clipped.push(...lines.slice(lines.length - CONTEXT_LINES));
-    return { lines: clipped, truncated: true, degraded };
+  // The hard cap applies even when all rows changed; counts remain exact for the computed diff.
+  if (clipped.length > MAX_RENDER_LINES) {
+    const keep = Math.floor((MAX_RENDER_LINES - 1) / 2);
+    return { lines: [...clipped.slice(0, keep), { type: "omit", text: tf("省略中间 {n} 行", { n: clipped.length - keep * 2 }) }, ...clipped.slice(-keep)], truncated: true, degraded, addedCount, removedCount };
   }
-  return { lines, truncated, degraded };
+  return { lines: clipped, truncated, degraded, addedCount, removedCount };
 }
 
 export function computeDiff(before: string, after: string): DiffLine[] {
@@ -212,8 +214,8 @@ export class DiffModal extends Modal {
 
     this.diff = computeDiffResult(this.before, this.after);
     const meta = contentEl.createDiv({ cls: "sd-diff-meta" });
-    const added = this.diff.lines.filter((line) => line.type === "add").length;
-    const removed = this.diff.lines.filter((line) => line.type === "remove").length;
+    const added = this.diff.addedCount;
+    const removed = this.diff.removedCount;
     meta.createSpan({ text: tf("+{n} 行", { n: added }) });
     meta.createSpan({ text: tf("-{n} 行", { n: removed }) });
     if (this.diff.degraded) {

@@ -2271,3 +2271,14 @@ test("Store.logDiagnostic：diagnosticsEnabled=false 时不记录、不占配额
   assert.equal(store.data.diagnostics.length, 1);
   assert.equal(store.data.diagnostics[0].message, "打开后应被记录");
 });
+
+
+test("2.0.1 large changed ranges are bounded while change counts stay complete", () => {
+  const old = Array.from({length: 5000}, (_, index) => "old" + index).join("\n");
+  const next = Array.from({length: 5000}, (_, index) => "new" + index).join("\n");
+  const result = computeDiffResult(old, next);
+  assert.ok(result.lines.length <= 2000);
+  assert.equal(result.addedCount, 5000);
+  assert.equal(result.removedCount, 5000);
+  assert.ok(result.truncated && result.degraded);
+});

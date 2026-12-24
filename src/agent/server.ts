@@ -36,6 +36,7 @@ function readIdempotencyKey(request: NodeHttpRequest, body: Record<string, unkno
 /** 127.0.0.1 上的轻量 HTTP API，供 MCP 桥接与本地脚本调用。 */
 export class AgentServer {
   private server: NodeHttpServer | null = null;
+  private activeReceipts = new Map<string, string>();
   get listeningPort(): number | null { return this.running?.port ?? null; }
 
   private running: { enabled: boolean; port: number; token: string } | null = null;
@@ -177,20 +178,33 @@ export class AgentServer {
     /** 本次请求的幂等 scope；为空表示不参与幂等（读请求或未带幂等键）。 */
     let idempotencyScope = "";
     const rawResponse = response;
+    let responseHeaders: Record<string, string> = {};
     response = {
-      writeHead: (status, headers) => {
-        statusCode = status;
-        rawResponse.writeHead(status, headers);
-      },
+      writeHead: (status, headers) => { statusCode = status; responseHeaders = headers; },
       end: (body) => {
-        if (failedCall && statusCode >= 400) this.plugin.store.dropToolCall(failedCall);
-        rawResponse.end(body);
-        // 只缓存成功结果：失败（含 4xx/5xx）不落幂等表，同 key 可重试。
-        if (idempotencyScope) {
-          const ok = statusCode >= 200 && statusCode < 300;
-          this.idempotency.settle(idempotencyScope, ok ? { status: statusCode, body: body ?? "" } : null);
-          idempotencyScope = "";
-        }
+        void (async () => {
+          if (failedCall && statusCode >= 400) this.plugin.store.dropToolCall(failedCall);
+          const scope = idempotencyScope;
+          try {
+            if (scope) {
+              await this.plugin.store.finishRequestReceipt?.(scope, statusCode, body ?? "", this.idempotency.nowMs + this.idempotency.retentionMs);
+            } else if (failedCall && statusCode >= 200 && statusCode < 300) {
+              await this.plugin.store.saveCritical?.();
+            }
+          } catch {
+            statusCode = 503;
+            body = JSON.stringify({ code: "AUDIT_UNAVAILABLE", error: "Write status could not be persisted; inspect target before retrying" });
+          } finally {
+            if (scope) {
+              const ok = statusCode >= 200 && statusCode < 300;
+              this.activeReceipts.delete(scope);
+              this.idempotency.settle(scope, ok ? { status: statusCode, body: body ?? "" } : null);
+              idempotencyScope = "";
+            }
+          }
+          rawResponse.writeHead(statusCode, responseHeaders);
+          rawResponse.end(body);
+        })().catch(error => logError(this.plugin.store, "Audit response failed", error));
       },
     };
     let url: URL;
@@ -273,20 +287,45 @@ export class AgentServer {
       // 必须在 logToolCall 之前判定，否则重放会多出一条审计行。
       const clientKey = isWrite ? readIdempotencyKey(request, body) : "";
       if (clientKey) {
-        idempotencyScope = idempotencyKey(tool, agent, { key: clientKey });
-        // claim 返回 null 表示本请求是首次执行；返回 Promise 表示已有同 key 请求在飞，等它落定。
-        // 落定为 null 说明首次请求失败未落盘：重新登记占位后照常执行，允许同 key 重试。
+        const scope = idempotencyKey(tool, agent, { key: clientKey });
+        const payload = { ...body };
+        delete payload.idempotencyKey;
+        const fingerprint = idempotencyKey(tool, agent, { payload, query: url.search });
+        let claimed = false;
         for (let attempt = 0; attempt < 3; attempt += 1) {
-          const existing = this.idempotency.claim(idempotencyScope);
-          if (!existing) break;
-          const first = await existing;
-          if (first) {
-            // 命中：直接回放首次响应，不重复落盘、不重复挂起（pendingId 随之复用）。
-            idempotencyScope = "";
-            this.raw(response, first.status, first.body);
+          const receipt = this.plugin.store.getRequestReceipt?.(scope, this.idempotency.nowMs);
+          const active = this.activeReceipts.get(scope);
+          if ((receipt && receipt.fingerprint !== fingerprint) || (active && active !== fingerprint)) {
+            this.json(response, 409, { code: "IDEMPOTENCY_CONFLICT", error: "Idempotency key was used with different request data" });
             return;
           }
+          if (receipt?.state === "completed" && !active) {
+            if (receipt.path && !api.isReadablePath(receipt.path)) { this.json(response, 403, { code: "FORBIDDEN" }); return; }
+            this.raw(response, receipt.status ?? 200, receipt.body ?? "");
+            return;
+          }
+          if (receipt && !active) {
+            this.json(response, 409, { code: "REQUEST_UNCERTAIN", error: "Previous request was interrupted; inspect target before a new request" });
+            return;
+          }
+          const existing = this.idempotency.claim(scope);
+          if (!existing) { claimed = true; break; }
+          const first = await existing;
+          if (first) { this.raw(response, first.status, first.body); return; }
         }
+        if (!claimed) { this.json(response, 409, { code: "REQUEST_IN_FLIGHT" }); return; }
+        idempotencyScope = scope;
+        this.activeReceipts.set(scope, fingerprint);
+        try {
+          await this.plugin.store.beginRequestReceipt?.({ scope, fingerprint, state: "applying", path: typeof body.path === "string" ? body.path : undefined, expiresAt: this.idempotency.nowMs + this.idempotency.retentionMs }, this.idempotency.nowMs);
+        } catch { throw new ApiError("AUDIT_UNAVAILABLE", "Cannot persist request; write cancelled", 503); }
+      }
+
+      if (isWrite && !clientKey) {
+        const scope = idempotencyKey(tool, agent, { nonce: Array.from(crypto.getRandomValues(new Uint8Array(16))) });
+        idempotencyScope = scope;
+        try { await this.plugin.store.beginRequestReceipt?.({ scope, fingerprint: scope, state: "applying", path: typeof body.path === "string" ? body.path : undefined, expiresAt: this.idempotency.nowMs + this.idempotency.retentionMs }, this.idempotency.nowMs); }
+        catch { throw new ApiError("AUDIT_UNAVAILABLE", "Cannot persist request; write cancelled", 503); }
       }
 
       const call = isWrite ? api.logToolCall(tool, agent, redactAuditPath(loggedPath)) : null;

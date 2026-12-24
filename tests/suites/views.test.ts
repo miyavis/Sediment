@@ -1791,7 +1791,7 @@ test("待审单条预览：超限记录必须把截断标注传给 DiffModal（�
   assert.deepEqual(truncationOf(modals[modals.length - 1]), { before: true, after: true });
 });
 
-test("同源批量预览：任一成员超限即按截断处理（合并文本由成员预览拼出）", () => {
+test("Truncated batch proposals require individual review", () => {
   const request = { kind: "write_note", args: { path: "notes/a.md", mode: "overwrite" } };
   const before = createdDiffModals().length;
   const root = fakeEl("div");
@@ -1802,10 +1802,11 @@ test("同源批量预览：任一成员超限即按截断处理（合并文本�
     ]) as never,
     root as never
   );
-  fakeButton(root, tf("批量预览并审批({n})", { n: 2 }))?.onclick?.();
+  assert.ok(!fakeButton(root, tf("批量预览并审批({n})", { n: 2 })), "Truncated batch must not expose a merged approval");
+  fakeButton(root, t("预览并审批"))?.onclick?.();
   const modals = createdDiffModals();
-  assert.equal(modals.length, before + 1, "点击批量预览应新建一个 DiffModal");
-  assert.deepEqual(truncationOf(modals[modals.length - 1]), { before: true, after: true });
+  assert.equal(modals.length, before + 1);
+  assert.ok(truncationOf(modals[modals.length - 1])?.before || truncationOf(modals[modals.length - 1])?.after);
 });
 
 test("时间线待审预览：只读弹窗也要标出截断，避免把不全的预览当成全文", () => {

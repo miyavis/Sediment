@@ -4,6 +4,7 @@ import {
   createEmptyDay,
   DEFAULT_DATA,
   type DayRecord,
+  type AgentRequestReceipt,
   type DiagnosticRecord,
   type FocusSessionRecord,
   type MemoRecord,
@@ -35,7 +36,7 @@ import { archiveFilePath, clampRetention, partitionByMonth, toJsonl } from "../f
 import { dateKey } from "../utils/dates";
 import { contentHash } from "../utils/hash";
 import { ensureFolder, normalizeFolder, vaultGetFullPath } from "../utils/vault";
-import { fileExists, realPath, renameFileSync } from "../utils/node";
+import { fileExists, realPath, renameFileSync, listDirectory, readTextFile } from "../utils/node";
 import { logError, logWarning } from "../utils/log-error";
 
 /** 诊断日志保留上限：超出后按分类保留底线淘汰最旧记录。诊断弹窗按此上限提示「还有更多」。 */
@@ -390,6 +391,92 @@ export class Store {
       previous = this.backupChain;
     }
     await previous;
+  }
+
+  /** Critical audit checkpoints must not acknowledge an unsuccessful write. */
+  async saveCritical(): Promise<void> {
+    this.cancelSaveTimer();
+    const next = this.saveChain.then(async () => {
+      await this.archiveChain;
+      if (this.persistenceBlocked || this.restoring) throw new Error("Audit persistence unavailable");
+      let error: unknown;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try { await this.plugin.saveData(this.data); return; }
+        catch (failure) { error = failure; if (attempt < 2) await delay(120 * 2 ** attempt); }
+      }
+      throw error;
+    });
+    this.saveChain = next.catch(() => {});
+    return next;
+  }
+
+  getRequestReceipt(scope: string, now: number): AgentRequestReceipt | undefined {
+    this.data.requestReceipts ??= [];
+    for (let i = this.data.requestReceipts.length - 1; i >= 0; i--) {
+      const record = this.data.requestReceipts[i];
+      if (record.state === "completed" && record.expiresAt <= now) this.data.requestReceipts.splice(i, 1);
+    }
+    return this.data.requestReceipts.find(r => r.scope === scope);
+  }
+
+  async beginRequestReceipt(receipt: AgentRequestReceipt, now: number): Promise<void> {
+    this.getRequestReceipt(receipt.scope, now);
+    const receipts = this.data.requestReceipts ??= [];
+    if (receipts.length >= 500) throw new Error("Audit request journal full; wait for completed receipts to expire");
+    receipts.push(receipt);
+    try { await this.saveCritical(); } catch (error) { receipt.state = "failed"; throw error; }
+  }
+
+  async finishRequestReceipt(scope: string, status: number, body: string, expiresAt: number): Promise<void> {
+    const receipts = this.data.requestReceipts ??= [];
+    const receipt = receipts.find(r => r.scope === scope);
+    if (!receipt) return;
+    if (status >= 400 && status < 500) receipts.splice(receipts.indexOf(receipt), 1);
+    else if (status >= 200 && status < 300) {
+      receipt.state = "completed"; receipt.status = status; receipt.body = this.redact(body); receipt.expiresAt = expiresAt;
+      try { const result = JSON.parse(body) as { path?: string; vaultPath?: string }; receipt.path ??= result?.path ?? result?.vaultPath; } catch { /* no path returned */ }
+      if (receipt.body.length > 65536) { receipt.status = 409; receipt.body = JSON.stringify({ code: "RESULT_NOT_RETAINED", error: "Request completed; response too large to retain" }); }
+    } else receipt.state = "failed";
+    try { await this.saveCritical(); } catch (error) {
+      if (!receipts.includes(receipt)) receipts.push(receipt);
+      receipt.state = "failed"; delete receipt.status; delete receipt.body; throw error;
+    }
+  }
+
+  /** Never replay a write left applying by an interrupted process. */
+  async recoverInterruptedWrites(): Promise<void> {
+    if (this.persistenceBlocked || this.restoring) return;
+    let changed = false;
+    for (const record of [...this.data.pendingWrites]) {
+      if (record.transactionState !== "applying") continue;
+      changed = true;
+      const file = this.plugin.app.vault.getAbstractFileByPath(record.path);
+      let currentHash: string | undefined;
+      try { if (file instanceof TFile) currentHash = contentHash(await this.plugin.app.vault.read(file)); } catch { /* uncertain */ }
+      const exact = ["write_note", "patch_note", "frontmatter"].includes(record.request.kind);
+      if (exact && record.expectedAfterHash && record.expectedAfterHash !== record.beforeHash && currentHash === record.expectedAfterHash) {
+        this.removePendingWrite(record.id);
+        this.releaseToolCall(record.id);
+        let snapshotId: string | undefined;
+        if (record.beforeHash) {
+          try {
+            const dir = vaultGetFullPath(this.plugin.app.vault, `${this.plugin.app.vault.configDir}/plugins/sediment/backups`);
+            if (dir) {
+              const suffix = "-tx-" + contentHash(record.id).slice(0, 16) + ".md";
+              snapshotId = listDirectory(dir).find(id => id.endsWith(suffix) && contentHash(readTextFile(dir + "/" + id, "utf8")) === record.beforeHash);
+            }
+          } catch { /* no verified snapshot */ }
+          if (snapshotId && !this.data.snapshots.some(snapshot => snapshot.id === snapshotId)) this.addSnapshot({ id: snapshotId, path: record.path, time: record.time, agent: record.agent, tool: record.tool, empty: record.beforeHash === contentHash("") });
+        }
+        this.recordWriteDecision({ ...record, afterHash: currentHash, snapshotId }, "approved", "recovered_after_restart");
+      } else {
+        record.transactionState = "failed"; record.stale = true; record.failureReason = "Interrupted approval; inspect the current note before submitting a new proposal";
+      }
+    }
+    for (const receipt of this.data.requestReceipts ?? []) {
+      if (receipt.state === "applying") { receipt.state = "failed"; changed = true; }
+    }
+    if (changed) await this.saveCritical();
   }
 
   async save(): Promise<void> {
@@ -953,12 +1040,17 @@ export class Store {
     let rebased = 0;
     for (const record of this.data.pendingWrites ?? []) {
       if (record.path !== path || record.stale || record.beforeHash !== oldBeforeHash) continue;
-      record.before = current;
+      record.beforeTruncated = current.length > 256 * 1024;
+      record.before = record.beforeTruncated ? current.slice(0, 256 * 1024) : current;
       record.beforeHash = newHash;
       // 重算预览：锚点仍在时 after = 当前内容 + 本条 patch；锚点丢了就保留旧预览（落盘也会失败）。
       if (recomputeAfter) {
         const next = recomputeAfter(current, record);
-        if (next !== null) record.after = next;
+        if (next !== null) {
+          record.expectedAfterHash = contentHash(next);
+          record.afterTruncated = record.request.kind !== "write_note" && next.length > 256 * 1024;
+          record.after = record.afterTruncated ? next.slice(0, 256 * 1024) : next;
+        } else { record.stale = true; }
       }
       rebased += 1;
     }
@@ -970,7 +1062,7 @@ export class Store {
    *  用于修复启动索引未就绪导致的误标；真正被删除/移动/改过内容的仍保持失效。 */
   async revalidatePendingStale(id: string): Promise<boolean> {
     const record = this.data.pendingWrites.find((item) => item.id === id);
-    if (!record?.stale) return false;
+    if (!record?.stale || record.transactionState === "failed" || record.transactionState === "applying") return false;
     const file = this.plugin.app.vault.getAbstractFileByPath(record.path);
     if (record.expectAbsent) {
       if (file instanceof TFile) return false;

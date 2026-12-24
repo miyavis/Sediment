@@ -1,5 +1,7 @@
 /** Agent 写入安全辅助：幂等键与审计脱敏。 */
 
+import { contentHash } from "../utils/hash";
+
 function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
@@ -10,18 +12,9 @@ function stableStringify(value: unknown): string {
     .join(",")}}`;
 }
 
-function hash(text: string): string {
-  let value = 2166136261;
-  for (let index = 0; index < text.length; index += 1) {
-    value ^= text.charCodeAt(index);
-    value = Math.imul(value, 16777619);
-  }
-  return (value >>> 0).toString(16);
-}
-
 /** 相同工具、相同调用者、相同参数得到同一个键，便于去重与幂等重试。 */
 export function idempotencyKey(tool: string, actor: string, payload: unknown): string {
-  return hash(`${tool}\u0000${actor}\u0000${stableStringify(payload)}`);
+  return contentHash(`${tool}\u0000${actor}\u0000${stableStringify(payload)}`);
 }
 
 /** 审计记录只保存路径，去掉查询串中的 token 等敏感参数。 */
@@ -47,6 +40,7 @@ export const IDEMPOTENCY_MAX_ENTRIES = 200;
 
 interface IdempotencyEntry {
   expiresAt: number;
+  settled: boolean;
   promise: Promise<IdempotencyRecord | null>;
   resolve: (record: IdempotencyRecord | null) => void;
 }
@@ -73,6 +67,9 @@ export class IdempotencyStore {
    * 登记一次请求占位：已存在同 scope 的条目（仍在执行或已完成）时返回其结果 Promise，
    * 否则登记占位并返回 null，由调用方执行后用 settle 落定。
    */
+  get nowMs(): number { return this.now(); }
+  get retentionMs(): number { return this.ttlMs; }
+
   claim(scope: string): Promise<IdempotencyRecord | null> | null {
     this.purge();
     const existing = this.entries.get(scope);
@@ -85,7 +82,7 @@ export class IdempotencyStore {
     const promise = new Promise<IdempotencyRecord | null>((done) => {
       resolve = done;
     });
-    this.entries.set(scope, { expiresAt: this.now() + this.ttlMs, promise, resolve });
+    this.entries.set(scope, { expiresAt: this.now() + this.ttlMs, settled: false, promise, resolve });
     this.trim();
     return null;
   }
@@ -94,22 +91,27 @@ export class IdempotencyStore {
   settle(scope: string, record: IdempotencyRecord | null): void {
     const entry = this.entries.get(scope);
     if (!entry) return;
+    if (entry.settled) return;
+    entry.settled = true;
+    entry.expiresAt = this.now() + this.ttlMs;
     if (record === null) this.entries.delete(scope);
     entry.resolve(record);
+    this.trim();
   }
 
   private purge(): void {
     const now = this.now();
     for (const [scope, entry] of this.entries) {
-      if (entry.expiresAt <= now) this.entries.delete(scope);
+      if (entry.settled && entry.expiresAt <= now) this.entries.delete(scope);
     }
   }
 
   private trim(): void {
     while (this.entries.size > this.maxEntries) {
-      const oldest = this.entries.keys().next();
-      if (oldest.done) break;
-      this.entries.delete(oldest.value);
+      // Never evict unresolved claims: waiters still need their result.
+      const oldest = Array.from(this.entries).find(([, entry]) => entry.settled);
+      if (!oldest) break;
+      this.entries.delete(oldest[0]);
     }
   }
 }

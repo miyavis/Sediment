@@ -5,6 +5,7 @@ import {
   createEmptyDay,
   DEFAULT_SETTINGS,
   type AgentUsageMap,
+  type AgentRequestReceipt,
   type DayRecord,
   type DiagnosticRecord,
   type FolderMigrationRecord,
@@ -137,7 +138,7 @@ export function trimDiagnostics(records: DiagnosticRecord[], cap = DIAGNOSTICS_C
 /** 字段存在但类型/形状异常视为结构损坏；缺失或 null 走默认值补齐，不算损坏。 */
 export function corruptFields(loaded: Partial<SedimentData>): string[] {
   const recordKeys = ["days", "reviewedChanges", "editSessions", "settings", "pomodoro"] as const;
-  const arrayKeys = ["memos", "workLogs", "toolCalls", "snapshots", "diagnostics", "focusSessions", "pendingWrites", "writeDecisions"] as const;
+  const arrayKeys = ["memos", "workLogs", "toolCalls", "snapshots", "diagnostics", "focusSessions", "pendingWrites", "writeDecisions", "requestReceipts"] as const;
   const corrupt: string[] = [];
   for (const key of recordKeys) {
     const value = loaded[key];
@@ -207,6 +208,9 @@ export function sanitizeLoadedData(loaded: Partial<SedimentData>): SedimentData 
         : {},
     // 旧版 data.json 没有该字段时默认空数组，保证升级兼容。
     pendingWrites: sanitizePendingWrites(loaded.pendingWrites),
+    requestReceipts: onlyValid(loaded.requestReceipts, (item): item is AgentRequestReceipt => isRecord(item) &&
+      typeof item.scope === "string" && typeof item.fingerprint === "string" && typeof item.expiresAt === "number" &&
+      (item.state === "applying" || item.state === "failed" || (item.state === "completed" && typeof item.status === "number" && typeof item.body === "string"))),
     writeDecisions: onlyValid(loaded.writeDecisions, validWriteDecision),
     diagnostics: trimDiagnostics(onlyValid(loaded.diagnostics, validDiagnostic)),
     editSessions: loaded.editSessions && typeof loaded.editSessions === "object" && !Array.isArray(loaded.editSessions)

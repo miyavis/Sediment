@@ -26,6 +26,8 @@ export interface TaskReadOptions {
   accessible?: (path: string) => boolean;
   /** 注入"今天"口径，供 snapshot 与门禁校验使用同一时刻 */
   date?: Date;
+  path?: string;
+  beforeWrite?: (current: string | null, next: string) => void;
 }
 
 const CHECKBOX = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
@@ -305,14 +307,14 @@ export class TaskManager {
 
   /** 把一条待办委派成 Agent 任务（写入当天日记的速记段落）。
    *  date 为挂起时固化的日期键（YYYY-MM-DD）：跨零点采纳仍写回挂起那天的日记。 */
-  async delegate(path: string, line: number, date?: string): Promise<string> {
+  async delegate(path: string, line: number, date?: string, options?: { path?: string; beforeWrite?: (current: string | null, next: string) => void }): Promise<string> {
     const tasks = await this.list("all");
     const task = tasks.find((item) => item.path === path && item.line === line);
     if (!task) throw new Error(`找不到待办：${path}:${line}`);
     const memo = await this.plugin.memos.add(task.text, ["to-agent"], {
       path: task.path,
       line: task.line,
-    }, date ? { date } : undefined);
+    }, date || options ? { date, ...options } : undefined);
     if (!memo) throw new Error("创建 Agent 任务失败");
     return memo.id;
   }
@@ -327,15 +329,11 @@ export class TaskManager {
     const folder = normalizeFolder(settings.dailyNoteFolder);
     const date = opts.date ?? new Date();
     const today = dateKey(date);
-    const path = dailyNotePath(settings, date);
+    const path = opts.path ?? dailyNotePath(settings, date);
     await ensureFolder(this.plugin.app.vault, folder);
     // dailyNoteFormat 可能含 `/`，父目录不止 dailyNoteFolder 一层。
     await ensureParentFolder(this.plugin.app.vault, path);
     const existing = this.plugin.app.vault.getAbstractFileByPath(path);
-    const file =
-      existing instanceof TFile
-        ? existing
-        : await this.plugin.app.vault.create(path, `# ${today}\n\n`);
     const grouped = new Map<string, string[]>();
     for (const task of overdue) {
       const group = grouped.get(task.date) ?? [];
@@ -346,7 +344,11 @@ export class TaskManager {
     for (const [date, items] of grouped) {
       lines.push(`### ${date}`, ...items, "");
     }
-    await this.plugin.app.vault.process(file, (data) => `${data.trimEnd()}\n\n${lines.join("\n")}`);
+    const render = (data: string) => `${data.trimEnd()}\n\n${lines.join("\n")}`;
+    if (existing instanceof TFile) await this.plugin.app.vault.process(existing, data => {
+      const next = render(data); opts.beforeWrite?.(data, next); return next;
+    });
+    else { const next = render(`# ${today}\n\n`); opts.beforeWrite?.(null, next); await this.plugin.app.vault.create(path, next); }
     return overdue.length;
   }
 }

@@ -33,8 +33,7 @@ export const noteQueryMethods: NoteQueryMethods = {
       .filter(
         (file) =>
           (!prefix || file.path.toLowerCase().startsWith(`${prefix}/`)) &&
-          this.isAllowedByMode(file.path) &&
-          !this.hasDeniedTag(file)
+          this.isReadablePath(file.path)
       )
       .slice(0, Math.max(1, Math.min(limit, 500)))
       .map((file) => ({ path: file.path, title: file.basename, folder: file.parent?.path ?? "/" }));
@@ -45,26 +44,26 @@ export const noteQueryMethods: NoteQueryMethods = {
     const needle = String(query ?? "").trim().toLowerCase();
     if (!needle) return [];
     const results: SearchResult[] = [];
-    for (const file of this.vault.getMarkdownFiles()) {
-      if (results.length >= Math.max(1, Math.min(limit, 100))) break;
-      if (!this.isAllowedByMode(file.path) || this.hasDeniedTag(file)) continue;
-      const text = await this.vault.cachedRead(file);
-      const position = text.toLowerCase().indexOf(needle);
-      if (position < 0) continue;
-      const start = Math.max(0, position - 60);
-      const end = Math.min(text.length, position + needle.length + 160);
-      results.push({
-        path: file.path,
-        title: file.basename,
-        snippet: text.slice(start, end).replace(/\s+/g, " ").trim(),
-        matchType: "exact",
-        matchSource: "body",
-        kind: "note",
-      });
+    const cap = Math.max(1, Math.min(limit, 100));
+    const files = this.vault.getMarkdownFiles().filter(file => this.isReadablePath(file.path, file));
+    // Bounded parallel reads preserve the existing vault order without loading an entire vault at once.
+    for (let offset = 0; offset < files.length && results.length < cap; offset += 8) {
+      const batch = files.slice(offset, offset + 8);
+      const texts = await Promise.all(batch.map(file => this.vault.cachedRead(file).catch(() => null)));
+      for (let index = 0; index < batch.length && results.length < cap; index += 1) {
+        const file = batch[index];
+        const text = texts[index];
+        if (text === null || !this.isReadablePath(file.path, file)) continue;
+        const position = text.toLowerCase().indexOf(needle);
+        if (position < 0) continue;
+        const start = Math.max(0, position - 60);
+        const end = Math.min(text.length, position + needle.length + 160);
+        results.push({ path: file.path, title: file.basename, snippet: text.slice(start, end).replace(/\s+/g, " ").trim(), matchType: "exact", matchSource: "body", kind: "note" });
+      }
     }
 
-    const cap = Math.max(1, Math.min(limit, 100));
     for (const memo of this.plugin.store.data.memos) {
+      if (!this.isReadableMemo(memo)) continue;
       if (results.length >= cap) break;
       if (!memo.text.toLowerCase().includes(needle)) continue;
       results.push({
@@ -77,6 +76,7 @@ export const noteQueryMethods: NoteQueryMethods = {
       });
     }
     for (const log of this.plugin.store.data.workLogs) {
+      if (!this.isReadableWorkLog(log)) continue;
       if (results.length >= cap) break;
       const haystack = `${log.task} ${log.summary} ${log.learnings ?? ""}`.toLowerCase();
       if (!haystack.includes(needle)) continue;
@@ -89,9 +89,10 @@ export const noteQueryMethods: NoteQueryMethods = {
         kind: "worklog",
       });
     }
-    for (const file of this.vault.getMarkdownFiles()) {
+    const seen = new Set(results.map(result => result.path));
+    for (const file of files) {
       if (results.length >= cap) break;
-      if (!this.isAllowedByMode(file.path) || this.hasDeniedTag(file)) continue;
+      if (seen.has(file.path) || !this.isReadablePath(file.path, file)) continue;
       const cache = this.plugin.app.metadataCache.getFileCache(file);
       if (cache?.frontmatter?.sediment_status !== "draft") continue;
       if (!file.basename.toLowerCase().includes(needle)) continue;
@@ -146,9 +147,7 @@ export const noteQueryMethods: NoteQueryMethods = {
     }
     const resolved = this.plugin.app.metadataCache.resolvedLinks ?? {};
     const allowed = (target: string): boolean => {
-      if (this.isDeniedPath(target) || target === safe || !this.isAllowedByMode(target)) return false;
-      const neighbor = this.vault.getAbstractFileByPath(target);
-      return !(neighbor instanceof TFile && this.hasDeniedTag(neighbor));
+      return target !== safe && this.isReadablePath(target);
     };
     const outgoing = include.includes("outgoing") ? Object.keys(resolved[safe] ?? {}).filter(allowed) : [];
     const backlinks = include.includes("backlinks")

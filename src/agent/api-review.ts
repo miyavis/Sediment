@@ -19,6 +19,7 @@ const TRUNCATION_NOTE = "\n…（预览已截断）";
 export interface PendingStatusItem {
   id: string;
   status: "pending" | "approved" | "rejected" | "stale";
+  transactionState?: "pending" | "applying" | "applied" | "failed" | "rejected";
   path: string;
   tool: string;
   agent: string;
@@ -36,7 +37,7 @@ export interface ReviewMethods {
   assertPendingUnchanged(record: PendingWriteRecord): Promise<void>;
   approvePendingWrite(id: string): Promise<{ path: string }>;
   approvePendingBatch(ids: string[]): Promise<{ approved: string[]; failed: Array<{ id: string; error: string }> }>;
-  rejectPendingWrite(id: string): { ok: true; path: string };
+  rejectPendingWrite(id: string, notify?: boolean): { ok: true; path: string };
   importBridgeProposal(proposal: BridgeProposal): Promise<{ pendingId: string; path: string }>;
   replayPending(request: PendingWriteRecord["request"], agent?: string, after?: string, checkBase?: WriteMeta["checkBase"], pendingId?: string): Promise<void>;
 }
@@ -91,6 +92,8 @@ export const reviewMethods: ReviewMethods = {
       ...(meta.rationale ? { rationale: meta.rationale.slice(0, 500) } : {}),
       path,
       request: { kind, args: storedArgs },
+      transactionState: "pending",
+      ...(["write_note", "patch_note", "frontmatter", "knowledge"].includes(kind) ? { expectedAfterHash: contentHash(after) } : {}),
       before: previewBefore,
       ...(beforeHash ? { beforeHash } : {}),
       ...(beforeTruncated ? { beforeTruncated: true } : {}),
@@ -139,6 +142,8 @@ export const reviewMethods: ReviewMethods = {
     const fromPending = (record: PendingWriteRecord): PendingStatusItem => ({
       id: record.id,
       status: record.stale ? "stale" : "pending",
+      transactionState: record.transactionState ?? "pending",
+      ...(record.failureReason ? { reason: record.failureReason } : {}),
       path: record.path,
       tool: record.tool,
       agent: record.agent,
@@ -147,6 +152,7 @@ export const reviewMethods: ReviewMethods = {
     const fromDecision = (record: (typeof decisions)[number]): PendingStatusItem => ({
       id: record.pendingId,
       status: record.decision,
+      transactionState: record.decision === "approved" ? "applied" : record.decision === "rejected" ? "rejected" : "failed",
       path: record.path,
       tool: record.tool,
       agent: record.agent,
@@ -213,7 +219,12 @@ export const reviewMethods: ReviewMethods = {
       }
       return;
     }
-    if (!record.expectAbsent && record.beforeHash === undefined) return;
+    if (!record.expectAbsent && record.beforeHash === undefined) {
+      if (!(file instanceof TFile) || record.beforeTruncated || await this.vault.read(file) !== record.before) {
+        throw new ApiError("CONTENT_CHANGED", "Legacy approval baseline cannot be verified", 409);
+      }
+      record.beforeHash = contentHash(record.before);
+    }
     if (!(file instanceof TFile)) {
       throw new ApiError(
         "STALE_PENDING",
@@ -255,6 +266,12 @@ export const reviewMethods: ReviewMethods = {
         );
       }
       await this.assertPendingUnchanged(record);
+      if (record.transactionState === "failed" || record.transactionState === "applying") throw new ApiError("STALE_PENDING", "Interrupted transaction requires review", 409);
+      record.transactionState = "applying";
+      try { await this.plugin.store.saveCritical(); } catch {
+        record.transactionState = "pending";
+        throw new ApiError("AUDIT_UNAVAILABLE", "Cannot persist approval; write cancelled", 503);
+      }
       const appliedHash = record.beforeHash;
       // 采纳落盘会触发 vault modify；先豁免同 path 同源的其他待审项，
       // 否则它们会在 rebase 之前被误标 stale，导致「全部采纳」后留下幽灵失效项。
@@ -272,7 +289,7 @@ export const reviewMethods: ReviewMethods = {
           if (next !== undefined) {
             const exact = ["write_note", "patch_note", "frontmatter", "knowledge"].includes(record.request.kind)
               || (record.request.kind === "worklog" && record.request.args.logTime);
-            if (exact && !record.afterTruncated && next !== record.after) {
+            if (exact && (record.expectedAfterHash ? contentHash(next) !== record.expectedAfterHash : !record.afterTruncated && next !== record.after)) {
               throw new ApiError("CONTENT_CHANGED", t("预览已变化，请重新打开"), 409);
             }
             committedHash = contentHash(next);
@@ -283,6 +300,12 @@ export const reviewMethods: ReviewMethods = {
         }, record.id);
       } catch (error) {
         replayFailed = true;
+        // A failed operation is retryable only while the original target is unchanged.
+        try {
+          await this.assertPendingUnchanged(record);
+          record.transactionState = "pending";
+        } catch { record.transactionState = "failed"; record.stale = true; record.failureReason = "Write interrupted; inspect target before resubmitting"; }
+        await this.plugin.store.saveCritical();
         throw error;
       } finally {
         // 只有采纳成功才豁免到底（rebase 完成后清）；失败时立即撤销豁免。
@@ -357,6 +380,7 @@ export const reviewMethods: ReviewMethods = {
           record.source === "bridge" ? "user_approved" : undefined
         );
       }
+      await this.plugin.store.saveCritical();
       if (record.source === "bridge") {
         this.bridgeSink?.notifyDecision(record, "approved", "user_approved");
       }
@@ -380,7 +404,7 @@ export const reviewMethods: ReviewMethods = {
     // 单条失败不会中断整批，失败项写入 failed 列表供用户逐条处理。
     const approved: string[] = [];
     const failed: Array<{ id: string; error: string }> = [];
-    for (const id of ids) {
+    for (const id of new Set(ids)) {
       try {
         await reviewMethods.approvePendingWrite.call(this, id);
         approved.push(id);
@@ -397,7 +421,7 @@ export const reviewMethods: ReviewMethods = {
    * 驳回：丢弃挂起请求（不落盘），并记一条 rejected 决定到审计时间线。
    * 决定记录按 writeDecisions 封顶（500 条）滚动保留，不是无限增长。
    */
-  rejectPendingWrite(this: AgentApi, id: string): { ok: true; path: string } {
+  rejectPendingWrite(this: AgentApi, id: string, notify = true): { ok: true; path: string } {
     // 采纳正在 replay 落盘时不能驳回：否则记录被移除但采纳仍会写入，
     // 时间线同时出现 rejected 决定与实际落盘内容。
     if (this.approving.has(id)) {
@@ -408,7 +432,7 @@ export const reviewMethods: ReviewMethods = {
     this.settlePendingCall(removed, false);
     const reason = removed.stale ? "stale" : "user_rejected";
     this.plugin.store.recordWriteDecision?.(removed, removed.stale ? "stale" : "rejected", reason);
-    if (removed.source === "bridge") {
+    if (notify && removed.source === "bridge") {
       this.bridgeSink?.notifyDecision(removed, "rejected", reason);
     }
     const message = tf("待审写入已驳回并丢弃：{path}", { path: removed.path });
@@ -453,6 +477,11 @@ export const reviewMethods: ReviewMethods = {
     }
     if (!result?.pending || !result.pendingId) {
       throw new ApiError("INVALID_PROPOSAL", tf("文件桥提案未挂起：{id}", { id: proposal.id }), 400);
+    }
+    try { await this.plugin.store.saveCritical(); } catch {
+      const pending = this.getPendingWrite(result.pendingId);
+      if (pending) { pending.transactionState = "failed"; pending.stale = true; pending.failureReason = "Proposal could not be persisted"; }
+      throw new ApiError("AUDIT_UNAVAILABLE", "Cannot persist file bridge proposal", 503);
     }
     return { pendingId: result.pendingId, path: result.path };
   },

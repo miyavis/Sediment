@@ -55,7 +55,7 @@ export const queryMethods: QueryMethods = {
     // 连续天数与看板/战报共用同一实现（features/streak）：这里不再自己往回减 24 小时，
     // 否则夏令时回拨日会把同一天重复计入。
     const streak = currentActiveStreak((key) => store.getDay(key));
-    const todayMemos = store.data.memos.filter((memo) => memo.date === date);
+    const todayMemos = store.data.memos.filter((memo) => memo.date === date && this.isReadableMemo(memo));
     return {
       date,
       contribution: day.contribution,
@@ -65,7 +65,7 @@ export const queryMethods: QueryMethods = {
       wordsAdded: day.wordsAdded,
       tasksCompleted: day.tasksCompleted,
       memos: todayMemos.length,
-      backlog: store.data.memos.filter((memo) => !memo.converted && !memo.archived).length,
+      backlog: store.data.memos.filter((memo) => !memo.converted && !memo.archived && this.isReadableMemo(memo)).length,
       focusMinutes: day.focusMinutes,
       focusSource: day.focusMinutes > 0 ? "measured" : "none",
     };
@@ -82,7 +82,7 @@ export const queryMethods: QueryMethods = {
       file = (leaf?.view as { file?: TFile | null } | undefined)?.file ?? null;
     }
     const editor = workspace.activeEditor?.editor;
-    if (!file || this.isDeniedPath(file.path) || !this.isAllowedByMode(file.path) || this.hasDeniedTag(file)) {
+    if (!file || !this.isReadablePath(file.path, file)) {
       return { file: null, selection: "", cursorLine: 0, cursorParagraph: "" };
     }
     const selection = editor?.getSelection() ?? "";
@@ -146,7 +146,7 @@ export const queryMethods: QueryMethods = {
     const counts: Record<string, number> = {};
     const base = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
     for (const file of this.vault.getMarkdownFiles()) {
-      if (!base || !file.path.startsWith(`${base}/`)) continue;
+      if (!base || !file.path.startsWith(`${base}/`) || !this.isReadablePath(file.path)) continue;
       // 分类 = 知识目录下的第一层子目录；knowledgeFolder 可能本身是多级路径，不能取 parts[1]。
       const relative = file.path.slice(base.length + 1);
       const slash = relative.indexOf("/");
@@ -178,14 +178,14 @@ export const queryMethods: QueryMethods = {
       // 速记可能带来源/产出笔记路径：任一路径越权即整条过滤，不泄露路径与正文。
       .filter(
         (memo) =>
-          this.isReadablePath(memo.sourcePath ?? "") && this.isReadablePath(memo.resultPath ?? "")
+          this.isReadableMemo(memo)
       )
       .slice(0, Math.max(1, Math.min(limit, 200)));
   },
 
   getBacklog(this: AgentApi) {
     this.assertOperation("read");
-    return { count: this.plugin.store.data.memos.filter((memo) => !memo.converted && !memo.archived).length };
+    return { count: this.plugin.store.data.memos.filter((memo) => !memo.converted && !memo.archived && this.isReadableMemo(memo)).length };
   },
 
   listWorkLogs(this: AgentApi, days = 7): WorkLogRecord[] {
@@ -195,7 +195,7 @@ export const queryMethods: QueryMethods = {
     return this.plugin.store.data.workLogs
       .filter((log) => log.date >= since)
       // 涉及越权文件的工作日志整条过滤：日志正文与文件清单都不得外泄。
-      .filter((log) => (log.files ?? []).every((file) => this.isReadablePath(file)));
+      .filter((log) => this.isReadableWorkLog(log));
   },
 
   getDailyContext(this: AgentApi, days = 7): DailyContext {
@@ -209,20 +209,20 @@ export const queryMethods: QueryMethods = {
       notes: this.listNotes("", 10),
       agentTasks: this.plugin.store.data.memos.filter(
         (memo) =>
-          memo.tags.includes("to-agent") &&
+          this.isReadableMemo(memo) && memo.tags.includes("to-agent") &&
           !memo.converted &&
           !memo.archived &&
           this.isReadablePath(memo.sourcePath ?? "") &&
           this.isReadablePath(memo.resultPath ?? "")
       ),
-      pendingWrites: (this.plugin.store.data.pendingWrites ?? []).length,
+      pendingWrites: (this.plugin.store.data.pendingWrites ?? []).filter(record => this.isReadablePath(record.path)).length,
     };
   },
 
   generateWeeklyReview(this: AgentApi, date?: string) {
     this.assertOperation("read");
     const anchor = date ? parseKey(date) : new Date();
-    return { date: dateKey(anchor), markdown: buildWeeklyReview(this.plugin.store, anchor) };
+    return { date: dateKey(anchor), markdown: buildWeeklyReview(this.plugin.store, anchor, path => this.isReadablePath(path)) };
   },
 
   getAgentChanges(this: AgentApi, limit = 20) {
