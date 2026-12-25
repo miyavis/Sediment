@@ -12,6 +12,8 @@
 - 中断的任务转换保留待核查证据，不自动重跑；损坏记录阻止覆盖并保留恢复副本。外部运行时检查点留在执行器，插件不嵌入 Python SDK。
 - 审计历史保留 1000 条普通事件和一条人工终态事件，用尽配额仍可取消或验收任务，不删旧记录。
 
+- main 推送后，新版本通过完整回归与发布验签，再自动创建数字标签和 Release；已发布版本跳过，保留手动标签恢复。
+
 已验证：490 项单元测试、15 项 MCP 工具烟测，以及完整构建、类型检查和 Lint。真实 Obsidian 桌面及外部模型恢复尚未验证。
 
 ### English
@@ -21,6 +23,8 @@
 - MCP tasks support status, mine, submit and checkpoint. Task-bound writes and approvals cannot replay after revision changes. The legacy complete_agent action now submits for acceptance and requires task protocol fields.
 - Interrupted transitions remain inspectable rather than silently replaying. Corrupt ledgers block overwrites and preserve a recovery copy; external checkpoints stay with the worker, without embedding the Python SDK.
 - Retain 1000 ordinary task events plus one reserved owner terminal event without pruning the existing audit trail.
+
+- Pushing main now publishes a newer finalized version after regression and attestation checks, creating the numeric tag automatically; existing releases are skipped and manual tag recovery remains supported.
 
 Verified: 490 unit tests, 15 MCP tool smoke checks, full build, type checking and lint. Real Obsidian desktop and external model recovery are not yet verified.
 

@@ -180,3 +180,5 @@ See the [Agent task protocol](docs/AGENT_TASK_PROTOCOL.md) for revision/lease fe
 See [CHANGELOG.md](./CHANGELOG.md). Release notes are on the [Releases](https://github.com/miyavis/Sediment/releases) page.
 
 MIT © miyavis &lt;miyavis521@gmail.com&gt;
+
+Release automation: finalize the numeric version in CHANGELOG and package/manifest, run the checks, then push `main`. The release workflow verifies and attests artifacts before creating a new tag and publishing the release. A previously tagged version is skipped; use the manual release workflow with its existing numeric tag to recover a missing release.

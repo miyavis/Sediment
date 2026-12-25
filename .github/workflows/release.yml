@@ -2,16 +2,23 @@ name: Build release assets
 
 on:
   push:
+    branches: [main]
     tags:
       # 社区目录要求 Release 标签与 manifest 版本完全一致（纯数字，不能带 v）。
       - "[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing numeric tag to publish if its Release is missing
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-# 同一 tag 的发布不并发：避免两个运行同时写 Release 资产。
+# 全仓库只有一个发布流程；main 在发布前再次核验远端 HEAD 与版本标签。
 concurrency:
-  group: release-${{ github.ref }}
+  group: sediment-version-release
   cancel-in-progress: false
 
 jobs:
@@ -27,39 +34,64 @@ jobs:
       # 第三方 Action 一律锁定到 commit SHA（注释保留可读版本），避免上游 tag 被改写。
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
 
+      - name: Load planner from the triggering workflow commit
+        env:
+          PLANNER_REF: ${{ github.sha }}
+        run: git show "$PLANNER_REF:scripts/release-plan.mjs" > "$RUNNER_TEMP/sediment-release-plan.mjs"
+
+      - name: Select release version
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/sediment-release-plan.mjs" plan
+
       - name: Install dependencies
+        if: steps.plan.outputs.publish == 'true'
         run: npm ci --registry=https://registry.npmjs.org
 
       - name: Prepare release version
+        if: steps.plan.outputs.publish == 'true'
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ steps.plan.outputs.version }}
         run: node scripts/release-prepare.mjs "$TAG_NAME"
 
       - name: Build plugin
+        if: steps.plan.outputs.publish == 'true'
         run: npm run build
 
       # 发布前跑与本地一致的静态检查，避免只跑单测漏掉 lint/类型问题。
       - name: Lint and typecheck
+        if: steps.plan.outputs.publish == 'true'
         run: |
           npm run lint:eslint
           npm run lint:stylelint
           npm run test:typecheck
 
       - name: Run regression tests
+        if: steps.plan.outputs.publish == 'true'
         run: npm test
 
       - name: Verify release versions and files
+        if: steps.plan.outputs.publish == 'true'
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ steps.plan.outputs.version }}
         run: node scripts/verify-release.mjs "$TAG_NAME"
 
       - name: Attest release assets
+        if: steps.plan.outputs.publish == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
@@ -68,16 +100,29 @@ jobs:
             styles.css
 
       - name: Generate release notes from CHANGELOG.md
+        if: steps.plan.outputs.publish == 'true'
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ steps.plan.outputs.version }}
         run: node scripts/latest-changelog.mjs "$TAG_NAME" > RELEASE_NOTES.md
 
+      - name: Recheck and create version tag
+        if: steps.plan.outputs.publish == 'true'
+        id: finalize
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          EXPECTED_VERSION: ${{ steps.plan.outputs.version }}
+          EXPECTED_ACTION: ${{ steps.plan.outputs.action }}
+          GH_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/sediment-release-plan.mjs" finalize
+
       - name: Publish release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          name: ${{ github.ref_name }}
-          body_path: RELEASE_NOTES.md
-          files: |
-            main.js
-            manifest.json
-            styles.css
+        if: steps.finalize.outputs.publish == 'true'
+        env:
+          TAG_NAME: ${{ steps.finalize.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        # create (not edit) refuses an already existing release, even if a human
+        # published it between final verification and this step.
+        run: gh release create "$TAG_NAME" --verify-tag --title "$TAG_NAME" --notes-file RELEASE_NOTES.md main.js manifest.json styles.css

@@ -201,3 +201,5 @@ mcp-server/          MCP stdio 桥接
 见 [CHANGELOG.md](./CHANGELOG.md)。发布说明见 [Releases](https://github.com/miyavis/Sediment/releases)。
 
 MIT © miyavis &lt;miyavis521@gmail.com&gt;
+
+自动发布：定稿 CHANGELOG 的数字版本并同步 package/manifest，检查通过后推送 `main`。发布流程在验证、验签后自动创建新版本标签和 Release；已有版本跳过，缺失的旧标签 Release 可通过手动工作流恢复。
