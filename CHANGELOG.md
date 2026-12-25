@@ -2,6 +2,26 @@
 
 [English release notes](#english) · [中文说明](README.zh-CN.md) · [English guide](README.md)
 
+## [2.0.4] - 2026-12-25
+
+### 中文
+
+- 锁定插件目录内快照和桥接路径，拒绝符号链接、硬链接、非普通文件和非法文件名；新快照使用排他创建、内容路径摘要命名，仅清理已登记快照，保留孤立和用户文件。
+- 快照恢复和中断事务恢复优先通过 Vault Adapter 读入；保留 `vault.process` 同步回调内的回滚快照，不牺牲原子写入可靠性。无法使用官方改名能力时保留损坏的 data.json，不改用任意原生路径。
+- MCP 客户端路径严格匹配受支持清单，避免空 APPDATA 导致根目录探测；配置与备份原子写入并拒绝链接。卸载不再递归删除桥接目录。
+- 文件系统权限仍由操作系统控制；原生 FS 扫描提示可能保留。剪贴板和库枚举用途不变。
+
+已验证：498 项单元测试、15 项 MCP 烟测、8 项发布测试，构建、类型检查及 Lint 全通过。真实 Obsidian 桌面和 Windows 链接场景仍需实机验收。
+
+### English
+
+- Scope native snapshots and bridge paths to the vault plugin directory; reject links and non-regular files, use exclusive snapshot creation, and prune only indexed snapshots.
+- Prefer the Vault adapter for asynchronous recovery, while retaining synchronous rollback inside `vault.process`; do not rename corrupted data through an arbitrary native fallback.
+- Match external client config to the supported allowlist, avoid empty environment-root probes, atomically write config and backups, and remove only the bridge file and an empty directory.
+- These are code-level access checks, not an OS sandbox; native FS scanning warnings may remain.
+
+Verified: 498 unit tests, 15 MCP smoke checks, 8 release tests, build, types and lint. Real desktop Obsidian and Windows link behavior are not yet verified.
+
 ## [2.0.3] - 2026-12-25
 
 ### 中文

@@ -4,10 +4,10 @@ import { normalizePath, TFile } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import type { PomodoroState } from "../features/pomodoro";
 import type { DayRecord, MemoRecord, PendingWriteRecord, ToolCallRecord, WorkLogRecord } from "../types";
-import { vaultGetFullPath } from "../utils/vault";
 import { logError } from "../utils/log-error";
 import { contentHash } from "../utils/hash";
-import { ensureDirectory, fileExists, listDirectory, removeFile, realPath, writeTextFile } from "../utils/node";
+import { fileExists, listDirectory, removeFile, realPath, writeNewTextFile } from "../utils/node";
+import { ordinaryFileInfo, ownedVaultPath, safeSnapshotName } from "../utils/filesystem-scope";
 import { tf } from "../i18n";
 import {
   inferCategory,
@@ -285,38 +285,30 @@ export class AgentApi {
   backupNote(path: string, content: string, meta?: WriteMeta, preserveId?: string): string {
     if (!this.plugin.store.settings.enableAuditSnapshot) return "";
     try {
-      const directory = vaultGetFullPath(
-        this.plugin.app.vault,
-        `${this.plugin.app.vault.configDir}/plugins/sediment/backups`
-      );
-      if (!directory) throw new Error("Snapshot directory is unavailable");
-      ensureDirectory(directory, { recursive: true });
-      // 随机后缀避免同一毫秒内 a/b.md 与 a_b.md 的扁平化文件名相撞。
+      const vault = this.plugin.app.vault;
+      const directory = ownedVaultPath(vault, "backups", undefined, true);
+      // ID 由时间、随机值和摘要组成，避免路径别名、Windows ADS 及文件名碰撞。
       const random = Math.random().toString(36).slice(2, 8);
-      const id = meta?.id ? `${Date.now()}-${random}-${contentHash(path).slice(0, 12)}-tx-${contentHash(meta.id).slice(0, 16)}.md` : `${Date.now()}-${random}-${path.replace(/[\\/]/g, "_")}`;
-      writeTextFile(`${directory}/${id}`, content, "utf8");
-      const files = listDirectory(directory).sort();
-      // 单笔记保留上限：高频写入的笔记不能把其它笔记的历史快照挤掉。
-      const perPathKeep = 20;
-      const samePath = this.plugin.store.data.snapshots
-        .filter((snapshot) => snapshot.path === path && snapshot.id !== id && snapshot.id !== preserveId)
+      const id = meta?.id ? `${Date.now()}-${random}-${contentHash(path).slice(0, 12)}-tx-${contentHash(meta.id).slice(0, 16)}.md` : `${Date.now()}-${random}-${contentHash(path).slice(0, 20)}.md`;
+      writeNewTextFile(ownedVaultPath(vault, "backups", id), content);
+      const existing = new Set(listDirectory(directory));
+      const indexed = this.plugin.store.data.snapshots.filter(snapshot => safeSnapshotName(snapshot.id) && existing.has(snapshot.id));
+      const removable = indexed.filter(snapshot => snapshot.id !== id && snapshot.id !== preserveId)
         .sort((a, b) => b.time.localeCompare(a.time));
-      for (const expired of samePath.slice(perPathKeep - 1)) {
-        const index = files.indexOf(expired.id);
-        if (index < 0) continue;
-        files.splice(index, 1);
-        removeFile(`${directory}/${expired.id}`);
+      const removeIndexed = (snapshotId: string): void => {
+        const target = ownedVaultPath(vault, "backups", snapshotId);
+        if (ordinaryFileInfo(target)) removeFile(target);
+        existing.delete(snapshotId);
+      };
+      // 只清理账本明确登记的普通文件；孤立事务快照和其他用户文件留待核查。
+      const samePath = removable.filter(snapshot => snapshot.path === path);
+      for (const expired of samePath.slice(19)) removeIndexed(expired.id);
+      const remaining = removable.filter(snapshot => existing.has(snapshot.id));
+      while (remaining.length + 1 + Number(Boolean(preserveId && existing.has(preserveId))) > 200) {
+        const old = remaining.pop();
+        if (old) removeIndexed(old.id); else break;
       }
-      // 全局文件保留数与快照索引上限（200）一致，避免索引里有记录但文件已被清理。
-      while (files.length > 200) {
-        const index = files.findIndex((name) => name !== preserveId);
-        const [old] = files.splice(index >= 0 ? index : 0, 1);
-        if (old) removeFile(`${directory}/${old}`);
-      }
-      const remaining = new Set(files);
-      this.plugin.store.data.snapshots = this.plugin.store.data.snapshots.filter(
-        (snapshot) => remaining.has(snapshot.id)
-      );
+      this.plugin.store.data.snapshots = this.plugin.store.data.snapshots.filter(snapshot => existing.has(snapshot.id));
       this.plugin.store.addSnapshot({
         id,
         path,
@@ -327,7 +319,7 @@ export class AgentApi {
       });
       return id;
     } catch (error) {
-      // 快照失败不阻断写入，但不再静默：记控制台与诊断，供真实环境排查。
+      // 快照失败必须阻断写入：记控制台与诊断，供真实环境排查。
       logError(this.plugin.store, "写入前快照创建失败", error);
       throw new ApiError("SNAPSHOT_FAILED", "Cannot create rollback snapshot; write cancelled", 503);
     }

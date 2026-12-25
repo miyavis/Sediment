@@ -10,7 +10,7 @@ import type { DayRecord, MemoRecord, ToolCallRecord, WorkLogRecord } from "../ty
 import { isActiveDay } from "../types";
 import { currentActiveStreak } from "../features/streak";
 import { addDays, dateKey, lastNDays, parseKey } from "../utils/dates";
-import { readBackupResult, restoreBackup } from "../features/audit";
+import { readBackupThroughVault, restoreBackup } from "../features/audit";
 import { normalizeFolder } from "../utils/vault";
 import { ApiError, safeAgentPath } from "./api";
 import type {
@@ -245,7 +245,7 @@ export const queryMethods: QueryMethods = {
     // confirm 档下撤销也是写操作，必须挂起审批；UI 的恢复按钮走另一条已确认路径。
     if (!meta?.replay && needsReview(this.plugin.store.settings, safe, meta, "overwrite")) {
       const before = await this.vault.read(file);
-      const backup = readBackupResult(this.plugin, snapshotId);
+      const backup = await readBackupThroughVault(this.plugin, snapshotId);
       if (!backup.ok) throw new ApiError("NOT_FOUND", "快照文件已被清理，无法撤销", 404);
       return this.holdForConfirm(
         "revert_agent_change", safe, "revert_agent_change", { id: snapshotId },

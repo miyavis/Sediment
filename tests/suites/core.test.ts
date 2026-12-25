@@ -8,7 +8,10 @@ import path from "node:path";
 import net from "node:net";
 import { runNodeSync } from "../../scripts/node-fixture.mjs";
 import { contentHash } from "../../src/utils/hash";
-import { configureAgent, configSnippet, isAgentConfigured, redactConfigBackup, resolveBridgePath } from "../../src/agent/setup";
+import { configureAgent as configureAgentNative, configSnippet, isAgentConfigured as isAgentConfiguredNative, redactConfigBackup, resolveBridgePath as resolveBridgePathNative, type AgentTarget } from "../../src/agent/setup";
+const configureAgent = (plugin: Parameters<typeof configureAgentNative>[0], target: AgentTarget) => configureAgentNative(plugin, target, [target]);
+const isAgentConfigured = (target: AgentTarget) => isAgentConfiguredNative(target, [target]);
+const resolveBridgePath = (plugin: Parameters<typeof resolveBridgePathNative>[0], target?: AgentTarget) => resolveBridgePathNative(plugin, target, target ? [target] : undefined);
 import * as setupNs from "../../src/agent/setup";
 import { BRIDGE_SOURCE } from "../../src/agent/bridge-source";
 import {
@@ -939,13 +942,13 @@ test("api-helpers：applyFrontmatterUpdate 跳过 undefined，不写出非法 fr
 test("audit：restoreBackup 成功恢复内容；快照缺失不得清空笔记（F1）", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-audit-"));
   try {
-    const backupDir = path.join(tmp, "backups");
+    const backupDir = path.join(tmp, ".obsidian", "plugins", "sediment", "backups");
     fs.mkdirSync(backupDir, { recursive: true });
     fs.writeFileSync(path.join(backupDir, "1700000000000-notes_a.md"), "原始内容", "utf8");
     let written = "初始";
     const vault = {
       configDir: ".obsidian",
-      adapter: { getFullPath: () => backupDir },
+      adapter: { getFullPath: (rel: string) => path.join(tmp, rel) },
       read: async () => "当前内容",
       process: async (_f: { path: string }, cb: (data: string) => string) => { written = cb("当前内容"); },
     } as never;
@@ -988,14 +991,14 @@ test("audit：restoreBackup 成功恢复内容；快照缺失不得清空笔记�
 test("audit：已知空内容快照可恢复为空；未登记的空文件仍按损坏中止", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-audit-empty-"));
   try {
-    const backupDir = path.join(tmp, "backups");
+    const backupDir = path.join(tmp, ".obsidian", "plugins", "sediment", "backups");
     fs.mkdirSync(backupDir, { recursive: true });
     fs.writeFileSync(path.join(backupDir, "known-empty"), "", "utf8");
     fs.writeFileSync(path.join(backupDir, "unmarked-empty"), "", "utf8");
     let written = "当前内容";
     const vault = {
       configDir: ".obsidian",
-      adapter: { getFullPath: () => backupDir },
+      adapter: { getFullPath: (rel: string) => path.join(tmp, rel) },
       read: async () => "当前内容",
       process: async (_f: unknown, cb: (data: string) => string) => { written = cb("当前内容"); },
     } as never;
@@ -1026,10 +1029,10 @@ test("audit：已知空内容快照可恢复为空；未登记的空文件仍按
 test("audit：backupNote 对空内容记录 empty 标记，回退副本可再恢复", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-audit-backup-note-"));
   try {
-    const backupDir = path.join(tmp, "backups");
+    const backupDir = path.join(tmp, ".obsidian", "plugins", "sediment", "backups");
     const ctx = fakeConfirmPlugin({ enableAuditSnapshot: true });
     (ctx.plugin.app.vault as unknown as { adapter: unknown }).adapter = {
-      getFullPath: () => backupDir,
+      getFullPath: (rel: string) => path.join(tmp, rel),
     };
     const id = ctx.api.backupNote("notes/empty.md", "");
     assert.ok(id, "空内容也要落一份可用于回退的快照");
@@ -1253,7 +1256,7 @@ test("audit：非法快照名拒绝路径穿越（A4）", async () => {
 test("audit：中文/空格路径的快照可正常读取与恢复（差异对比不空白）", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-audit-unicode-"));
   try {
-    const backupDir = path.join(tmp, "backups");
+    const backupDir = path.join(tmp, ".obsidian", "plugins", "sediment", "backups");
     fs.mkdirSync(backupDir, { recursive: true });
     const name = "1795507478831-Sediment_knowledge_项目_fundopermng_2026-11-24-管理费月报暂停报送功能系分.md";
     const original = "第 1 行\n第 2 行\n";
@@ -1261,7 +1264,7 @@ test("audit：中文/空格路径的快照可正常读取与恢复（差异对�
     let written = "未写入";
     const vault = {
       configDir: ".obsidian",
-      adapter: { getFullPath: () => backupDir },
+      adapter: { getFullPath: (rel: string) => path.join(tmp, rel) },
       read: async () => "当前内容",
       process: async (_f: unknown, cb: (data: string) => string) => { written = cb("当前内容"); },
     } as never;
@@ -2281,4 +2284,80 @@ test("2.0.1 large changed ranges are bounded while change counts stay complete",
   assert.equal(result.addedCount, 5000);
   assert.equal(result.removedCount, 5000);
   assert.ok(result.truncated && result.degraded);
+});
+
+test("uninstall: bridge directory cleanup preserves unrelated files", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-uninstall-scope-"));
+  try {
+    const dir = path.join(tmp, ".obsidian", "plugins", "sediment", "mcp-server");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "index.mjs"), "bridge", "utf8");
+    fs.writeFileSync(path.join(dir, "keep.txt"), "user data", "utf8");
+    const plugin = { app: { vault: { configDir: ".obsidian", adapter: { getFullPath: (rel: string) => path.join(tmp, rel) } } } } as unknown as SedimentPlugin;
+    assert.equal(uninstallMcp(plugin, [], true).bridge, true);
+    assert.equal(fs.existsSync(path.join(dir, "index.mjs")), false);
+    assert.equal(fs.readFileSync(path.join(dir, "keep.txt"), "utf8"), "user data");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("audit: refuses a snapshot file or directory symlink outside the vault", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-snapshot-scope-"));
+  try {
+    const root = path.join(tmp, "vault"), outside = path.join(tmp, "outside");
+    const dir = path.join(root, ".obsidian", "plugins", "sediment", "backups");
+    fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "secret.md"), "outside data", "utf8");
+    fs.symlinkSync(path.join(outside, "secret.md"), path.join(dir, "linked.md"), "file");
+    const ctx = fakeConfirmPlugin({ enableAuditSnapshot: true });
+    (ctx.plugin.app.vault as unknown as { adapter: unknown }).adapter = { getFullPath: (rel: string) => path.join(root, rel) };
+    assert.equal(readBackupResult(ctx.plugin as never, "linked.md").ok, false);
+    fs.unlinkSync(path.join(dir, "linked.md")); fs.rmdirSync(dir);
+    fs.symlinkSync(outside, dir, "junction");
+    assert.throws(() => ctx.api.backupNote("notes/a.md", "snapshot"), /snapshot/i);
+    assert.deepEqual(fs.readdirSync(outside), ["secret.md"]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("configureAgent: refuses a client backup symlink rather than modifying its target", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-config-scope-"));
+  try {
+    const cfg = path.join(tmp, "opencode.json"), external = path.join(tmp, "keep.txt");
+    fs.writeFileSync(cfg, '{"mcp":{}}', "utf8"); fs.writeFileSync(external, "user data", "utf8");
+    fs.symlinkSync(external, cfg + ".bak", "file");
+    assert.throws(() => configureAgent(fakeSetupPlugin(tmp), openCodeTarget(cfg)));
+    assert.equal(fs.readFileSync(external, "utf8"), "user data");
+    assert.equal(fs.readFileSync(cfg, "utf8"), '{"mcp":{}}');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+
+test("configureAgent rejects a path not present in the real client allowlist", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-client-unlisted-"));
+  try {
+    const file = path.join(tmp, "arbitrary.json");
+    fs.writeFileSync(file, '{"mcp":{}}', "utf8");
+    assert.throws(() => configureAgentNative(fakeSetupPlugin(tmp), openCodeTarget(file)), /allowlist/);
+    assert.equal(fs.readFileSync(file, "utf8"), '{"mcp":{}}');
+    assert.equal(fs.existsSync(file + ".bak"), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("audit: snapshot retention preserves unindexed files and restores through the vault adapter", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sediment-snapshot-adapter-"));
+  try {
+    const root = path.join(tmp, "vault"), dir = path.join(root, ".obsidian", "plugins", "sediment", "backups");
+    fs.mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 201; i++) fs.writeFileSync(path.join(dir, `keep-${i}.txt`), "user data", "utf8");
+    const ctx = fakeConfirmPlugin({ enableAuditSnapshot: true });
+    const reads: string[] = [];
+    (ctx.plugin.app.vault as unknown as { adapter: unknown }).adapter = {
+      getFullPath: (rel: string) => path.join(root, rel),
+      read: async (rel: string) => { reads.push(rel); return fs.readFileSync(path.join(root, rel), "utf8"); },
+    };
+    const id = ctx.api.backupNote("notes/a.md", "snapshot");
+    assert.equal(fs.readdirSync(dir).length, 202);
+    const { readBackupThroughVault } = await import("../../src/features/audit");
+    assert.deepEqual(await readBackupThroughVault(ctx.plugin as never, id), { ok: true, content: "snapshot" });
+    assert.deepEqual(reads, [`.obsidian/plugins/sediment/backups/${id}`]);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

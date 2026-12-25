@@ -1,13 +1,9 @@
-import { TFile, type Vault } from "obsidian";
+import { TFile } from "obsidian";
 import { t } from "../i18n";
 import { contentHash } from "../utils/hash";
-import { fileExists, fileMtimeMs, readTextFile } from "../utils/node";
-import { vaultGetFullPath } from "../utils/vault";
+import { readTextFile } from "../utils/node";
+import { ordinaryFileInfo, ownedVaultPath, safeSnapshotName } from "../utils/filesystem-scope";
 import type { SedimentPlugin } from "../main";
-
-function backupDirectory(vault: Vault): string | null {
-  return vaultGetFullPath(vault, `${vault.configDir}/plugins/sediment/backups`);
-}
 
 export interface BackupInfo {
   name: string;
@@ -19,15 +15,14 @@ export interface BackupInfo {
  *  `a/b.md` 与 `a_b.md` 的扁平化后缀完全相同，后缀匹配会把快照串到别的笔记。 */
 export function listBackupsMap(plugin: SedimentPlugin, paths: string[]): Map<string, BackupInfo[]> {
   const map = new Map<string, BackupInfo[]>(paths.map((path) => [path, []]));
-  const directory = backupDirectory(plugin.app.vault);
-  if (!directory || !fileExists(directory)) return map;
   const wanted = new Set(paths);
   for (const snapshot of plugin.store.data.snapshots ?? []) {
     if (!wanted.has(snapshot.path)) continue;
-    if (!isValidBackupName(snapshot.id)) continue;
-    const file = `${directory}/${snapshot.id}`;
-    if (!fileExists(file)) continue;
-    map.get(snapshot.path)?.push({ name: snapshot.id, mtimeMs: fileMtimeMs(file).mtimeMs });
+    if (!safeSnapshotName(snapshot.id)) continue;
+    try {
+      const info = ordinaryFileInfo(ownedVaultPath(plugin.app.vault, "backups", snapshot.id));
+      if (info) map.get(snapshot.path)?.push({ name: snapshot.id, mtimeMs: info.mtimeMs });
+    } catch { /* unsafe or unavailable snapshot is not a selectable backup */ }
   }
   for (const backups of map.values()) backups.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return map;
@@ -42,40 +37,41 @@ export function listBackups(plugin: SedimentPlugin, path: string): BackupInfo[] 
  *  只拒绝会逃逸 backups 目录的字符（路径分隔符、`..`、NUL/控制字符），不限制为 ASCII。
  *  旧版 `/^[A-Za-z0-9._-]+$/` 会把中文笔记的快照误判为非法，导致差异对比读到空串
  *  （左栏空白、全部算新增行），且恢复时抛「非法快照文件名」。 */
-function isValidBackupName(name: string): boolean {
-  if (!name || name === "." || name.includes("..")) return false;
-  for (let i = 0; i < name.length; i += 1) {
-    const code = name.charCodeAt(i);
-    // 47='/' 92='\' 为路径分隔符；<32 与 127 为控制字符/NUL。
-    if (code === 47 || code === 92 || code < 32 || code === 127) return false;
-  }
-  return true;
-}
-
 export type BackupRead =
   | { ok: true; content: string }
   | { ok: false; reason: "invalid-name" | "missing" | "read-failed" | "corrupt" };
 
 /** 类型化读取：调用方可以区分「名字非法/文件被清理/读失败」，不再把空串当成空笔记。 */
 export function readBackupResult(plugin: SedimentPlugin, name: string): BackupRead {
-  if (!isValidBackupName(name)) return { ok: false, reason: "invalid-name" };
-  const directory = backupDirectory(plugin.app.vault);
-  if (!directory) return { ok: false, reason: "missing" };
-  const file = `${directory}/${name}`;
-  if (!fileExists(file)) return { ok: false, reason: "missing" };
+  if (!safeSnapshotName(name)) return { ok: false, reason: "invalid-name" };
   try {
-    const content = readTextFile(file, "utf8");
-    // 空文件默认是被截断/写坏的快照；只有创建时就登记为空的快照才允许按空笔记恢复。
-    // 这样「恢复前内容本来为空」的回退副本可用，又不把截断文件当成空笔记清空正文。
-    if (content === "") {
-      const knownEmpty =
-        plugin.store?.data?.snapshots?.some((snapshot) => snapshot.id === name && snapshot.empty === true) ?? false;
-      if (!knownEmpty) return { ok: false, reason: "corrupt" };
-    }
-    return { ok: true, content };
-  } catch {
-    return { ok: false, reason: "read-failed" };
+    const file = ownedVaultPath(plugin.app.vault, "backups", name);
+    if (!ordinaryFileInfo(file)) return { ok: false, reason: "missing" };
+    return checkedBackupContent(plugin, name, readTextFile(file, "utf8"));
+  } catch { return { ok: false, reason: "read-failed" }; }
+}
+
+function checkedBackupContent(plugin: SedimentPlugin, name: string, content: string): BackupRead {
+  if (content === "" && !plugin.store?.data?.snapshots?.some(snapshot => snapshot.id === name && snapshot.empty === true)) {
+    return { ok: false, reason: "corrupt" };
   }
+  return { ok: true, content };
+}
+
+/** Async paths prefer the official vault adapter. The sync preview and
+ * vault.process rollback callback retain only the scoped native IO. */
+export async function readBackupThroughVault(plugin: SedimentPlugin, name: string): Promise<BackupRead> {
+  if (!safeSnapshotName(name)) return { ok: false, reason: "invalid-name" };
+  const vault = plugin.app.vault;
+  if (typeof vault.adapter.read !== "function") return readBackupResult(plugin, name);
+  try {
+    const file = ownedVaultPath(vault, "backups", name);
+    if (!ordinaryFileInfo(file)) return { ok: false, reason: "missing" };
+    const content = await vault.adapter.read(`${vault.configDir}/plugins/sediment/backups/${name}`);
+    // Re-check containment after yielding to the adapter.
+    if (ownedVaultPath(vault, "backups", name) !== file || !ordinaryFileInfo(file)) return { ok: false, reason: "read-failed" };
+    return checkedBackupContent(plugin, name, content);
+  } catch { return { ok: false, reason: "read-failed" }; }
 }
 
 export function readBackup(plugin: SedimentPlugin, name: string): string {
@@ -102,12 +98,12 @@ export async function restoreBackup(
   name: string,
   meta: RestoreBackupMeta = {}
 ): Promise<void> {
-  if (!isValidBackupName(name)) {
+  if (!safeSnapshotName(name)) {
     throw new Error(`非法快照文件名：${name}`);
   }
   // 快照文件可能已被保留策略清理，或列举后到读取之间被删除；
   // 此时绝不能把笔记覆盖成空内容，必须按读取结果失败中止。
-  const snapshot = readBackupResult(plugin, name);
+  const snapshot = await readBackupThroughVault(plugin, name);
   if (!snapshot.ok) {
     const reason =
       snapshot.reason === "read-failed"

@@ -1,7 +1,7 @@
 import type { SedimentPlugin } from "../main";
-import { fileExists, readTextFile, removePath, restrictFilePermissions, writeTextFile } from "../utils/node";
-import { vaultGetFullPath } from "../utils/vault";
-import { detectAgents, isAgentConfigured, redactConfigBackup, type AgentTarget } from "../agent/setup";
+import { listDirectory, readTextFile, removeEmptyDirectory, removeFile, restrictFilePermissions, writeTextFileAtomic } from "../utils/node";
+import { checkedClientFile, ordinaryFileInfo, ownedVaultPath } from "../utils/filesystem-scope";
+import { detectAgents, isAgentConfigured, redactConfigBackup, requireClientTarget, type AgentTarget } from "../agent/setup";
 import { removeTomlServer, removeYamlServer } from "../agent/config-formats";
 import { t, tf } from "../i18n";
 
@@ -33,8 +33,12 @@ export function listMcpInstallations(plugin: SedimentPlugin): {
   bridgePath: string;
   bridgeExists: boolean;
 } {
-  const bridgePath =
-    vaultGetFullPath(plugin.app.vault, `${plugin.app.vault.configDir}/plugins/sediment/mcp-server/index.mjs`) ?? "";
+  let bridgePath = "";
+  let bridgeExists = false;
+  try {
+    bridgePath = ownedVaultPath(plugin.app.vault, "mcp-server", "index.mjs");
+    bridgeExists = Boolean(ordinaryFileInfo(bridgePath));
+  } catch { /* unsafe bridge is not offered for removal */ }
   const clients: McpInstallation[] = [];
   for (const target of detectAgents()) {
     const configured = isAgentConfigured(target);
@@ -46,27 +50,29 @@ export function listMcpInstallations(plugin: SedimentPlugin): {
       configured,
     });
   }
-  return { clients, bridgePath, bridgeExists: Boolean(bridgePath && fileExists(bridgePath)) };
+  return { clients, bridgePath, bridgeExists };
 }
 
 /** 从选中的客户端配置中移除 sediment 条目；写前备份为 .bak。 */
 function removeFromClient(target: AgentTarget): boolean {
-  if (!fileExists(target.configPath)) return false;
-  const raw = readTextFile(target.configPath, "utf8");
+  const configPath = requireClientTarget(target);
+  if (!ordinaryFileInfo(configPath)) return false;
+  const backupPath = checkedClientFile(configPath + ".bak");
+  const raw = readTextFile(configPath, "utf8");
   if (target.format === "toml") {
     const updated = removeTomlServer(raw, "sediment");
     if (updated === raw) return false;
-    writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
-    restrictFilePermissions(`${target.configPath}.bak`);
-    writeTextFile(target.configPath, updated, "utf8");
+    writeTextFileAtomic(backupPath, redactConfigBackup(raw), "utf8");
+    restrictFilePermissions(backupPath);
+    writeTextFileAtomic(checkedClientFile(configPath), updated, "utf8");
     return true;
   }
   if (target.format === "yaml") {
     const updated = removeYamlServer(raw, "sediment");
     if (updated === raw) return false;
-    writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
-    restrictFilePermissions(`${target.configPath}.bak`);
-    writeTextFile(target.configPath, updated, "utf8");
+    writeTextFileAtomic(backupPath, redactConfigBackup(raw), "utf8");
+    restrictFilePermissions(backupPath);
+    writeTextFileAtomic(checkedClientFile(configPath), updated, "utf8");
     return true;
   }
   const data = readJson(raw);
@@ -82,9 +88,9 @@ function removeFromClient(target: AgentTarget): boolean {
     else root.servers = servers;
   }
   data[target.rootKey] = root;
-  writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
-  restrictFilePermissions(`${target.configPath}.bak`);
-  writeTextFile(target.configPath, JSON.stringify(data, null, 2), "utf8");
+  writeTextFileAtomic(backupPath, redactConfigBackup(raw), "utf8");
+  restrictFilePermissions(backupPath);
+  writeTextFileAtomic(checkedClientFile(configPath), JSON.stringify(data, null, 2), "utf8");
   return true;
 }
 
@@ -98,7 +104,6 @@ export function uninstallMcp(
   let clients = 0;
   let bridge = false;
 
-  const state = listMcpInstallations(plugin);
   for (const target of detectAgents()) {
     if (!selectedClientIds.includes(target.id)) continue;
     try {
@@ -108,12 +113,14 @@ export function uninstallMcp(
     }
   }
 
-  if (removeBridge && state.bridgePath) {
+  if (removeBridge) {
     try {
-      const sep = Math.max(state.bridgePath.lastIndexOf("/"), state.bridgePath.lastIndexOf("\\"));
-      removePath(state.bridgePath, { recursive: true, force: true });
-      // 无分隔符时 slice(0, -1) 会指向错误路径，宁可不删父目录。
-      if (sep > 0) removePath(state.bridgePath.slice(0, sep), { recursive: true, force: true });
+      const vault = plugin.app.vault;
+      const bridgePath = ownedVaultPath(vault, "mcp-server", "index.mjs");
+      if (ordinaryFileInfo(bridgePath)) removeFile(bridgePath);
+      const directory = ownedVaultPath(vault, "mcp-server");
+      // Only remove an empty directory; never recursively delete user files.
+      try { if (listDirectory(directory).length === 0) removeEmptyDirectory(directory); } catch { /* absent, nonempty or busy */ }
       bridge = true;
     } catch (error) {
       failures.push(tf("桥接脚本：{detail}", { detail: error instanceof Error ? error.message : String(error) }));

@@ -22,6 +22,7 @@ In scope:
 - Path gates, blocked folders and tags, approval and content-hash verification.
 - The MCP stdio bridge and the file bridge (`proposals/` and `decisions/`).
 - Note snapshots, backups, and audit exports.
+- Explicit MCP configuration paths and plugin-owned bridge/snapshot file boundaries. Ordinary file/link checks minimize filesystem access in code; they do not isolate a desktop plugin from a malicious process racing filesystem operations.
 
 Out of scope:
 

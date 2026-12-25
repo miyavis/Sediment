@@ -4,7 +4,7 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v2.0.3-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.4-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
 > **本地可控的 AI 写入审计层 —— 让 Agent 写进你知识库的每一笔都可审批、可追溯；对已有笔记的修改可回滚。**
 
@@ -110,7 +110,8 @@ Sediment 不打算做聊天客户端或搜索引擎。它是你现有 Agent 之�
 
 - 本地 API 只监听 `127.0.0.1`，需 Bearer 令牌，`?token=` 无效
 - `.obsidian/` 与 `.git/` 始终拦截；黑名单目录/标签不可读、不可写、不可搜索
-- 插件不执行 shell；Node `fs` 只用于 MCP 客户端配置、自带桥接脚本和笔记快照
+- 插件不执行 shell；普通库内读写及异步快照恢复优先使用 Obsidian API。原子 `vault.process` 回调内的同步回滚快照、自带桥接、受支持的明确 MCP 客户端配置及真实路径/文件身份检查保留受限原生访问。客户端路径按白名单匹配；快照与桥接拒绝链接目录和非普通文件；卸载只删除自有桥接及空目录。这是代码级边界，不是操作系统沙箱，静态扫描仍可能提示 Node 文件系统访问。
+- 全库枚举用于本地统计和搜索，Agent 权限闸门保持不变；剪贴板只写入用户主动选择复制的内容。
 - 无遥测、云端上传、自更新、广告
 - 有库外文件系统权限的 Agent 仍可直接改笔记——这是工作流辅助，不是沙箱。完整威胁模型与建议设置见 [`examples/SECURE-AGENT-SETUP.md`](./examples/SECURE-AGENT-SETUP.md)
 - 安全漏洞请按 [SECURITY.md](./SECURITY.md) 私密报告，不要开公开 issue

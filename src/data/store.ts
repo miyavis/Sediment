@@ -36,8 +36,9 @@ import { allocateReviewKey, migrateReviewKeys } from "../features/review-keys";
 import { archiveFilePath, clampRetention, partitionByMonth, toJsonl } from "../features/audit-archive";
 import { dateKey } from "../utils/dates";
 import { contentHash } from "../utils/hash";
-import { ensureFolder, normalizeFolder, vaultGetFullPath } from "../utils/vault";
-import { fileExists, realPath, renameFileSync, listDirectory, readTextFile } from "../utils/node";
+import { ensureFolder, normalizeFolder } from "../utils/vault";
+import { realPath, listDirectory, readTextFile } from "../utils/node";
+import { ordinaryFileInfo, ownedDataFile, ownedVaultPath, safeSnapshotName } from "../utils/filesystem-scope";
 import { logError, logWarning } from "../utils/log-error";
 
 /** 诊断日志保留上限：超出后按分类保留底线淘汰最旧记录。诊断弹窗按此上限提示「还有更多」。 */
@@ -193,8 +194,11 @@ export class Store {
     if (!adapter) return false;
     try {
       if (typeof adapter.exists === "function") return await adapter.exists(target);
-      const absolute = adapter.getFullPath?.(target);
-      return absolute ? fileExists(absolute) : false;
+      if (!adapter.getFullPath) return false;
+      // Legacy native metadata fallback is restricted to this plugin's data.json.
+      const vault = this.plugin.app.vault;
+      if (target !== `${vault.configDir}/plugins/sediment/data.json`) return true;
+      return Boolean(ordinaryFileInfo(ownedDataFile(vault)));
     } catch (error) {
       logError(this, "探测 data.json 是否存在失败", error);
       return true;
@@ -218,11 +222,8 @@ export class Store {
         await adapter.rename(from, to);
         return to;
       }
-      const absolute = adapter?.getFullPath?.(from);
-      if (absolute) {
-        renameFileSync(absolute, `${absolute}.corrupt-${stamp}`);
-        return to;
-      }
+      // Without the official rename capability, leave corrupt bytes untouched
+      // and continue blocking writes; do not rename an arbitrary native path.
     } catch (error) {
       logError(this, "坏 data.json 改名保留失败", error);
     }
@@ -466,10 +467,22 @@ export class Store {
         let snapshotId: string | undefined;
         if (record.beforeHash) {
           try {
-            const dir = vaultGetFullPath(this.plugin.app.vault, `${this.plugin.app.vault.configDir}/plugins/sediment/backups`);
-            if (dir) {
-              const suffix = "-tx-" + contentHash(record.id).slice(0, 16) + ".md";
-              snapshotId = listDirectory(dir).find(id => id.endsWith(suffix) && contentHash(readTextFile(dir + "/" + id, "utf8")) === record.beforeHash);
+            const vault = this.plugin.app.vault;
+            const dir = ownedVaultPath(vault, "backups");
+            const relative = `${vault.configDir}/plugins/sediment/backups`;
+            const names = typeof vault.adapter.list === "function"
+              ? (await vault.adapter.list(relative)).files.filter(path => path.startsWith(relative + "/")).map(path => path.slice(relative.length + 1))
+              : listDirectory(dir);
+            const suffix = "-tx-" + contentHash(record.id).slice(0, 16) + ".md";
+            for (const id of names) {
+              if (!safeSnapshotName(id) || !id.endsWith(suffix)) continue;
+              const file = ownedVaultPath(vault, "backups", id);
+              if (!ordinaryFileInfo(file)) continue;
+              const content = typeof vault.adapter.read === "function" ? await vault.adapter.read(`${relative}/${id}`) : readTextFile(file, "utf8");
+              if (ownedVaultPath(vault, "backups", id) === file && ordinaryFileInfo(file) && contentHash(content) === record.beforeHash) {
+                snapshotId = id;
+                break;
+              }
             }
           } catch { /* no verified snapshot */ }
           if (snapshotId && !this.data.snapshots.some(snapshot => snapshot.id === snapshotId)) this.addSnapshot({ id: snapshotId, path: record.path, time: record.time, agent: record.agent, tool: record.tool, empty: record.beforeHash === contentHash("") });
@@ -677,14 +690,11 @@ export class Store {
     // 快照索引与待审队列不从备份回写：备份里的旧索引会「复活」磁盘上已不存在的快照，
     // 旧待审项也会回到队列里变成点不动的死项。
     const currentSnapshots = this.data.snapshots ?? [];
-    const snapshotDir = vaultGetFullPath(
-      this.plugin.app.vault,
-      `${this.plugin.app.vault.configDir}/plugins/sediment/backups`
-    );
-    // 拿不到绝对路径（adapter 不支持）时无法判断快照文件是否还在，保守保留当前索引全部条目。
-    const snapshots = snapshotDir
-      ? currentSnapshots.filter((snapshot) => fileExists(`${snapshotDir}/${snapshot.id}`))
-      : currentSnapshots;
+    // 只删除已确认不存在的安全文件对应索引；异常路径的元数据仍供人工核查。
+    const snapshots = currentSnapshots.filter(snapshot => {
+      try { return Boolean(ordinaryFileInfo(ownedVaultPath(this.plugin.app.vault, "backups", snapshot.id))); }
+      catch { return true; }
+    });
     await this.plugin.saveData({
       ...candidate,
       version: 1,

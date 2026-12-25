@@ -11,16 +11,18 @@ import {
   chmodSync as nodeChmodSync,
   existsSync as nodeExistsSync,
   mkdirSync as nodeMkdirSync,
+  lstatSync as nodeLstatSync,
+  rmdirSync as nodeRmdirSync,
   readFileSync as nodeReadFileSync,
   readdirSync as nodeReaddirSync,
   realpathSync as nodeRealpathSync,
   renameSync as nodeRenameSync,
-  rmSync as nodeRmSync,
   statSync as nodeStatSync,
   unlinkSync as nodeUnlinkSync,
   writeFileSync as nodeWriteFileSync,
 } from "fs";
 import { homedir as nodeHomedir } from "os";
+import { resolve as nodeResolve, relative as nodeRelative, dirname as nodeDirname, isAbsolute as nodeIsAbsolute, join as nodeJoin } from "path";
 
 /** 模块导入边界的类型适配：只在此处把无类型的 Node 导入标注为明确签名。 */
 function typed<T>(value: unknown): T {
@@ -37,16 +39,37 @@ export const ensureDirectory = typed<(path: string, options: { recursive: boolea
 
 export const readTextFile = typed<(path: string, encoding: "utf8") => string>(nodeReadFileSync);
 
-export const writeTextFile = typed<(
-  path: string,
-  content: string,
-  encoding: "utf8"
-) => void>(nodeWriteFileSync);
-
-export const renameFileSync = typed<(from: string, to: string) => void>(nodeRenameSync);
+const renameFileSync = typed<(from: string, to: string) => void>(nodeRenameSync);
 
 export const realPath = typed<(path: string) => string>(nodeRealpathSync);
 export const fileIdentity = typed<(path: string) => { dev: number; ino: number }>(nodeStatSync);
+
+export interface NativeFileInfo {
+  isFile(): boolean;
+  isDirectory(): boolean;
+  isSymbolicLink(): boolean;
+  nlink: number;
+  mtimeMs: number;
+}
+const lstat = typed<(path: string) => NativeFileInfo>(nodeLstatSync);
+/** 不跟随链接；仅 ENOENT 视为不存在，其余错误一律向上传递。 */
+export function nativeFileInfo(path: string): NativeFileInfo | null {
+  try { return lstat(path); }
+  catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+export const nativeResolve = typed<(...paths: string[]) => string>(nodeResolve);
+export const nativeRelative = typed<(from: string, to: string) => string>(nodeRelative);
+export const nativeDirname = typed<(path: string) => string>(nodeDirname);
+export const nativeIsAbsolute = typed<(path: string) => boolean>(nodeIsAbsolute);
+export const nativeJoin = typed<(...paths: string[]) => string>(nodeJoin);
+export const removeEmptyDirectory = typed<(path: string) => void>(nodeRmdirSync);
+const writeNew = typed<(path: string, content: string, options: { encoding: "utf8"; flag: "wx"; mode: number }) => void>(nodeWriteFileSync);
+export function writeNewTextFile(path: string, content: string): void {
+  writeNew(path, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+}
 
 const chmodSync = typed<(path: string, mode: number) => void>(nodeChmodSync);
 
@@ -63,7 +86,7 @@ export function restrictFilePermissions(path: string): void {
 /** 原子写入：先写临时文件再 rename，避免崩溃时留下半写入的目标（3.5）。 */
 export function writeTextFileAtomic(path: string, content: string, encoding: "utf8"): void {
   const tmp = `${path}.tmp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  writeTextFile(tmp, content, encoding);
+  writeNew(tmp, content, { encoding, flag: "wx", mode: 0o600 });
   try {
     renameFileSync(tmp, path);
   } catch (error) {
@@ -75,14 +98,7 @@ export function writeTextFileAtomic(path: string, content: string, encoding: "ut
 
 export const listDirectory = typed<(path: string) => string[]>(nodeReaddirSync);
 
-export const fileMtimeMs = typed<(path: string) => { mtimeMs: number }>(nodeStatSync);
-
 export const removeFile = typed<(path: string) => void>(nodeUnlinkSync);
-
-export const removePath = typed<(
-  path: string,
-  options: { recursive: boolean; force: boolean }
-) => void>(nodeRmSync);
 
 /* ---------- 运行环境 ---------- */
 

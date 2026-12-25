@@ -2,15 +2,13 @@ import type { SedimentPlugin } from "../main";
 import {
   appDataDirectory,
   localAppDataDirectory,
-  ensureDirectory,
-  fileExists,
   homeDirectory,
   readTextFile,
   restrictFilePermissions,
-  writeTextFile,
   writeTextFileAtomic,
 } from "../utils/node";
-import { vaultGetFullPath } from "../utils/vault";
+import { checkedClientFile, ordinaryFileInfo, ownedVaultPath } from "../utils/filesystem-scope";
+import { nativeIsAbsolute, nativeRelative } from "../utils/node";
 import { BRIDGE_SOURCE } from "./bridge-source";
 import {
   hasTomlServer,
@@ -81,12 +79,20 @@ export function allAgentCandidates(
   appdata = appDataDirectory(),
   localappdata = localAppDataDirectory()
 ): AgentTarget[] {
-  return agentCandidates(home, appdata, localappdata);
+  // Empty APPDATA is not an authorization to probe root-level paths on POSIX.
+  return agentCandidates(home, appdata, localappdata).filter(target =>
+    target.configPath.startsWith(home + "/") && Boolean(home) ||
+    Boolean(appdata) && target.configPath.startsWith(appdata + "/") ||
+    Boolean(localappdata) && target.configPath.startsWith(localappdata + "/")
+  );
 }
 
 /** 探测本机已存在配置文件的智能体客户端。 */
 export function detectAgents(): AgentTarget[] {
-  return allAgentCandidates().filter((target) => fileExists(target.configPath));
+  return allAgentCandidates().filter(target => {
+    try { return Boolean(ordinaryFileInfo(checkedClientFile(target.configPath))); }
+    catch { return false; }
+  });
 }
 
 /**
@@ -116,10 +122,25 @@ function readJson(raw: string): Record<string, unknown> {
   }
 }
 
+/** Match the entire target against the installed-client allowlist, not a
+ * caller-supplied arbitrary path. The optional list is a test injection seam. */
+export function requireClientTarget(target: AgentTarget, allowed = allAgentCandidates()): string {
+  if (!allowed.some(candidate => candidate.id === target.id &&
+    candidate.configPath === target.configPath && candidate.rootKey === target.rootKey &&
+    candidate.envKey === target.envKey && candidate.format === target.format)) {
+    throw new Error("Client configuration path not in the supported allowlist");
+  }
+  return checkedClientFile(target.configPath);
+}
+
 /** 该客户端是否已经写入过 Sediment 配置（OpenCode 兼容 v1 直挂与 v2 servers 两个位置）。 */
-export function isAgentConfigured(target: AgentTarget): boolean {
-  if (!fileExists(target.configPath)) return false;
-  const raw = readTextFile(target.configPath, "utf8");
+export function isAgentConfigured(target: AgentTarget, allowed = allAgentCandidates()): boolean {
+  let raw: string;
+  try {
+    const file = requireClientTarget(target, allowed);
+    if (!ordinaryFileInfo(file)) return false;
+    raw = readTextFile(file, "utf8");
+  } catch { return false; }
   if (target.format === "toml") return hasTomlServer(raw, "sediment");
   if (target.format === "yaml") return hasYamlServer(raw, "sediment");
   try {
@@ -136,29 +157,20 @@ export function isAgentConfigured(target: AgentTarget): boolean {
 }
 
 /** 优先复用配置里已有的桥接路径，否则找插件目录；库内副本始终与嵌入源码保持同步。 */
-export function resolveBridgePath(plugin: SedimentPlugin, target?: AgentTarget): string {
-  const vaultBridge =
-    vaultGetFullPath(plugin.app.vault, `${plugin.app.vault.configDir}/plugins/sediment/mcp-server/index.mjs`) ?? "";
-  const samePath = (a: string, b: string): boolean =>
-    a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
-  // 库内桥接是插件自有文件：缺失或与嵌入源码不一致（如旧版仍走 ?token= 查询串）时重写。
-  // 协议升级后若原样复用旧桥接，服务端只认 Bearer 头会全部 401，一键配置表现为"不生效"。
-  // Obsidian 只安装 main.js/manifest.json/styles.css 三件套，桥接脚本不会随插件落盘，由此处补写。
+export function resolveBridgePath(plugin: SedimentPlugin, target?: AgentTarget, allowed = allAgentCandidates()): string {
+  const safeConfig = target ? requireClientTarget(target, allowed) : undefined;
+  // The only bridge the plugin may create/refresh is its own vault file.
   const syncVaultBridge = (): string => {
-    if (!vaultBridge) return "";
     try {
-      if (fileExists(vaultBridge) && readTextFile(vaultBridge, "utf8") === BRIDGE_SOURCE) return vaultBridge;
-      const sep = Math.max(vaultBridge.lastIndexOf("/"), vaultBridge.lastIndexOf("\\"));
-      if (sep > 0) ensureDirectory(vaultBridge.slice(0, sep), { recursive: true });
-      writeTextFile(vaultBridge, BRIDGE_SOURCE, "utf8");
-      return fileExists(vaultBridge) ? vaultBridge : "";
-    } catch {
-      return "";
-    }
+      const file = ownedVaultPath(plugin.app.vault, "mcp-server", "index.mjs", true);
+      if (ordinaryFileInfo(file) && readTextFile(file, "utf8") === BRIDGE_SOURCE) return file;
+      writeTextFileAtomic(file, BRIDGE_SOURCE, "utf8");
+      return ownedVaultPath(plugin.app.vault, "mcp-server", "index.mjs") === file ? file : "";
+    } catch { return ""; }
   };
-  if (target) {
+  if (target && safeConfig) {
     try {
-      const data = readJson(readTextFile(target.configPath, "utf8"));
+      const data = readJson(readTextFile(safeConfig, "utf8"));
       const root = (data[target.rootKey] ?? {}) as Record<string, unknown>;
       const servers = (root.servers ?? {}) as Record<string, unknown>;
       // OpenCode 条目可能在 v1 直挂或 v2 servers 位置；路径在 args（Claude 风格）或 command 数组里。
@@ -166,11 +178,14 @@ export function resolveBridgePath(plugin: SedimentPlugin, target?: AgentTarget):
       for (const entry of entries) {
         const command = Array.isArray(entry.command) ? entry.command.filter((x): x is string => typeof x === "string") : [];
         const candidates = [...(entry.args ?? []), ...command];
-        const existing = candidates.find((arg) => arg.endsWith("index.mjs") && fileExists(arg));
-        if (existing) {
-          // 引用的正是库内副本时先同步；库外路径属用户自有文件，不覆盖。
-          if (vaultBridge && samePath(existing, vaultBridge)) return syncVaultBridge();
-          return existing;
+        for (const existing of candidates) {
+          if (!existing.endsWith("index.mjs") || !nativeIsAbsolute(existing)) continue;
+          let owned = "";
+          try { owned = ownedVaultPath(plugin.app.vault, "mcp-server", "index.mjs"); } catch { return ""; }
+          if (nativeRelative(owned, existing) === "") return syncVaultBridge();
+          // Existing user-configured external bridge is never read, rewritten or removed.
+          // Only confirm regular-file metadata; no arbitrary discovery.
+          try { if (ordinaryFileInfo(checkedClientFile(existing))) return existing; } catch { /* use owned bridge */ }
         }
       }
     } catch {
@@ -240,12 +255,14 @@ export function configSnippet(plugin: SedimentPlugin, id = "opencode"): string {
 }
 
 /** 把 Sediment MCP 配置合并进目标客户端配置，写入前备份。OpenCode 按检测到的 v1/v2 布局写入并清理另一位置的旧条目。 */
-export function configureAgent(plugin: SedimentPlugin, target: AgentTarget): void {
-  const bridge = resolveBridgePath(plugin, target);
+export function configureAgent(plugin: SedimentPlugin, target: AgentTarget, allowed = allAgentCandidates()): void {
+  const configPath = requireClientTarget(target, allowed);
+  const backupPath = checkedClientFile(configPath + ".bak");
+  const bridge = resolveBridgePath(plugin, target, allowed);
   if (!bridge) throw new Error("找不到 mcp-server/index.mjs，无法配置");
   // 客户端刚安装/从未写过配置时文件不存在：按空配置处理，而不是把 ENOENT 抛给用户。
-  const configExists = fileExists(target.configPath);
-  const raw = configExists ? readTextFile(target.configPath, "utf8") : "";
+  const configExists = Boolean(ordinaryFileInfo(configPath));
+  const raw = configExists ? readTextFile(configPath, "utf8") : "";
 
   // TOML / YAML：走格式适配层，只替换目标条目。
   if (target.format === "toml" || target.format === "yaml") {
@@ -256,13 +273,13 @@ export function configureAgent(plugin: SedimentPlugin, target: AgentTarget): voi
       ? upsertTomlServer(raw, "sediment", mcpEntry)
       : upsertYamlServer(raw, "sediment", mcpEntry);
     if (configExists) {
-      writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
-      restrictFilePermissions(`${target.configPath}.bak`);
+      writeTextFileAtomic(backupPath, redactConfigBackup(raw), "utf8");
+      restrictFilePermissions(backupPath);
     }
-    writeTextFileAtomic(target.configPath, updated, "utf8");
-    restrictFilePermissions(target.configPath);
+    writeTextFileAtomic(checkedClientFile(configPath), updated, "utf8");
+    restrictFilePermissions(configPath);
     // 回读校验：确认 sediment 条目确实写入（3.5）。
-    if (!readTextFile(target.configPath, "utf8").includes("sediment")) {
+    if (!readTextFile(configPath, "utf8").includes("sediment")) {
       throw new Error("配置写入校验失败：未找到 sediment 条目");
     }
     return;
@@ -293,15 +310,15 @@ export function configureAgent(plugin: SedimentPlugin, target: AgentTarget): voi
     data[target.rootKey] = root;
   }
   if (configExists) {
-    writeTextFile(`${target.configPath}.bak`, redactConfigBackup(raw), "utf8");
-    restrictFilePermissions(`${target.configPath}.bak`);
+    writeTextFileAtomic(backupPath, redactConfigBackup(raw), "utf8");
+    restrictFilePermissions(backupPath);
   }
-  writeTextFileAtomic(target.configPath, JSON.stringify(data, null, 2), "utf8");
-  restrictFilePermissions(target.configPath);
+  writeTextFileAtomic(checkedClientFile(configPath), JSON.stringify(data, null, 2), "utf8");
+  restrictFilePermissions(configPath);
   // 回读校验：JSON 可解析且 sediment 条目存在（3.5）。
   let written: Record<string, unknown>;
   try {
-    written = JSON.parse(readTextFile(target.configPath, "utf8")) as Record<string, unknown>;
+    written = JSON.parse(readTextFile(configPath, "utf8")) as Record<string, unknown>;
   } catch {
     throw new Error("配置写入校验失败：回读内容不是有效 JSON");
   }

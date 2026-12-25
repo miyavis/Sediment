@@ -4,7 +4,7 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v2.0.3-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.4-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
 > **Local, controllable AI write auditing for your knowledge vault.**
 > Review writes submitted through Sediment. Other programs with direct file access can bypass this workflow.
@@ -89,7 +89,8 @@ Supporting views are optional extensions to the audit layer, explaining and feed
 
 - The local API listens on `127.0.0.1` only, requires a Bearer token, and ignores `?token=`.
 - `.obsidian/` and `.git/` are always blocked; blocked folders and tags cannot be read, written, or searched.
-- The plugin never executes shell commands. Node `fs` is used only for MCP client config, the bundled bridge script, and note snapshots.
+- The plugin never executes shell commands. Normal vault I/O and async snapshot recovery use the Obsidian API. Scoped native access remains for synchronous rollback inside `vault.process`, the bundled bridge, explicitly supported MCP client config, and real-path/file-identity checks. Client paths are allowlisted; native snapshot/bridge paths reject linked directories and non-regular files. Uninstall removes only the owned bridge and an empty directory. This is a code-level boundary, not an OS sandbox; static scanners may still report Node filesystem access.
+- Vault enumeration supports local statistics/search under the existing Agent permission gates; clipboard actions only write explicitly selected content.
 - No telemetry, cloud upload, self-update, or advertising.
 - An agent with direct filesystem access outside Sediment can still edit notes — this is a workflow aid, not a sandbox. See [`examples/SECURE-AGENT-SETUP.md`](./examples/SECURE-AGENT-SETUP.md) for the full threat model and recommended settings.
 - Report vulnerabilities privately via [SECURITY.md](./SECURITY.md); do not open a public issue.
