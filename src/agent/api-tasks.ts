@@ -6,8 +6,9 @@ import { needsReview } from "./review-policy";
 import { t, tf } from "../i18n";
 import { dateKey, dailyNotePath, isValidDateKey, parseKey } from "../utils/dates";
 import { toggleCheckboxLine } from "../features/tasks";
+import { executeTaskAction } from "./task-ledger";
 import type { MemoRecord } from "../types";
-import { ApiError, safeAgentPath, safeAgentReferencePath } from "./api";
+import { ApiError, safeAgentPath } from "./api";
 import type { AgentApi, WithPending, AgentPendingResult, WriteMeta } from "./api";
 
 export interface TaskMethods {
@@ -107,62 +108,10 @@ export const taskMethods: TaskMethods = {
   },
 
   async claimAgentTask(this: AgentApi, id: string, bypassAccess = false, meta?: WriteMeta) {
-    const memo = this.plugin.store.data.memos.find((item) => item.id === id);
-    if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
-    if (!memo.tags.includes("to-agent")) throw new ApiError("INVALID_INPUT", tf("速记 {id} 不是待办任务", { id }), 400);
-    const target = meta?.path ?? memo.vaultPath ?? dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
-    const abstract = this.vault.getAbstractFileByPath(target);
-    const exists = abstract instanceof TFile;
-    if (!bypassAccess) {
-      this.assertPathAllowed(target, "patch");
-      if (!this.isReadableMemo(memo)) throw new ApiError("FORBIDDEN", "Memo is outside the allowed scope", 403);
-      if (!meta?.replay && needsReview(this.plugin.store.settings, target, meta)) {
-        const before = exists ? await this.vault.read(abstract) : "";
-        return this.holdForConfirm(
-          "claim_agent_task", target, "claim_agent_task", { id, path: target, date: memo.date }, before,
-          tf("认领 Agent 任务：{text}", { text: memo.text }), meta
-        );
-      }
-    }
-    const next = { ...memo, tags: memo.tags.filter(tag => tag !== "to-agent") };
-    if (!next.tags.includes("agent-in-progress")) next.tags.push("agent-in-progress");
-    await this.plugin.memos.syncTags(next, target, (current, after) => {
-      meta?.checkBase?.(current, after);
-      if (current !== null) this.backupNote(target, current, meta);
-    });
-    Object.assign(memo, next);
-    this.plugin.store.scheduleSave();
-    return memo;
+    return executeTaskAction(this, "claim", id, undefined, bypassAccess, meta);
   },
 
   async completeAgentTask(this: AgentApi, id: string, resultPath?: string, bypassAccess = false, meta?: WriteMeta) {
-    const memo = this.plugin.store.data.memos.find((item) => item.id === id);
-    if (!memo) throw new ApiError("NOT_FOUND", tf("速记不存在：{id}", { id }), 404);
-    // resultPath 只是结果引用（可为 .json/.png 等），按库内路径口径校验，拒绝越界/系统目录与不可见字符。
-    const safeResultPath = resultPath ? safeAgentReferencePath(resultPath, this.vault.configDir) : undefined;
-    const target = meta?.path ?? memo.vaultPath ?? dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
-    const abstract = this.vault.getAbstractFileByPath(target);
-    const exists = abstract instanceof TFile;
-    if (!bypassAccess) {
-      this.assertPathAllowed(target, "patch");
-      if (!this.isReadableMemo(memo)) throw new ApiError("FORBIDDEN", "Memo is outside the allowed scope", 403);
-      if (!meta?.replay && needsReview(this.plugin.store.settings, target, meta)) {
-        const before = exists ? await this.vault.read(abstract) : "";
-        return this.holdForConfirm(
-          "complete_agent_task", target, "complete_agent_task", { id, resultPath, path: target, date: memo.date }, before,
-          tf("完成 Agent 任务：{text}", { text: memo.text }), meta
-        );
-      }
-    }
-    const next = { ...memo, tags: memo.tags.filter(tag => tag !== "to-agent" && tag !== "agent-in-progress" && tag !== "agent-done"), converted: true };
-    next.tags.push("agent-done");
-    if (safeResultPath) next.resultPath = safeResultPath;
-    await this.plugin.memos.syncTags(next, target, (current, after) => {
-      meta?.checkBase?.(current, after);
-      if (current !== null) this.backupNote(target, current, meta);
-    });
-    Object.assign(memo, next);
-    this.plugin.store.scheduleSave();
-    return memo;
+    return executeTaskAction(this, bypassAccess ? "accept" : "submit", id, resultPath, bypassAccess, meta);
   },
 };

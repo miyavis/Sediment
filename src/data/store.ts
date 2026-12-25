@@ -1,3 +1,4 @@
+import { recoverAgentTasks } from "../agent/task-ledger";
 import { Notice, TFile, type Plugin } from "obsidian";
 import {
   computeContribution,
@@ -446,7 +447,7 @@ export class Store {
   /** Never replay a write left applying by an interrupted process. */
   async recoverInterruptedWrites(): Promise<void> {
     if (this.persistenceBlocked || this.restoring) return;
-    let changed = false;
+    let changed = recoverAgentTasks(this.data);
     for (const record of [...this.data.pendingWrites]) {
       if (record.transactionState !== "applying") continue;
       changed = true;
@@ -454,7 +455,12 @@ export class Store {
       let currentHash: string | undefined;
       try { if (file instanceof TFile) currentHash = contentHash(await this.plugin.app.vault.read(file)); } catch { /* uncertain */ }
       const exact = ["write_note", "patch_note", "frontmatter"].includes(record.request.kind);
-      if (exact && record.expectedAfterHash && record.expectedAfterHash !== record.beforeHash && currentHash === record.expectedAfterHash) {
+      const task = record.request.kind === "task_transition" ? this.data.agentTasks?.find(item => item.id === record.request.args.id) : undefined;
+      const command = record.request.args.command as { commandId?: string; revision?: number } | undefined;
+      const appliedTaskEvent = task && !task.applying ? task.events.find(event => event.pendingId === record.id
+        && event.commandId === command?.commandId && event.action === record.request.args.action && event.revision === (command?.revision ?? -2) + 1) : undefined;
+      const expectedAfter = exact ? record.expectedAfterHash : appliedTaskEvent?.projectionHash;
+      if (expectedAfter && (appliedTaskEvent || expectedAfter !== record.beforeHash) && currentHash === expectedAfter) {
         this.removePendingWrite(record.id);
         this.releaseToolCall(record.id);
         let snapshotId: string | undefined;
@@ -909,6 +915,8 @@ export class Store {
       changeSetId?: string;
       rationale?: string;
       previewTruncated?: boolean;
+      taskGuard?: PendingWriteRecord["taskGuard"];
+      request?: PendingWriteRecord["request"];
     },
     decision: WriteDecisionRecord["decision"],
     reason?: string
@@ -918,6 +926,8 @@ export class Store {
       id: `decision:${record.id}:${decision}`,
       time: new Date().toISOString(),
       pendingId: record.id,
+      ...(record.taskGuard ? { taskId: record.taskGuard.taskId, taskRevision: record.taskGuard.revision, taskCommandId: record.taskGuard.commandId } : {}),
+      ...(record.request?.kind === "task_transition" ? { taskId: String(record.request.args.id), taskRevision: Number((record.request.args.command as { revision?: number } | undefined)?.revision), taskCommandId: String((record.request.args.command as { commandId?: string } | undefined)?.commandId ?? "") } : {}),
       ...(record.changeSetId ? { changeSetId: this.redact(record.changeSetId) } : {}),
       ...(record.rationale ? { rationale: this.redact(record.rationale) } : {}),
       decision,

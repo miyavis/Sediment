@@ -2,6 +2,28 @@
 
 [English release notes](#english) · [中文说明](README.zh-CN.md) · [English guide](README.md)
 
+## [2.0.2] - 2026-12-25
+
+### 中文
+
+- 新增独立持久 Agent 任务状态、任务版本和有限期租约；同一插件实例并发认领仅一个成功。旧标签迁移不补造负责人或验收状态。
+- 结果提交与人工验收分离，绑定实际结果文件摘要；任务看板支持追加要求、纠偏、撤销租约、阻塞、取消与人工核查。
+- MCP 任务支持 status/mine/submit/checkpoint；任务上下文绑定审批及笔记写入，修正后的旧批准不能重放。旧 complete_agent 需携带任务协议参数，语义改为提交待验收。
+- 中断的任务转换保留待核查证据，不自动重跑；损坏记录阻止覆盖并保留恢复副本。外部运行时检查点留在执行器，插件不嵌入 Python SDK。
+- 审计历史保留 1000 条普通事件和一条人工终态事件，用尽配额仍可取消或验收任务，不删旧记录。
+
+已验证：490 项单元测试、15 项 MCP 工具烟测，以及完整构建、类型检查和 Lint。真实 Obsidian 桌面及外部模型恢复尚未验证。
+
+### English
+
+- Persisted Agent task state, revision and expiring leases enforce a single claimant per task within one running plugin instance. Migration does not invent historical owners or acceptance.
+- Separate result submission from owner acceptance; verify artifact digests. The task board supports additional instructions, steering, lease revocation, blocking, cancellation and manual inspection.
+- MCP tasks support status, mine, submit and checkpoint. Task-bound writes and approvals cannot replay after revision changes. The legacy complete_agent action now submits for acceptance and requires task protocol fields.
+- Interrupted transitions remain inspectable rather than silently replaying. Corrupt ledgers block overwrites and preserve a recovery copy; external checkpoints stay with the worker, without embedding the Python SDK.
+- Retain 1000 ordinary task events plus one reserved owner terminal event without pruning the existing audit trail.
+
+Verified: 490 unit tests, 15 MCP tool smoke checks, full build, type checking and lint. Real Obsidian desktop and external model recovery are not yet verified.
+
 ## [2.0.1] - 2026-12-24
 
 ### 修复与优化

@@ -1,3 +1,4 @@
+import { renderTaskActions } from "./dashboard/sections/task-board-actions";
 import { ItemView, Menu, Notice, setIcon, type WorkspaceLeaf } from "obsidian";
 import { enabled } from "../modules";
 import { renderModules } from "../ui/modules-panel";
@@ -551,37 +552,7 @@ export class DashboardView extends ItemView {
         });
       }
 
-      // Agent 任务没有 md 复选框，保留按钮操作。
-      if (!task.path && task.memoId) {
-        const memoId = task.memoId;
-        const actions = row.createDiv({ cls: "sd-task-actions" });
-        const claimBtn = actions.createEl("button", { text: t("认领") });
-        claimBtn.onclick = () => {
-          void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
-            new Notice(t("任务已认领"));
-            // 就地标记已认领，不整页重建
-            row.addClass("is-claimed");
-            claimBtn.disabled = true;
-          }).catch((error) => new Notice(error instanceof Error ? error.message : t("操作失败")));
-        };
-        const complete = actions.createEl("button", { text: t("完成") });
-        complete.onclick = () => {
-          complete.disabled = true;
-          void confirmAction(this.app, t("确认完成此 Agent 待办？")).then((ok) => {
-            if (!ok) {
-              complete.disabled = false;
-              return;
-            }
-            void this.plugin.agentApi.completeAgentTask(memoId, undefined, true).then(() => {
-              new Notice(t("Agent 待办已完成"));
-              row.addClass("is-done");
-            }).catch((error) => {
-              complete.disabled = false;
-              new Notice(error instanceof Error ? error.message : t("操作失败"));
-            });
-          });
-        };
-      }
+      if (!task.path && task.memoId) renderTaskActions(this, row, task);
     };
 
     const load = agentOnly

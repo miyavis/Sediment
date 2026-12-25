@@ -1,5 +1,5 @@
 /** 知识地层页签的摘要、知识库现状与看板概览。 */
-import { isAgentTodoMemo } from "../../../features/memo";
+import { getTaskRecord, taskVisible } from "../../../agent/task-state";
 import { openKnowledge } from "../../../features/knowledge-tree";
 import { knowledgeCategory } from "../../../features/knowledge-state";
 import { dateKey, lastNDays } from "../../../utils/dates";
@@ -33,7 +33,7 @@ export function renderInsightsSummary(view: DashboardView, root: HTMLElement): v
   const contribution = week.reduce((sum, key) => sum + store.getDay(key).contribution, 0);
   const words = week.reduce((sum, key) => sum + store.getDay(key).wordsAdded, 0);
   const pending = store.data.memos.filter((memo) => !memo.converted && !memo.archived).length;
-  const tasks = store.data.memos.filter(isAgentTodoMemo).length;
+  const tasks = store.data.memos.filter(memo => taskVisible(getTaskRecord(store.data.agentTasks, memo), memo)).length;
   const grid = card.createDiv({ cls: "sd-status-grid" });
   const item = (label: string, value: string) => renderStatusItem(grid, label, value);
   item(t("近 7 天贡献"), String(contribution));

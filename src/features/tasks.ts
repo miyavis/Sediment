@@ -1,9 +1,9 @@
+import { getTaskRecord, taskVisible, type TaskState } from "../agent/task-state";
 import { TFile } from "obsidian";
 import { t } from "../i18n";
 import type { SedimentPlugin } from "../main";
 import { dailyNotePath, dateKey } from "../utils/dates";
 import { ensureFolder, ensureParentFolder, normalizeFolder } from "../utils/vault";
-import { isAgentTodoMemo } from "./memo";
 
 export interface TaskItem {
   path: string;
@@ -19,6 +19,11 @@ export interface TaskItem {
   sourcePath?: string;
   sourceLine?: number;
   memoId?: string;
+  taskState?: TaskState;
+  taskRevision?: number;
+  taskOwner?: string;
+  taskResult?: string;
+  leaseExpired?: boolean;
 }
 
 /** 待办读源的访问约束：Agent 调用面传入谓词过滤越权路径，人用 UI 不传即不过滤。 */
@@ -138,8 +143,10 @@ export class TaskManager {
   /** 速记委派的 Agent 任务（不读库）。 */
   private agentTasks(): TaskItem[] {
     return this.plugin.store.data.memos
-      .filter(isAgentTodoMemo)
-      .map((memo) => ({
+      .filter(memo => taskVisible(getTaskRecord(this.plugin.store.data.agentTasks, memo), memo))
+      .map((memo) => {
+        const rec = getTaskRecord(this.plugin.store.data.agentTasks, memo)!;
+        return ({
         path: "",
         line: 0,
         text: memo.text,
@@ -149,7 +156,9 @@ export class TaskManager {
         sourcePath: memo.sourcePath,
         sourceLine: memo.sourceLine,
         memoId: memo.id,
-      }));
+        taskState: rec.state, taskRevision: rec.revision, taskOwner: rec.lease?.owner, taskResult: rec.artifact?.path,
+        leaseExpired: !!rec.lease && rec.lease.expiresAt <= Date.now(),
+      }); });
   }
 
   /** 单次全库扫描：拿到所有原生复选框，后续按作用域分组，避免同一页签重复读库。 */

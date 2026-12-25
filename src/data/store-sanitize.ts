@@ -1,3 +1,5 @@
+import { contentHash } from "../utils/hash";
+import { migratedTask, validateTaskRecord, type AgentTaskRecord } from "../agent/task-state";
 import { FEATURES } from "../modules";
 /** store 的纯校验与清洗函数：不依赖 Store 实例，便于单测与复用。 */
 import {
@@ -138,7 +140,7 @@ export function trimDiagnostics(records: DiagnosticRecord[], cap = DIAGNOSTICS_C
 /** 字段存在但类型/形状异常视为结构损坏；缺失或 null 走默认值补齐，不算损坏。 */
 export function corruptFields(loaded: Partial<SedimentData>): string[] {
   const recordKeys = ["days", "reviewedChanges", "editSessions", "settings", "pomodoro"] as const;
-  const arrayKeys = ["memos", "workLogs", "toolCalls", "snapshots", "diagnostics", "focusSessions", "pendingWrites", "writeDecisions", "requestReceipts"] as const;
+  const arrayKeys = ["memos", "workLogs", "toolCalls", "snapshots", "diagnostics", "focusSessions", "pendingWrites", "writeDecisions", "requestReceipts", "agentTasks"] as const;
   const corrupt: string[] = [];
   for (const key of recordKeys) {
     const value = loaded[key];
@@ -147,6 +149,14 @@ export function corruptFields(loaded: Partial<SedimentData>): string[] {
   for (const key of arrayKeys) {
     const value = loaded[key];
     if (value != null && !Array.isArray(value)) corrupt.push(key);
+  }
+  if (Array.isArray(loaded.agentTasks)) {
+    const seen = new Set<string>();
+    if (loaded.agentTasks.some(task => {
+      if (!validateTaskRecord(task) || seen.has(task.id)) return true;
+      seen.add(task.id);
+      return false;
+    })) corrupt.push("agentTasks");
   }
   return corrupt;
 }
@@ -194,10 +204,24 @@ export function normalizeSettings(raw: unknown): SedimentSettings {
 
 /** 把已加载的原始数据补齐为完整 SedimentData；不做版本/损坏守卫（由 load 决定）。 */
 export function sanitizeLoadedData(loaded: Partial<SedimentData>): SedimentData {
+  const memos = onlyValid(loaded.memos, validMemo);
+  const stored = Array.isArray(loaded.agentTasks) ? loaded.agentTasks : [];
+  const agentTasks: AgentTaskRecord[] = [];
+  for (const memo of memos) {
+    const matches = stored.filter(item => item && item.id === memo.id);
+    if (matches.length === 1 && validateTaskRecord(matches[0])) { agentTasks.push(matches[0]); continue; }
+    const migrated = migratedTask(memo);
+    if (matches.length || (loaded.agentTasks != null && !Array.isArray(loaded.agentTasks) && migrated)) {
+      agentTasks.push({ id: memo.id, revision: 0, state: "uncertain", sourceHash: contentHash(memo.text.trim()), events: [],
+        recoveryEvidenceHash: contentHash(JSON.stringify(matches.length ? matches : loaded.agentTasks)),
+        recoveryReason: "Corrupt or duplicated task record; verify from recovery/backup before requeue" });
+    } else if (migrated) agentTasks.push(migrated);
+  }
   return {
+    agentTasks,
     version: loaded.version ?? 1,
     days: loaded.days && typeof loaded.days === "object" && !Array.isArray(loaded.days) ? loaded.days : {},
-    memos: onlyValid(loaded.memos, validMemo),
+    memos,
     workLogs: onlyValid(loaded.workLogs, validWorkLog),
     toolCalls: onlyValid(loaded.toolCalls, validToolCall),
     agentUsage: {},

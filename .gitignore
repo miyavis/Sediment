@@ -16,5 +16,6 @@ dist/
 sediment-安装分发/
 sediment-*-安装.zip
 .impeccable/
-docs/
+docs/*
+!docs/AGENT_TASK_PROTOCOL.md
 vibe_images/

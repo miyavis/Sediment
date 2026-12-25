@@ -1,3 +1,4 @@
+import type { AgentTaskRecord, TaskGuard } from "./agent/task-state";
 /** 数据模型与默认配置。 */
 
 export type MetricKey =
@@ -83,6 +84,9 @@ export type ReviewChangeValue = ReviewDecision | ReviewDecisionRecord;
 
 /** 一次 confirm 待审写入的人工审批决定（采纳/驳回）；写入 data.json 后保留在审计时间线，最多留最近 500 条。 */
 export interface WriteDecisionRecord {
+  taskId?: string;
+  taskRevision?: number;
+  taskCommandId?: string;
   changeSetId?: string;
   rationale?: string;
   id: string;
@@ -121,6 +125,7 @@ export interface SnapshotRecord {
  * before/after 仅用于 DiffModal 预览（条目式写入的 after 为摘要文本）。
  */
 export interface PendingWriteRecord {
+  taskGuard?: TaskGuard;
   transactionState?: "pending" | "applying" | "failed";
   expectedAfterHash?: string;
   failureReason?: string;
@@ -363,6 +368,7 @@ export interface AgentRequestReceipt {
 }
 
 export interface SedimentData {
+  agentTasks?: AgentTaskRecord[];
   requestReceipts?: AgentRequestReceipt[];
   version: number;
   days: Record<string, DayRecord>;

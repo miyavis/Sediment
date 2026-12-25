@@ -1,3 +1,4 @@
+import { getTaskRecord, taskVisible } from "../agent/task-state";
 import { enabled } from "../modules";
 import { Notice, TFile } from "obsidian";
 import type { SedimentPlugin } from "../main";
@@ -360,13 +361,16 @@ export class MemoManager {
       while (end < lines.length && lines[end].startsWith(">")) end += 1;
       return { start: i, end };
     };
+    const matches: number[] = [];
     for (let i = 0; i < lines.length; i += 1) {
-      if (lines[i].startsWith("> [!memo]") && lines[i].includes(anchor)) return rangeAt(i);
+      if (lines[i].startsWith("> [!memo]") && lines[i].includes(anchor)) matches.push(i);
     }
+    if (matches.length > 1) return null;
+    if (matches.length === 1) return rangeAt(matches[0]);
     const headerPrefix = `> [!memo] ${memo.time}`;
     const memoLines = (textOverride ?? memo.text).split("\n");
     for (let i = 0; i < lines.length; i += 1) {
-      if (!lines[i].startsWith(headerPrefix)) continue;
+      if (!lines[i].startsWith(headerPrefix) || /%%memo:[^%]+%%/.test(lines[i])) continue;
       // 回退匹配：比对整个 Callout 块（所有正文行），避免同一分钟多条速记首行相同时误伤相邻条目。
       let match = true;
       for (let j = 0; j < memoLines.length; j += 1) {
@@ -376,24 +380,27 @@ export class MemoManager {
         }
       }
       if (!match) continue;
-      return rangeAt(i);
+      matches.push(i);
     }
-    return null;
+    return matches.length === 1 ? rangeAt(matches[0]) : null;
   }
 
   /** 把 data.json 里的最新标签同步回日记 Callout（claim/complete/编辑后调用）。 */
-  async syncTags(memo: MemoRecord, frozenPath?: string, beforeWrite?: (current: string | null, next: string) => void): Promise<void> {
+  async syncTags(memo: MemoRecord, frozenPath?: string, beforeWrite?: (current: string | null, next: string) => void): Promise<boolean> {
     const file = this.plugin.app.vault.getAbstractFileByPath(frozenPath ?? memo.vaultPath ?? this.dailyNotePath(memo.date));
-    if (!(file instanceof TFile)) { beforeWrite?.(null, ""); return; }
+    if (!(file instanceof TFile)) return false;
+    let found = false;
     await this.plugin.app.vault.process(file, (data) => {
       const lines = data.split("\n");
       const range = this.findCalloutRange(lines, memo);
       if (!range) return data; // 日记可能被手动编辑过，找不到就不动
+      found = true;
       lines[range.start] = this.calloutHeader(memo);
       const next = lines.join("\n");
       beforeWrite?.(data, next);
       return next;
     });
+    return found;
   }
 
   /** 重写或删除日记里的 Callout。nextText 为 null 表示删除整块。返回是否匹配成功。 */
@@ -431,6 +438,7 @@ export class MemoManager {
   async edit(id: string, text: string, tags?: string[]): Promise<MemoRecord | null> {
     const memo = this.store.data.memos.find((item) => item.id === id);
     if (!memo) return null;
+    if (this.store.data.agentTasks?.some(task => task.id === id && taskVisible(task, memo))) throw new Error(t("请通过 Agent 任务看板修改任务"));
     const clean = text.trim();
     if (!clean) return null;
     const oldText = memo.text;
@@ -451,6 +459,7 @@ export class MemoManager {
     const index = this.store.data.memos.findIndex((item) => item.id === id);
     if (index < 0) return false;
     const memo = this.store.data.memos[index];
+    if (this.store.data.agentTasks?.some(task => task.id === id && taskVisible(task, memo))) throw new Error(t("请通过 Agent 任务看板修改任务"));
     const synced = await this.updateCallout(memo, null);
     this.store.data.memos.splice(index, 1);
     this.store.scheduleSave();
@@ -462,6 +471,7 @@ export class MemoManager {
   setArchived(id: string, archived: boolean): MemoRecord | null {
     const memo = this.store.data.memos.find((item) => item.id === id);
     if (!memo) return null;
+    if (archived && taskVisible(getTaskRecord(this.store.data.agentTasks, memo), memo) && this.store.data.agentTasks?.some(task => task.id === id)) throw new Error(t("请通过 Agent 任务看板修改任务"));
     memo.archived = archived;
     this.store.scheduleSave();
     return memo;

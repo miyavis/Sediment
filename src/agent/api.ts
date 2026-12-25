@@ -1,3 +1,5 @@
+import { withTaskLock, checkTaskGuard } from "./task-ledger";
+import type { TaskGuard, TaskCommand, TaskArtifact } from "./task-state";
 import { normalizePath, TFile } from "obsidian";
 import type { SedimentPlugin } from "../main";
 import type { PomodoroState } from "../features/pomodoro";
@@ -124,6 +126,12 @@ export type WithPending<T> = T | AgentPendingResult;
 
 /** 文件桥 / 采纳重放使用的写上下文；不参与 HTTP 参数。 */
 export interface WriteMeta {
+  taskRaw?: Record<string, unknown>;
+  taskGuard?: TaskGuard;
+  taskCommand?: TaskCommand;
+  taskArtifact?: TaskArtifact;
+  taskGoalHash?: string;
+  taskLockHeld?: boolean;
   /** 覆盖来源 Agent 名 */
   agent?: string;
   /** 逻辑工具名，用于快照审计元数据 */
@@ -718,7 +726,13 @@ export class AgentApi {
   }
 
   approvePendingWrite(id: string): Promise<{ path: string }> {
-    return reviewMethods.approvePendingWrite.call(this, id);
+    const record = this.getPendingWrite(id);
+    const taskId = record?.taskGuard?.taskId ?? (record?.request.kind === "task_transition" ? String(record.request.args.id) : undefined);
+    if (!taskId) return reviewMethods.approvePendingWrite.call(this, id);
+    return withTaskLock(this, taskId, async () => {
+      if (record?.taskGuard) checkTaskGuard(this, record.taskGuard);
+      return reviewMethods.approvePendingWrite.call(this, id);
+    });
   }
 
   approvePendingBatch(ids: string[]): Promise<{ approved: string[]; failed: Array<{ id: string; error: string }> }> {

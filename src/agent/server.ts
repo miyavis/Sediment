@@ -1,3 +1,4 @@
+import { assertTaskReceiptReadable, acquireTaskLock, checkTaskGuard, executeTaskAction, parseTaskGuard, taskStatus } from "./task-ledger";
 import { features, routeEnabled } from "../modules";
 import { Notice } from "obsidian";
 import type { SedimentPlugin } from "../main";
@@ -174,6 +175,8 @@ export class AgentServer {
   private async handle(request: NodeHttpRequest, response: NodeHttpResponse): Promise<void> {
     // 写请求的审计行先入队（confirm 挂起要绑定该记录），若最终响应是错误则撤回。
     let failedCall: ReturnType<AgentApi["logToolCall"]> | null = null;
+    let releaseTaskLock: (() => void) | undefined;
+    let taskReceipt = false;
     let statusCode = 200;
     /** 本次请求的幂等 scope；为空表示不参与幂等（读请求或未带幂等键）。 */
     let idempotencyScope = "";
@@ -187,7 +190,7 @@ export class AgentServer {
           const scope = idempotencyScope;
           try {
             if (scope) {
-              await this.plugin.store.finishRequestReceipt?.(scope, statusCode, body ?? "", this.idempotency.nowMs + this.idempotency.retentionMs);
+              await this.plugin.store.finishRequestReceipt?.(scope, statusCode, body ?? "", this.idempotency.nowMs + (taskReceipt ? Math.max(this.idempotency.retentionMs, 24 * 60 * 60 * 1000) : this.idempotency.retentionMs));
             } else if (failedCall && statusCode >= 200 && statusCode < 300) {
               await this.plugin.store.saveCritical?.();
             }
@@ -285,12 +288,21 @@ export class AgentServer {
 
       // 写入幂等：同 key + 同方法 + 同路径 + 同 actor 在窗口内复用首次结果。
       // 必须在 logToolCall 之前判定，否则重放会多出一条审计行。
-      const clientKey = isWrite ? readIdempotencyKey(request, body) : "";
+      let taskGuard: ReturnType<typeof parseTaskGuard> | undefined;
+      if (body.taskBinding !== undefined) {
+        if (!["/note", "/patch-note", "/frontmatter", "/memo", "/knowledge", "/worklog", "/tasks/complete", "/tasks/delegate", "/tasks/snapshot"].includes(url.pathname)) throw new ApiError("INVALID_INPUT", "Unsupported task binding", 400);
+        if (!routeEnabled(this.plugin.store.settings, "/agent-task/status")) throw new ApiError("MODULE_DISABLED", "Agent task module disabled", 403);
+        taskGuard = parseTaskGuard(body.taskBinding);
+        checkTaskGuard(api, taskGuard);
+        taskReceipt = true;
+      }
+      const clientKey = isWrite ? (taskGuard?.commandId ?? readIdempotencyKey(request, body)) : "";
+      const receiptActor = taskGuard ? `task:${taskGuard.taskId}:${taskGuard.runId}` : agent;
       if (clientKey) {
-        const scope = idempotencyKey(tool, agent, { key: clientKey });
+        const scope = idempotencyKey(tool, receiptActor, { key: clientKey });
         const payload = { ...body };
         delete payload.idempotencyKey;
-        const fingerprint = idempotencyKey(tool, agent, { payload, query: url.search });
+        const fingerprint = idempotencyKey(tool, receiptActor, { payload, query: url.search });
         let claimed = false;
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const receipt = this.plugin.store.getRequestReceipt?.(scope, this.idempotency.nowMs);
@@ -301,6 +313,7 @@ export class AgentServer {
           }
           if (receipt?.state === "completed" && !active) {
             if (receipt.path && !api.isReadablePath(receipt.path)) { this.json(response, 403, { code: "FORBIDDEN" }); return; }
+            if (url.pathname.startsWith("/agent-task/")) assertTaskReceiptReadable(api, str(body.id as string), receipt.body ?? "{}");
             this.raw(response, receipt.status ?? 200, receipt.body ?? "");
             return;
           }
@@ -311,7 +324,10 @@ export class AgentServer {
           const existing = this.idempotency.claim(scope);
           if (!existing) { claimed = true; break; }
           const first = await existing;
-          if (first) { this.raw(response, first.status, first.body); return; }
+          if (first) {
+            if (url.pathname.startsWith("/agent-task/")) assertTaskReceiptReadable(api, str(body.id as string), first.body);
+            this.raw(response, first.status, first.body); return;
+          }
         }
         if (!claimed) { this.json(response, 409, { code: "REQUEST_IN_FLIGHT" }); return; }
         idempotencyScope = scope;
@@ -332,6 +348,14 @@ export class AgentServer {
       failedCall = call;
       // 每次请求独立的写上下文，杜绝并发请求串 agent / pendingId。
       const writeMeta = api.callMeta(tool, agent, call);
+      if (taskGuard) {
+        const guard = taskGuard;
+        releaseTaskLock = acquireTaskLock(api, guard.taskId);
+        checkTaskGuard(api, guard);
+        writeMeta.taskGuard = guard;
+        writeMeta.checkBase = () => checkTaskGuard(api, guard);
+      }
+      writeMeta.taskRaw = body;
       if (body.changeSetId !== undefined) {
         if (typeof body.changeSetId !== "string" || !/^[\w.-]{1,64}$/.test(body.changeSetId)
           || !["/note", "/patch-note", "/memo", "/knowledge", "/worklog"].includes(url.pathname)) {
@@ -529,6 +553,12 @@ export class AgentServer {
           );
           return;
         }
+        case "GET /agent-task/status":
+          this.json(response, 200, taskStatus(api, str(query.get("id")) || undefined, query.has("runId") ? { runId: str(query.get("runId")), leaseToken: String(request.headers["x-task-lease"] ?? "") } : undefined));
+          return;
+        case "POST /agent-task/checkpoint":
+          this.json(response, 200, await executeTaskAction(api, "checkpoint", str(body.id as string), undefined, false, writeMeta));
+          return;
         case "POST /agent-task/claim":
           this.json(response, 200, await api.claimAgentTask(str(body.id as string), false, writeMeta));
           return;
@@ -568,7 +598,7 @@ export class AgentServer {
       }
       logError(this.plugin.store, "本地 API 请求处理失败", error instanceof Error ? error.message : String(error));
       this.json(response, 500, { error: sanitizeServerError(error), code: "INTERNAL" });
-    }
+    } finally { releaseTaskLock?.(); }
   }
 }
 

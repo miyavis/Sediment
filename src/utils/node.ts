@@ -46,6 +46,7 @@ export const writeTextFile = typed<(
 export const renameFileSync = typed<(from: string, to: string) => void>(nodeRenameSync);
 
 export const realPath = typed<(path: string) => string>(nodeRealpathSync);
+export const fileIdentity = typed<(path: string) => { dev: number; ino: number }>(nodeStatSync);
 
 const chmodSync = typed<(path: string, mode: number) => void>(nodeChmodSync);
 

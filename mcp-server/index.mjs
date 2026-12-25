@@ -181,13 +181,18 @@ const TOOLS = [
   },
   {
     name: "manage_tasks",
-    description: "统一管理任务：list、complete、delegate、snapshot、claim 或 complete_agent。",
+    description: "管理原生待办和持久 Agent 任务；claim / submit / checkpoint 需要 revision、commandId、runId、leaseToken，complete_agent 是 submit 的旧名称。",
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["list", "complete", "delegate", "snapshot", "claim", "complete_agent"] },
+        action: { type: "string", enum: ["list", "complete", "delegate", "snapshot", "claim", "complete_agent", "submit", "status", "mine", "checkpoint"] },
         scope: { type: "string", enum: ["today", "overdue", "all", "agent"] },
         id: { type: "string" },
+        revision: { type: "integer", minimum: 0 },
+        commandId: { type: "string" },
+        runId: { type: "string" },
+        leaseToken: { type: "string", description: "客户端生成并保管随机 32 字节十六进制租约凭据，不得记录到笔记" },
+        checkpoint: { type: "string", description: "外部执行器的非秘密 checkpoint 引用，不含会话内容" },
         path: { type: "string" },
         line: { type: "number" },
         resultPath: { type: "string" },
@@ -363,9 +368,14 @@ function validateArgs(tool, args) {
     ) {
       throw new Error(`manage_tasks.${args.action} 需要 path 与 line`);
     }
-    if ((args.action === "claim" || args.action === "complete_agent") && (typeof args.id !== "string" || args.id === "")) {
+    if (["claim", "submit", "complete_agent", "checkpoint"].includes(args.action) && (typeof args.id !== "string" || args.id === "")) {
       throw new Error(`manage_tasks.${args.action} 需要 id`);
     }
+    if (["claim", "submit", "complete_agent", "checkpoint"].includes(args.action)
+        && (!Number.isSafeInteger(args.revision) || args.revision < 0 || !args.commandId || !args.runId || !/^[a-fA-F0-9]{64}$/.test(args.leaseToken ?? ""))) {
+      throw new Error("manage_tasks requires revision, commandId, runId, random 32-byte hex leaseToken");
+    }
+    if (args.action === "mine" && (!args.runId || !/^[a-fA-F0-9]{64}$/.test(args.leaseToken ?? ""))) throw new Error("manage_tasks.mine requires runId and leaseToken");
   }
   if (tool.name === "manage_changes" && args.action === "revert" && (typeof args.snapshotId !== "string" || args.snapshotId === "")) {
     throw new Error("manage_changes.revert 需要 snapshotId");
@@ -410,6 +420,10 @@ async function availableTools() {
     .map(tool => JSON.parse(JSON.stringify(tool)));
   for (const tool of tools) {
     const props = tool.inputSchema.properties;
+    if (active.has("agentTasks") && ["write_note", "patch_note", "add_memo", "add_knowledge", "record_work_log", "manage_tasks"].includes(tool.name)) {
+      props.taskBinding = { type: "object", description: "Optional task fencing context for note operations", required: ["taskId", "commandId", "revision", "runId", "leaseToken"],
+        properties: { taskId: { type: "string" }, commandId: { type: "string" }, revision: { type: "integer" }, runId: { type: "string" }, leaseToken: { type: "string" } } };
+    }
     if (tool.name === "search_notes" && !active.has("semantic")) {
       tool.description = "全文检索笔记。";
       props.mode.enum = ["text"];
@@ -444,7 +458,7 @@ async function dispatch(name, args) {
       ? { "Idempotency-Key": args.idempotencyKey }
       : {};
 
-  const review = { changeSetId: args.changeSetId, rationale: args.rationale };
+  const review = { changeSetId: args.changeSetId, rationale: args.rationale, taskBinding: args.taskBinding };
   switch (name) {
     case "get_daily_context":
       return call("/context", { days: args.days ?? 7 });
@@ -509,12 +523,15 @@ async function dispatch(name, args) {
     case "manage_tasks":
       switch (args.action) {
         case "list": return call("/tasks", { scope: args.scope ?? "all" });
-        case "complete": return call("/tasks/complete", { path: args.path, line: args.line }, "POST", idemHeaders);
-        case "delegate": return call("/tasks/delegate", { path: args.path, line: args.line }, "POST", idemHeaders);
-        case "snapshot": return call("/tasks/snapshot", {}, "POST", idemHeaders);
-        case "claim": return call("/agent-task/claim", { id: args.id }, "POST", idemHeaders);
-        case "complete_agent":
-          return call("/agent-task/complete", { id: args.id, resultPath: args.resultPath ?? "" }, "POST", idemHeaders);
+        case "complete": return call("/tasks/complete", { path: args.path, line: args.line, taskBinding: args.taskBinding }, "POST", idemHeaders);
+        case "delegate": return call("/tasks/delegate", { path: args.path, line: args.line, taskBinding: args.taskBinding }, "POST", idemHeaders);
+        case "snapshot": return call("/tasks/snapshot", { taskBinding: args.taskBinding }, "POST", idemHeaders);
+        case "status": return call("/agent-task/status", { id: args.id });
+        case "mine": return call("/agent-task/status", { runId: args.runId }, "GET", { "X-Task-Lease": args.leaseToken });
+        case "claim": case "submit": case "complete_agent": case "checkpoint": {
+          const route = args.action === "claim" ? "claim" : args.action === "checkpoint" ? "checkpoint" : "complete";
+          return call("/agent-task/" + route, { id: args.id, revision: args.revision, commandId: args.commandId, runId: args.runId, leaseToken: args.leaseToken, resultPath: args.resultPath, checkpoint: args.checkpoint }, "POST", idemHeaders);
+        }
       }
       throw new Error("manage_tasks.action 无效");
     case "get_workspace_state":
@@ -596,7 +613,7 @@ async function handle(message) {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "sediment", version: "2.0.1" },
+          serverInfo: { name: "sediment", version: "2.0.2" },
         },
       });
       break;

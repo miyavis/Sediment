@@ -29,7 +29,7 @@ __export(main_exports, {
   default: () => main_default
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian46 = require("obsidian");
+var import_obsidian48 = require("obsidian");
 
 // src/modules.ts
 var MODULES = {
@@ -109,6 +109,8 @@ var ROUTES = {
   "/tasks/delegate": "agentTasks",
   "/agent-task/claim": "agentTasks",
   "/agent-task/complete": "agentTasks",
+  "/agent-task/status": "agentTasks",
+  "/agent-task/checkpoint": "agentTasks",
   "/stats": "stats",
   "/today": "stats",
   "/pomodoro": "focus",
@@ -118,82 +120,6 @@ function routeEnabled(s, path, scope) {
   if (path === "/context") return ["memo", "logs", "agentTasks", "stats"].every((key) => enabled(s, key));
   if (path === "/tasks" && scope === "agent") return enabled(s, "agentTasks");
   return !Object.prototype.hasOwnProperty.call(ROUTES, path) || enabled(s, ROUTES[path]);
-}
-
-// src/agent/api.ts
-var import_obsidian11 = require("obsidian");
-
-// src/utils/vault.ts
-function normalizeFolder(path) {
-  const segments = [];
-  for (const part of String(path != null ? path : "").trim().replace(/\\/g, "/").split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
-      segments.pop();
-      continue;
-    }
-    segments.push(part);
-  }
-  return segments.join("/");
-}
-function pluginOwnedFolders(settings) {
-  return [
-    settings.dailyNoteFolder,
-    settings.reviewFolder,
-    settings.workLogFolder,
-    settings.backupFolder
-  ].map((folder) => normalizeFolder(String(folder != null ? folder : ""))).filter((folder) => folder.length > 0);
-}
-function isPathInFolders(path, folders) {
-  return folders.some((folder) => path.startsWith(`${folder}/`));
-}
-function vaultGetFullPath(vault, relative) {
-  var _a2, _b;
-  const adapter = vault.adapter;
-  return (_b = (_a2 = adapter.getFullPath) == null ? void 0 : _a2.call(adapter, relative)) != null ? _b : null;
-}
-async function ensureFolder(vault, path) {
-  const folder = normalizeFolder(path);
-  if (!folder) return;
-  let current = "";
-  for (const part of folder.split("/")) {
-    current = current ? `${current}/${part}` : part;
-    if (!vault.getAbstractFileByPath(current)) {
-      try {
-        await vault.createFolder(current);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (/already exists/i.test(message)) continue;
-        if (!vault.getAbstractFileByPath(current)) throw error;
-      }
-    }
-  }
-}
-async function ensureParentFolder(vault, filePath) {
-  const index = filePath.lastIndexOf("/");
-  if (index > 0) await ensureFolder(vault, filePath.slice(0, index));
-}
-function frontmatterOf(cache) {
-  const value = cache == null ? void 0 : cache.frontmatter;
-  return value && typeof value === "object" ? value : void 0;
-}
-
-// src/utils/log-error.ts
-function logError(sink, scope, error, category = "storage") {
-  console.error(`Sediment: ${scope}`, error);
-  const detail = error instanceof Error ? error.message : String(error);
-  try {
-    sink == null ? void 0 : sink.logDiagnostic(category, scope, detail, false);
-  } catch (sinkError) {
-    console.error("Sediment: \u8BCA\u65AD\u65E5\u5FD7\u5199\u5165\u5931\u8D25", sinkError);
-  }
-}
-function logWarning(sink, scope, message, category = "storage") {
-  console.warn(`Sediment: ${scope}`, message);
-  try {
-    sink == null ? void 0 : sink.logDiagnostic(category, scope, message, false);
-  } catch (e) {
-  }
 }
 
 // src/utils/node.ts
@@ -212,6 +138,7 @@ var readTextFile = typed(import_fs.readFileSync);
 var writeTextFile = typed(import_fs.writeFileSync);
 var renameFileSync = typed(import_fs.renameSync);
 var realPath = typed(import_fs.realpathSync);
+var fileIdentity = typed(import_fs.statSync);
 var chmodSync = typed(import_fs.chmodSync);
 function restrictFilePermissions(path) {
   try {
@@ -273,6 +200,198 @@ var constantTimeEqual = typed(
 );
 var createHttpServer = typed(import_http.createServer);
 
+// src/utils/vault.ts
+function normalizeFolder(path) {
+  const segments = [];
+  for (const part of String(path != null ? path : "").trim().replace(/\\/g, "/").split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      segments.pop();
+      continue;
+    }
+    segments.push(part);
+  }
+  return segments.join("/");
+}
+function pluginOwnedFolders(settings) {
+  return [
+    settings.dailyNoteFolder,
+    settings.reviewFolder,
+    settings.workLogFolder,
+    settings.backupFolder
+  ].map((folder) => normalizeFolder(String(folder != null ? folder : ""))).filter((folder) => folder.length > 0);
+}
+function isPathInFolders(path, folders) {
+  return folders.some((folder) => path.startsWith(`${folder}/`));
+}
+function vaultGetFullPath(vault, relative) {
+  var _a2, _b;
+  const adapter = vault.adapter;
+  return (_b = (_a2 = adapter.getFullPath) == null ? void 0 : _a2.call(adapter, relative)) != null ? _b : null;
+}
+async function ensureFolder(vault, path) {
+  const folder = normalizeFolder(path);
+  if (!folder) return;
+  let current = "";
+  for (const part of folder.split("/")) {
+    current = current ? `${current}/${part}` : part;
+    if (!vault.getAbstractFileByPath(current)) {
+      try {
+        await vault.createFolder(current);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/already exists/i.test(message)) continue;
+        if (!vault.getAbstractFileByPath(current)) throw error;
+      }
+    }
+  }
+}
+async function ensureParentFolder(vault, filePath) {
+  const index = filePath.lastIndexOf("/");
+  if (index > 0) await ensureFolder(vault, filePath.slice(0, index));
+}
+function frontmatterOf(cache) {
+  const value = cache == null ? void 0 : cache.frontmatter;
+  return value && typeof value === "object" ? value : void 0;
+}
+
+// src/agent/task-ledger.ts
+var import_obsidian = require("obsidian");
+
+// src/agent/errors.ts
+var AGENT_API_VERSION = 1;
+var ApiError = class extends Error {
+  constructor(code, message, status = 400) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+};
+
+// src/utils/dates.ts
+function dateKey(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+function parseKey(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+function isValidDateKey(key) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+function addDays(d, n) {
+  const r = new Date(d);
+  r.setDate(r.getDate() + n);
+  return r;
+}
+function startOfWeek(d, weekStart) {
+  const r = new Date(d);
+  r.setHours(0, 0, 0, 0);
+  const diff = (r.getDay() - weekStart + 7) % 7;
+  r.setDate(r.getDate() - diff);
+  return r;
+}
+function endOfWeek(d, weekStart) {
+  return addDays(startOfWeek(d, weekStart), 6);
+}
+function eachDay(start, end) {
+  const out = [];
+  const s = new Date(start);
+  s.setHours(0, 0, 0, 0);
+  const e = new Date(end);
+  e.setHours(0, 0, 0, 0);
+  for (let d = s; d <= e; d = addDays(d, 1)) out.push(dateKey(d));
+  return out;
+}
+function lastNDays(n, end = /* @__PURE__ */ new Date()) {
+  return Array.from({ length: n }, (_, i) => dateKey(addDays(end, -(n - 1 - i))));
+}
+function formatDailyNoteName(format, d) {
+  return format.replace(/YYYY/g, String(d.getFullYear())).replace(/MM/g, String(d.getMonth() + 1).padStart(2, "0")).replace(/DD/g, String(d.getDate()).padStart(2, "0")).replace(/M/g, String(d.getMonth() + 1)).replace(/D/g, String(d.getDate()));
+}
+function parseDailyNoteDate(path, folder, format) {
+  const norm = normalizeFolder(folder);
+  const prefix = norm ? `${norm}/` : "";
+  if (!path.startsWith(prefix)) return null;
+  const name = path.slice(prefix.length).replace(/\.md$/i, "");
+  const tokens = [];
+  let pattern = "^";
+  for (let i = 0; i < format.length; ) {
+    if (format.startsWith("YYYY", i)) {
+      pattern += "(\\d{4})";
+      tokens.push("Y");
+      i += 4;
+    } else if (format.startsWith("MM", i)) {
+      pattern += "(\\d{2})";
+      tokens.push("M");
+      i += 2;
+    } else if (format.startsWith("DD", i)) {
+      pattern += "(\\d{2})";
+      tokens.push("D");
+      i += 2;
+    } else if (format[i] === "M") {
+      pattern += "(\\d{1,2})";
+      tokens.push("M");
+      i += 1;
+    } else if (format[i] === "D") {
+      pattern += "(\\d{1,2})";
+      tokens.push("D");
+      i += 1;
+    } else {
+      pattern += /[.*+?^${}()|[\]\\]/.test(format[i]) ? `\\${format[i]}` : format[i];
+      i += 1;
+    }
+  }
+  pattern += "$";
+  const match = new RegExp(pattern).exec(name);
+  if (!match) return null;
+  let year = -1;
+  let month = -1;
+  let day = -1;
+  tokens.forEach((token, index) => {
+    const value = Number(match[index + 1]);
+    if (token === "Y") year = value;
+    else if (token === "M") month = value;
+    else day = value;
+  });
+  if (tokens.length !== 3 || year < 0 || month < 0 || day < 0) return null;
+  const parsed = new Date(year, month - 1, day);
+  if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) return null;
+  return dateKey(parsed);
+}
+function dailyNotePath(settings, date) {
+  const folder = normalizeFolder(settings.dailyNoteFolder);
+  const name = formatDailyNoteName(settings.dailyNoteFormat || "YYYY-MM-DD", date);
+  return folder ? `${folder}/${name}.md` : `${name}.md`;
+}
+function hhmm(d) {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function localHHmm(iso) {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso : hhmm(d);
+}
+function localStamp(iso, withSeconds = false) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const base = `${dateKey(d)} ${hhmm(d)}`;
+  return withSeconds ? `${base}:${String(d.getSeconds()).padStart(2, "0")}` : base;
+}
+function isSameLocalDay(iso, key) {
+  const d = new Date(iso);
+  return !isNaN(d.getTime()) && dateKey(d) === key;
+}
+
 // src/utils/hash.ts
 function contentHash(text) {
   const bytes = sha256Digest(text);
@@ -281,8 +400,434 @@ function contentHash(text) {
   return hex;
 }
 
+// src/agent/review-policy.ts
+function inFolder(path, folder) {
+  const name = folder.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  return !!name && !name.split("/").some((part) => !part || part === "." || part === "..") && path.startsWith(name + "/");
+}
+function needsReview(settings, path, meta, operation = "edit") {
+  var _a2, _b;
+  if ((meta == null ? void 0 : meta.hold) || (meta == null ? void 0 : meta.changeSetId)) return true;
+  if ((_a2 = settings.agentReviewFolders) == null ? void 0 : _a2.split(/[,，\n]/).some((folder) => inFolder(path.toLowerCase(), folder.toLowerCase()))) return true;
+  if (settings.agentReviewOverwrites && operation === "overwrite") return true;
+  if (settings.agentWorkMode !== "confirm") return false;
+  return operation !== "create" || !inFolder(path, (_b = settings.agentAutoCreateFolder) != null ? _b : "");
+}
+function reviewRisk(item) {
+  if (item.stale || item.beforeTruncated || item.afterTruncated || item.request.args.mode === "overwrite" || item.request.kind === "revert_agent_change") return "high";
+  if (item.expectAbsent) return "low";
+  return item.before.length > 100 && item.after.length < item.before.length / 2 ? "high" : "medium";
+}
+function setKey(item) {
+  var _a2;
+  return JSON.stringify([item.agent, (_a2 = item.changeSetId) != null ? _a2 : ""]);
+}
+
+// src/agent/task-state.ts
+var TASK_EVENT_LIMIT = 1e3;
+function migratedTask(memo) {
+  const tag = memo.tags;
+  const newerTags = ["agent-task-review", "agent-task-blocked", "agent-task-cancelled", "agent-task-uncertain"];
+  if (tag.some((t2) => newerTags.includes(t2))) return { id: memo.id, revision: 0, state: "uncertain", sourceHash: contentHash(memo.text.trim()), events: [], recoveryReason: "Task ledger missing for projected state" };
+  if (!tag.some((t2) => ["to-agent", "agent-in-progress", "agent-done"].includes(t2))) return void 0;
+  const state = tag.includes("agent-done") || memo.converted ? "completed" : tag.includes("agent-in-progress") ? "blocked" : "queued";
+  return { id: memo.id, revision: 0, state, sourceHash: contentHash(memo.text.trim()), legacy: state !== "queued", events: [] };
+}
+function publicTask(task, now = Date.now()) {
+  const { lease, ...rest } = task;
+  return {
+    ...rest,
+    ...lease ? { lease: { owner: lease.owner, runId: lease.runId, expiresAt: lease.expiresAt } } : {},
+    ...task.state === "running" && lease && lease.expiresAt <= now ? { leaseExpired: true } : {}
+  };
+}
+function projectTaskTags(memo, state) {
+  const tags = memo.tags.filter((tag) => !["to-agent", "agent-in-progress", "agent-done", "agent-task-review", "agent-task-blocked", "agent-task-cancelled", "agent-task-uncertain"].includes(tag));
+  const labels = {
+    queued: "to-agent",
+    running: "agent-in-progress",
+    review: "agent-task-review",
+    completed: "agent-done",
+    blocked: "agent-task-blocked",
+    cancelled: "agent-task-cancelled",
+    uncertain: "agent-task-uncertain"
+  };
+  return { ...memo, tags: [...tags, labels[state]], converted: state === "completed" };
+}
+function getTaskRecord(records, memo) {
+  var _a2;
+  return (_a2 = records == null ? void 0 : records.find((task) => task.id === memo.id)) != null ? _a2 : migratedTask(memo);
+}
+function taskVisible(task, memo) {
+  return !!task && !memo.archived && !["completed", "cancelled"].includes(task.state);
+}
+function sourceMatches(text, hash) {
+  const matches = text.split("\n").filter((line) => {
+    const match = line.match(/^\s*[-*+]\s+\[[ xX]\]\s+(.*)$/);
+    return match && contentHash(match[1].trim()) === hash;
+  });
+  return matches.length === 1;
+}
+function validateTaskRecord(task) {
+  var _a2, _b;
+  if (!task || typeof task !== "object") return false;
+  const t2 = task;
+  const hex = (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
+  const validArtifact = (a) => !!a && typeof a === "object" && typeof a.path === "string" && hex(a.hash);
+  const validEvent = (e) => {
+    if (!e || typeof e !== "object") return false;
+    const v = e;
+    return typeof v.commandId === "string" && typeof v.actor === "string" && typeof v.at === "string" && ["claim", "submit", "accept", "append", "steer", "block", "cancel", "requeue", "checkpoint"].includes(v.action) && Number.isSafeInteger(v.revision) && (!v.artifact || validArtifact(v.artifact)) && (!v.projectionHash || hex(v.projectionHash));
+  };
+  return typeof t2.id === "string" && Number.isSafeInteger(t2.revision) && t2.revision >= 0 && hex(t2.sourceHash) && ["queued", "running", "review", "completed", "blocked", "cancelled", "uncertain"].includes(t2.state) && Array.isArray(t2.events) && t2.events.length <= TASK_EVENT_LIMIT + 1 && t2.events.every(validEvent) && (t2.events.length <= TASK_EVENT_LIMIT || t2.state === "cancelled" && ((_a2 = t2.events.at(-1)) == null ? void 0 : _a2.action) === "cancel" || t2.state === "completed" && ((_b = t2.events.at(-1)) == null ? void 0 : _b.action) === "accept") && (!t2.applying || validEvent(t2.applying)) && (!t2.artifact || validArtifact(t2.artifact)) && (!t2.lease || typeof t2.lease.runId === "string" && typeof t2.lease.owner === "string" && hex(t2.lease.digest) && Number.isFinite(t2.lease.expiresAt)) && (t2.state !== "running" || !!t2.lease) && (t2.state !== "review" || !!t2.artifact);
+}
+
+// src/agent/task-ledger.ts
+var LEASE_MS = 30 * 60 * 1e3;
+var locks = /* @__PURE__ */ new WeakMap();
+var conflict = (msg) => new ApiError("TASK_CONFLICT", msg, 409);
+var invalid = (msg) => new ApiError("INVALID_INPUT", msg, 400);
+var unique = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+var validId = (v) => typeof v === "string" && /^[\w.-]{1,128}$/.test(v);
+var validRevision = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+var digest = (v) => {
+  if (typeof v !== "string" || !/^[a-fA-F0-9]{64}$/.test(v)) throw invalid("leaseToken must be a random 32-byte hex string");
+  return contentHash(v.toLowerCase());
+};
+function acquireTaskLock(api, id) {
+  let active = locks.get(api);
+  if (!active) {
+    active = /* @__PURE__ */ new Set();
+    locks.set(api, active);
+  }
+  if (active.has(id)) throw conflict("Task transition in flight");
+  active.add(id);
+  return () => {
+    active.delete(id);
+  };
+}
+async function withTaskLock(api, id, work) {
+  const release = acquireTaskLock(api, id);
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+function find(api, id, human = false, write = false) {
+  var _a2;
+  const memo = api.plugin.store.data.memos.find((m) => m.id === id && !m.archived);
+  if (!memo) throw new ApiError("NOT_FOUND", "Task not found", 404);
+  const record = getTaskRecord(api.plugin.store.data.agentTasks, memo);
+  if (!record) throw invalid("Memo is not an Agent task");
+  const path = (_a2 = memo.vaultPath) != null ? _a2 : dailyNotePath(api.plugin.store.settings, parseKey(memo.date));
+  if (!human && write) api.assertPathAllowed(path, "patch");
+  if (!human) api.assertOperation("read");
+  if (!human && (!api.isReadableMemo(memo) || !api.isReadablePath(path))) throw new ApiError("FORBIDDEN", "Task outside allowed scope", 403);
+  return { memo, record, path };
+}
+function replaceRecord(api, record) {
+  var _a2, _b;
+  const records = (_b = (_a2 = api.plugin.store.data).agentTasks) != null ? _b : _a2.agentTasks = [];
+  const index = records.findIndex((t2) => t2.id === record.id);
+  if (index < 0) records.push(record);
+  else records[index] = record;
+}
+function scopedPublicTask(api, record) {
+  const visible = (a) => !a || api.isReadablePath(a.path);
+  return publicTask({
+    ...record,
+    artifact: visible(record.artifact) ? record.artifact : void 0,
+    applying: !record.applying || visible(record.applying.artifact) ? record.applying : void 0,
+    events: record.events.filter((event) => visible(event.artifact))
+  });
+}
+function assertTaskReceiptReadable(api, id, serialized) {
+  const { record } = find(api, id);
+  api.assertOperation("read");
+  const parsed = JSON.parse(serialized);
+  const check = (value, key = "") => {
+    if (typeof value === "string" && ["sourcePath", "vaultPath", "resultPath", "path"].includes(key) && !api.isReadablePath(value)) {
+      throw new ApiError("FORBIDDEN", "Task receipt is outside current scope", 403);
+    }
+    if (key === "tags" && Array.isArray(value) && api.hasDeniedRecordTags(value.filter((v) => typeof v === "string"))) throw new ApiError("FORBIDDEN", "Task receipt is outside current scope", 403);
+    if (Array.isArray(value)) {
+      for (const v of value) check(v);
+    } else if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value)) check(v, k);
+    }
+  };
+  check(parsed);
+  if (record.artifact && !api.isReadablePath(record.artifact.path)) throw new ApiError("FORBIDDEN", "Task receipt is outside current scope", 403);
+}
+function sameTaskNote(api, target, result) {
+  if (safeAgentReferencePath(target, api.vault.configDir).toLowerCase() === result.toLowerCase()) return true;
+  const a = api.vault.getAbstractFileByPath(target), b = api.vault.getAbstractFileByPath(result);
+  if (a && b && (a === b || a.path.toLowerCase() === b.path.toLowerCase())) return true;
+  const ap = vaultGetFullPath(api.vault, target), bp = vaultGetFullPath(api.vault, result);
+  if (ap && bp) {
+    try {
+      if (realPath(ap).toLowerCase() === realPath(bp).toLowerCase()) return true;
+      const x = fileIdentity(ap), y = fileIdentity(bp);
+      if (x.ino && y.ino && x.dev === y.dev && x.ino === y.ino) return true;
+    } catch (e) {
+    }
+  }
+  return false;
+}
+function taskStatus(api, id, mine) {
+  api.assertOperation("read");
+  const mineDigest = mine ? digest(mine.leaseToken) : void 0;
+  const rows = api.plugin.store.data.memos.flatMap((memo) => {
+    var _a2, _b;
+    try {
+      const { record } = find(api, memo.id);
+      if (mine && (((_a2 = record.lease) == null ? void 0 : _a2.runId) !== mine.runId || ((_b = record.lease) == null ? void 0 : _b.digest) !== mineDigest)) return [];
+      return [{ ...scopedPublicTask(api, record), title: memo.text, sourcePath: memo.sourcePath, sourceLine: memo.sourceLine }];
+    } catch (e) {
+      return [];
+    }
+  });
+  if (id) {
+    const result = rows.find((t2) => t2.id === id);
+    if (!result) throw new ApiError("NOT_FOUND", "Task not found", 404);
+    return result;
+  }
+  return rows;
+}
+function command(raw, record, human) {
+  var _a2;
+  if (human && !raw) return { revision: record.revision, commandId: unique() };
+  if (!raw || !validRevision(raw.revision) || !validId(raw.commandId)) throw invalid("revision and commandId are required");
+  let token = {};
+  if (!human) {
+    if (!validId(raw.runId)) throw invalid("runId is required");
+    token = { runId: raw.runId, digest: digest(raw.leaseToken) };
+  }
+  const text = typeof raw.text === "string" ? raw.text.trim() : void 0;
+  const checkpoint = typeof raw.checkpoint === "string" ? raw.checkpoint.trim() : void 0;
+  if (((_a2 = text == null ? void 0 : text.length) != null ? _a2 : 0) > 4e3 || checkpoint && !/^[\w.-]{1,128}$/.test(checkpoint)) throw invalid("Task input too long or invalid checkpoint reference");
+  return { revision: raw.revision, commandId: raw.commandId, ...token, text, checkpoint };
+}
+function checkLease(record, c) {
+  if (record.state !== "running" || record.applying || record.revision !== c.revision || !record.lease || record.lease.runId !== c.runId || record.lease.digest !== c.digest || record.lease.expiresAt <= Date.now()) {
+    throw conflict("Task revision/lease/state is no longer valid");
+  }
+}
+function parseTaskGuard(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid("Invalid taskBinding");
+  const r = raw;
+  if (!validId(r.taskId) || !validId(r.commandId) || !validId(r.runId) || !validRevision(r.revision)) throw invalid("Invalid taskBinding");
+  return { taskId: r.taskId, commandId: r.commandId, runId: r.runId, revision: r.revision, digest: digest(r.leaseToken) };
+}
+function checkTaskGuard(api, g) {
+  const { record, path } = find(api, g.taskId);
+  api.assertPathAllowed(path, "patch");
+  checkLease(record, g);
+}
+async function readArtifact(api, path, human) {
+  const safe = safeAgentReferencePath(path, api.vault.configDir);
+  if (!human && !api.isReadablePath(safe)) throw new ApiError("FORBIDDEN", "Artifact outside allowed scope", 403);
+  const file = api.vault.getAbstractFileByPath(safe);
+  if (!(file instanceof import_obsidian.TFile)) throw invalid("Result file must exist");
+  if (file.stat && file.stat.size > 16 * 1024 * 1024) throw invalid("Result exceeds 16 MiB");
+  const vault = api.vault;
+  if (typeof vault.readBinary === "function") {
+    const bytes = await vault.readBinary(file);
+    if (bytes.byteLength > 16 * 1024 * 1024) throw invalid("Result exceeds 16 MiB");
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    return { path: safe, hash: Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("") };
+  }
+  if (!safe.toLowerCase().endsWith(".md")) throw invalid("Binary digest unavailable");
+  return { path: safe, hash: contentHash(await vault.read(file)) };
+}
+async function validateSource(api, memo, record) {
+  if (!memo.sourcePath) return;
+  const path = safeAgentPath(memo.sourcePath, api.vault.configDir);
+  const file = api.vault.getAbstractFileByPath(path);
+  if (!(file instanceof import_obsidian.TFile) || !sourceMatches(await api.vault.read(file), record.sourceHash)) throw conflict("Task source moved ambiguously or changed; inspect source before continuing");
+}
+async function executeTaskAction(api, action, id, resultPath, human, meta) {
+  const work = async () => {
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i;
+    const { record, memo, path } = find(api, id, human, true);
+    const target = (_a2 = meta == null ? void 0 : meta.path) != null ? _a2 : path;
+    if (path !== target) throw conflict("Task note location changed");
+    if ((meta == null ? void 0 : meta.replay) && meta.taskGoalHash !== contentHash(memo.text)) throw conflict("Task description changed since proposal");
+    const safeResultPath = resultPath ? safeAgentReferencePath(resultPath, api.vault.configDir) : void 0;
+    if (!human) api.assertPathAllowed(path, "patch");
+    const c = (meta == null ? void 0 : meta.replay) && meta.taskCommand ? meta.taskCommand : command(meta == null ? void 0 : meta.taskRaw, record, human);
+    const inspecting = human && record.state === "uncertain" && ["requeue", "cancel", "block"].includes(action) && !!c.text;
+    if (record.applying && !inspecting || record.revision !== c.revision || record.events.some((e) => e.commandId === c.commandId)) throw conflict("Task revision or command already consumed; inspect status");
+    const terminal = human && (action === "cancel" || action === "accept" && record.state === "review");
+    if (record.events.length >= TASK_EVENT_LIMIT && !(terminal && record.events.length === TASK_EVENT_LIMIT)) {
+      throw conflict("Task audit history full; close this task before creating a new one");
+    }
+    let next = { ...record, applying: void 0, revision: record.revision + 1, events: [...record.events], legacy: false };
+    const actor = human ? "owner" : ((meta == null ? void 0 : meta.agent) || "agent").slice(0, 200);
+    let artifact;
+    const file = api.vault.getAbstractFileByPath(path);
+    if (action === "claim") {
+      if (record.state !== "queued") throw conflict("Task is not available to claim");
+      await validateSource(api, memo, record);
+      next = { ...next, state: "running", lease: { runId: (_b = c.runId) != null ? _b : "manual-" + unique(), digest: (_c = c.digest) != null ? _c : contentHash(unique()), owner: actor, expiresAt: Date.now() + LEASE_MS } };
+    } else if (action === "submit") {
+      if (human || !safeResultPath) throw invalid("Agent must submit a verified result path");
+      if (sameTaskNote(api, path, safeResultPath)) throw conflict("Result must be a separate file from the task note");
+      checkLease(record, c);
+      await validateSource(api, memo, record);
+      artifact = await readArtifact(api, safeResultPath, false);
+      if ((meta == null ? void 0 : meta.replay) && ((_d = meta.taskArtifact) == null ? void 0 : _d.hash) !== artifact.hash) throw conflict("Result changed after review proposal");
+      next = { ...next, state: "review", artifact, lease: void 0 };
+    } else if (action === "checkpoint") {
+      if (human || !c.checkpoint) throw invalid("A checkpoint reference is required");
+      checkLease(record, c);
+      next = { ...next, lease: { ...record.lease, expiresAt: Date.now() + LEASE_MS } };
+    } else {
+      if (!human) throw new ApiError("FORBIDDEN", "Owner action required", 403);
+      if (["completed", "cancelled"].includes(record.state)) throw conflict("Task is already closed");
+      if (action === "accept") {
+        if (record.state === "review") {
+          if (!record.artifact) throw conflict("Task has no submitted artifact");
+          artifact = await readArtifact(api, record.artifact.path, true);
+          if (artifact.hash !== record.artifact.hash) throw conflict("Submitted result changed; ask for resubmission");
+        } else if (record.state !== "queued" && record.state !== "running") {
+          throw conflict("Task is not ready for acceptance");
+        }
+        next = { ...next, state: "completed", lease: void 0 };
+      } else if (action === "append" || action === "steer") {
+        if (!c.text || record.state === "uncertain") throw invalid("Task input is required; resolve uncertain task first");
+        next = { ...next, state: "queued", lease: void 0, artifact: void 0 };
+      } else if (action === "cancel" || action === "block" || action === "requeue") {
+        if (record.state === "uncertain" && action === "requeue" && !c.text) throw invalid("Record inspection finding before requeue");
+        next = { ...next, state: action === "cancel" ? "cancelled" : action === "block" ? "blocked" : "queued", lease: void 0, artifact: void 0 };
+      } else throw invalid("Unknown task action");
+    }
+    if (!human && ["submit", "checkpoint"].includes(action)) checkLease(record, c);
+    if (!human && !(meta == null ? void 0 : meta.replay) && needsReview(api.plugin.store.settings, path, meta)) {
+      const before = file instanceof import_obsidian.TFile ? await api.vault.read(file) : "";
+      const held = api.holdForConfirm(
+        action === "claim" ? "claim_agent_task" : action === "checkpoint" ? "checkpoint_agent_task" : "complete_agent_task",
+        path,
+        "task_transition",
+        { id, action, command: c, artifact, goalHash: contentHash(memo.text), resultPath: safeResultPath, path },
+        before,
+        `${action} \xB7 ${memo.text} \xB7 revision ${c.revision}${artifact ? "\n" + artifact.path + " " + artifact.hash : ""}`,
+        meta
+      );
+      try {
+        await api.plugin.store.saveCritical();
+      } catch (e) {
+        const proposal = api.getPendingWrite(held.pendingId);
+        if (proposal) {
+          proposal.transactionState = "failed";
+          proposal.stale = true;
+          proposal.failureReason = "Task proposal could not be persisted";
+        }
+        await api.plugin.store.saveCritical().catch(() => {
+        });
+        throw new ApiError("AUDIT_UNAVAILABLE", "Cannot persist task proposal", 503);
+      }
+      return held;
+    }
+    const event = { commandId: c.commandId, action, revision: next.revision, at: (/* @__PURE__ */ new Date()).toISOString(), actor, pendingId: meta == null ? void 0 : meta.id, text: inspecting ? `Review of interrupted ${(_f = (_e = record.applying) == null ? void 0 : _e.commandId) != null ? _f : "task"}: ${c.text}` : c.text, checkpoint: c.checkpoint, artifact };
+    const applying = { ...record, applying: event };
+    replaceRecord(api, applying);
+    await api.plugin.store.saveCritical().catch(() => {
+      applying.state = "uncertain";
+      throw new ApiError("AUDIT_UNAVAILABLE", "Cannot persist task intent", 503);
+    });
+    try {
+      if (artifact && (await readArtifact(api, artifact.path, human)).hash !== artifact.hash) throw conflict("Result changed before task commit");
+      if (!human && ["claim", "submit"].includes(action)) await validateSource(api, memo, record);
+      const projected = projectTaskTags(memo, next.state);
+      if (artifact) projected.resultPath = artifact.path;
+      else if (human && safeResultPath) projected.resultPath = safeResultPath;
+      if (next.state === "queued" || next.state === "cancelled" || next.state === "blocked") delete projected.resultPath;
+      const beforeWrite = (current, after) => {
+        var _a3;
+        if (!human && action !== "claim" && record.lease.expiresAt <= Date.now()) throw conflict("Task lease expired before write");
+        (_a3 = meta == null ? void 0 : meta.checkBase) == null ? void 0 : _a3.call(meta, current, after);
+        if (after !== void 0) event.projectionHash = contentHash(after);
+        if (current !== null) api.backupNote(path, current, meta);
+      };
+      const synced = await api.plugin.memos.syncTags(projected, path, beforeWrite);
+      if (synced === false) throw conflict("Task note/callout could not be located; inspect projection");
+      Object.assign(memo, projected);
+      if (!projected.resultPath) delete memo.resultPath;
+      next.events.push(event);
+      replaceRecord(api, next);
+      for (const pending of api.plugin.store.data.pendingWrites) {
+        if (pending.id === (meta == null ? void 0 : meta.id)) continue;
+        if (((_g = pending.taskGuard) == null ? void 0 : _g.taskId) === id || ["task_transition", "claim_agent_task", "complete_agent_task"].includes(pending.request.kind) && pending.request.args.id === id) {
+          pending.stale = true;
+          pending.failureReason = "Task revision advanced";
+        }
+      }
+      await api.plugin.store.saveCritical();
+      (_i = (_h = api.plugin).refreshViews) == null ? void 0 : _i.call(_h, true);
+      return { ...memo, task: human ? publicTask(next) : scopedPublicTask(api, next) };
+    } catch (error) {
+      replaceRecord(api, { ...applying, state: "uncertain" });
+      await api.plugin.store.saveCritical().catch(() => {
+      });
+      throw error;
+    }
+  };
+  return (meta == null ? void 0 : meta.taskLockHeld) ? work() : withTaskLock(api, id, work);
+}
+function recoverAgentTasks(apiData) {
+  var _a2;
+  let changed = false;
+  for (const rec of (_a2 = apiData.agentTasks) != null ? _a2 : []) {
+    if (rec.applying && rec.state !== "uncertain") {
+      rec.state = "uncertain";
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// src/agent/api.ts
+var import_obsidian11 = require("obsidian");
+
+// src/utils/log-error.ts
+function logError(sink, scope, error, category = "storage") {
+  console.error(`Sediment: ${scope}`, error);
+  const detail = error instanceof Error ? error.message : String(error);
+  try {
+    sink == null ? void 0 : sink.logDiagnostic(category, scope, detail, false);
+  } catch (sinkError) {
+    console.error("Sediment: \u8BCA\u65AD\u65E5\u5FD7\u5199\u5165\u5931\u8D25", sinkError);
+  }
+}
+function logWarning(sink, scope, message, category = "storage") {
+  console.warn(`Sediment: ${scope}`, message);
+  try {
+    sink == null ? void 0 : sink.logDiagnostic(category, scope, message, false);
+  } catch (e) {
+  }
+}
+
 // src/i18n/dict-en.ts
 var EN = {
+  "\u8BF7\u901A\u8FC7 Agent \u4EFB\u52A1\u770B\u677F\u4FEE\u6539\u4EFB\u52A1": "Modify this task from the Agent task board",
+  "\u53D6\u6D88\u4EFB\u52A1": "Cancel task",
+  "\u963B\u585E\u4EFB\u52A1": "Block task",
+  "\u7EA0\u504F\u5E76\u64A4\u56DE\u79DF\u7EA6": "Steer and revoke lease",
+  "\u8FFD\u52A0\u8981\u6C42": "Add instruction",
+  "\u6838\u67E5\u540E\u91CD\u65B0\u6392\u961F": "Requeue after inspection",
+  "\u4EBA\u5DE5\u5B8C\u6210": "Complete manually",
+  "\u9A8C\u6536\u901A\u8FC7": "Accept result",
+  "\u8BF7\u5148\u586B\u5199\u8BF4\u660E": "Enter a note first",
+  "\u8FFD\u52A0\u8981\u6C42\u6216\u6838\u67E5\u8BF4\u660E": "Additional instructions or inspection note",
+  "\u79DF\u7EA6\u5DF2\u8FC7\u671F": "Lease expired",
+  "\u5F85\u6838\u67E5": "Needs inspection",
+  "\u5DF2\u53D6\u6D88": "Cancelled",
+  "\u5DF2\u963B\u585E": "Blocked",
+  "\u5F85\u9A8C\u6536": "Awaiting acceptance",
+  "\u6267\u884C\u4E2D": "Running",
+  "\u5F85\u8BA4\u9886": "Unclaimed",
   "\u6B63\u5728\u63D0\u4EA4\u5BA1\u8BA1\u4E8B\u52A1": "Committing audit transaction",
   "\u4E8B\u52A1\u4E2D\u65AD\uFF0C\u9700\u4EBA\u5DE5\u68C0\u67E5": "Transaction interrupted; manual inspection required",
   "\u5FEB\u7167\u5185\u5BB9\u4E0D\u5339\u914D": "Snapshot contents do not match",
@@ -1553,7 +2098,7 @@ function inferCategory(title, content, tags, categories) {
 }
 
 // src/agent/api-review.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 
 // src/features/review-keys.ts
 function legacyReviewKey(call) {
@@ -1922,8 +2467,8 @@ function parseBridgeProposal(id, raw) {
     }
     const heading = optionalString(inputRaw2.heading, BRIDGE_MAX_FIELD_LENGTH);
     if (heading === null) return fail("invalid_schema", "patch_note.heading \u5FC5\u987B\u662F \u2264200 \u5B57\u7B26\u7684\u5B57\u7B26\u4E32");
-    const find = optionalString(inputRaw2.find, BRIDGE_MAX_FIELD_LENGTH);
-    if (find === null) return fail("invalid_schema", "patch_note.find \u5FC5\u987B\u662F \u2264200 \u5B57\u7B26\u7684\u5B57\u7B26\u4E32");
+    const find2 = optionalString(inputRaw2.find, BRIDGE_MAX_FIELD_LENGTH);
+    if (find2 === null) return fail("invalid_schema", "patch_note.find \u5FC5\u987B\u662F \u2264200 \u5B57\u7B26\u7684\u5B57\u7B26\u4E32");
     const mode = oneOf(inputRaw2.mode, ["replace", "append", "prepend"]);
     if (mode === null) return fail("invalid_schema", "patch_note.mode \u53EA\u80FD\u662F replace / append / prepend");
     const operation = oneOf(inputRaw2.operation, [
@@ -1933,7 +2478,7 @@ function parseBridgeProposal(id, raw) {
       "update_frontmatter"
     ]);
     if (operation === null) return fail("invalid_schema", "patch_note.operation \u975E\u6CD5");
-    if (operation !== "update_frontmatter" && !heading && !find) {
+    if (operation !== "update_frontmatter" && !heading && !find2) {
       return fail("invalid_schema", "patch_note \u9700\u8981 heading \u6216 find");
     }
     const index = inputRaw2.index;
@@ -1948,7 +2493,7 @@ function parseBridgeProposal(id, raw) {
     }
     const input2 = { path, content: inputRaw2.content };
     if (heading !== void 0) input2.heading = heading;
-    if (find !== void 0) input2.find = find;
+    if (find2 !== void 0) input2.find = find2;
     if (mode !== void 0) input2.mode = mode;
     if (operation !== void 0) input2.operation = operation;
     if (index !== void 0) input2.index = index;
@@ -1990,159 +2535,10 @@ function parseBridgeProposal(id, raw) {
 }
 
 // src/agent/api-patch.ts
+var import_obsidian3 = require("obsidian");
+
+// src/tracker.ts
 var import_obsidian2 = require("obsidian");
-
-// src/agent/review-policy.ts
-function inFolder(path, folder) {
-  const name = folder.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-  return !!name && !name.split("/").some((part) => !part || part === "." || part === "..") && path.startsWith(name + "/");
-}
-function needsReview(settings, path, meta, operation = "edit") {
-  var _a2, _b;
-  if ((meta == null ? void 0 : meta.hold) || (meta == null ? void 0 : meta.changeSetId)) return true;
-  if ((_a2 = settings.agentReviewFolders) == null ? void 0 : _a2.split(/[,，\n]/).some((folder) => inFolder(path.toLowerCase(), folder.toLowerCase()))) return true;
-  if (settings.agentReviewOverwrites && operation === "overwrite") return true;
-  if (settings.agentWorkMode !== "confirm") return false;
-  return operation !== "create" || !inFolder(path, (_b = settings.agentAutoCreateFolder) != null ? _b : "");
-}
-function reviewRisk(item) {
-  if (item.stale || item.beforeTruncated || item.afterTruncated || item.request.args.mode === "overwrite" || item.request.kind === "revert_agent_change") return "high";
-  if (item.expectAbsent) return "low";
-  return item.before.length > 100 && item.after.length < item.before.length / 2 ? "high" : "medium";
-}
-function setKey(item) {
-  var _a2;
-  return JSON.stringify([item.agent, (_a2 = item.changeSetId) != null ? _a2 : ""]);
-}
-
-// src/tracker.ts
-var import_obsidian = require("obsidian");
-
-// src/utils/dates.ts
-function dateKey(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-function parseKey(key) {
-  const [y, m, d] = key.split("-").map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
-}
-function isValidDateKey(key) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
-  if (!match) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const date = new Date(year, month - 1, day);
-  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
-}
-function addDays(d, n) {
-  const r = new Date(d);
-  r.setDate(r.getDate() + n);
-  return r;
-}
-function startOfWeek(d, weekStart) {
-  const r = new Date(d);
-  r.setHours(0, 0, 0, 0);
-  const diff = (r.getDay() - weekStart + 7) % 7;
-  r.setDate(r.getDate() - diff);
-  return r;
-}
-function endOfWeek(d, weekStart) {
-  return addDays(startOfWeek(d, weekStart), 6);
-}
-function eachDay(start, end) {
-  const out = [];
-  const s = new Date(start);
-  s.setHours(0, 0, 0, 0);
-  const e = new Date(end);
-  e.setHours(0, 0, 0, 0);
-  for (let d = s; d <= e; d = addDays(d, 1)) out.push(dateKey(d));
-  return out;
-}
-function lastNDays(n, end = /* @__PURE__ */ new Date()) {
-  return Array.from({ length: n }, (_, i) => dateKey(addDays(end, -(n - 1 - i))));
-}
-function formatDailyNoteName(format, d) {
-  return format.replace(/YYYY/g, String(d.getFullYear())).replace(/MM/g, String(d.getMonth() + 1).padStart(2, "0")).replace(/DD/g, String(d.getDate()).padStart(2, "0")).replace(/M/g, String(d.getMonth() + 1)).replace(/D/g, String(d.getDate()));
-}
-function parseDailyNoteDate(path, folder, format) {
-  const norm = normalizeFolder(folder);
-  const prefix = norm ? `${norm}/` : "";
-  if (!path.startsWith(prefix)) return null;
-  const name = path.slice(prefix.length).replace(/\.md$/i, "");
-  const tokens = [];
-  let pattern = "^";
-  for (let i = 0; i < format.length; ) {
-    if (format.startsWith("YYYY", i)) {
-      pattern += "(\\d{4})";
-      tokens.push("Y");
-      i += 4;
-    } else if (format.startsWith("MM", i)) {
-      pattern += "(\\d{2})";
-      tokens.push("M");
-      i += 2;
-    } else if (format.startsWith("DD", i)) {
-      pattern += "(\\d{2})";
-      tokens.push("D");
-      i += 2;
-    } else if (format[i] === "M") {
-      pattern += "(\\d{1,2})";
-      tokens.push("M");
-      i += 1;
-    } else if (format[i] === "D") {
-      pattern += "(\\d{1,2})";
-      tokens.push("D");
-      i += 1;
-    } else {
-      pattern += /[.*+?^${}()|[\]\\]/.test(format[i]) ? `\\${format[i]}` : format[i];
-      i += 1;
-    }
-  }
-  pattern += "$";
-  const match = new RegExp(pattern).exec(name);
-  if (!match) return null;
-  let year = -1;
-  let month = -1;
-  let day = -1;
-  tokens.forEach((token, index) => {
-    const value = Number(match[index + 1]);
-    if (token === "Y") year = value;
-    else if (token === "M") month = value;
-    else day = value;
-  });
-  if (tokens.length !== 3 || year < 0 || month < 0 || day < 0) return null;
-  const parsed = new Date(year, month - 1, day);
-  if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) return null;
-  return dateKey(parsed);
-}
-function dailyNotePath(settings, date) {
-  const folder = normalizeFolder(settings.dailyNoteFolder);
-  const name = formatDailyNoteName(settings.dailyNoteFormat || "YYYY-MM-DD", date);
-  return folder ? `${folder}/${name}.md` : `${name}.md`;
-}
-function hhmm(d) {
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-function localHHmm(iso) {
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? iso : hhmm(d);
-}
-function localStamp(iso, withSeconds = false) {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  const base = `${dateKey(d)} ${hhmm(d)}`;
-  return withSeconds ? `${base}:${String(d.getSeconds()).padStart(2, "0")}` : base;
-}
-function isSameLocalDay(iso, key) {
-  const d = new Date(iso);
-  return !isNaN(d.getTime()) && dateKey(d) === key;
-}
-
-// src/tracker.ts
 var defaultClock = {
   now: () => Date.now(),
   setTimeout: (fn, ms) => window.setTimeout(fn, ms),
@@ -2241,12 +2637,12 @@ var Tracker = class {
     const vault = this.plugin.app.vault;
     this.plugin.registerEvent(
       vault.on("create", (file) => {
-        if (this.active && file instanceof import_obsidian.TFile) void this.onCreate(file);
+        if (this.active && file instanceof import_obsidian2.TFile) void this.onCreate(file);
       })
     );
     this.plugin.registerEvent(
       vault.on("modify", (file) => {
-        if (this.active && file instanceof import_obsidian.TFile) this.scheduleModify(file);
+        if (this.active && file instanceof import_obsidian2.TFile) this.scheduleModify(file);
       })
     );
     this.plugin.registerEvent(
@@ -2354,7 +2750,7 @@ var Tracker = class {
     this.clock.clearTimeout(pending.timer);
     this.agentWrites.delete(path);
     const file = this.plugin.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof import_obsidian.TFile)) {
+    if (!(file instanceof import_obsidian2.TFile)) {
       this.baseline.delete(path);
       return;
     }
@@ -2503,16 +2899,6 @@ var Tracker = class {
     this.store.updateDay(this.store.todayKey(), (day) => {
       day.edits += 1;
     });
-  }
-};
-
-// src/agent/errors.ts
-var AGENT_API_VERSION = 1;
-var ApiError = class extends Error {
-  constructor(code, message, status = 400) {
-    super(message);
-    this.code = code;
-    this.status = status;
   }
 };
 
@@ -2672,7 +3058,7 @@ var patchMethods = {
     const safe = safeAgentPath(input.path, this.vault.configDir);
     this.assertPathAllowed(safe, "patch");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian2.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
+    if (!(file instanceof import_obsidian3.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
     const before = await this.vault.read(file);
     if (typeof input.expectedMtime === "number" && input.expectedMtime !== file.stat.mtime) {
       throw new ApiError("VERSION_CONFLICT", `\u6587\u4EF6\u5DF2\u88AB\u4FEE\u6539\uFF1A${safe}\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u540E\u518D\u5199\u5165`, 409);
@@ -2736,7 +3122,7 @@ var patchMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "patch");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian2.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
+    if (!(file instanceof import_obsidian3.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
     const before = await this.vault.read(file);
     if (ifMatch && versionOf(before) !== ifMatch) {
       throw new ApiError("VERSION_CONFLICT", `\u7248\u672C\u51B2\u7A81\uFF1A${safe} \u5DF2\u88AB\u4FEE\u6539\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u540E\u518D\u5199\u5165`, 409);
@@ -2780,7 +3166,7 @@ var reviewMethods = {
     const agentName = (meta.agent || "agent").slice(0, 200);
     const toolName = tool.slice(0, 200);
     const target = this.vault.getAbstractFileByPath(path);
-    const expectAbsent = (_b = meta.expectAbsent) != null ? _b : !(target instanceof import_obsidian3.TFile);
+    const expectAbsent = (_b = meta.expectAbsent) != null ? _b : !(target instanceof import_obsidian4.TFile);
     const beforeHash = expectAbsent ? void 0 : contentHash(before);
     const beforeTruncated = before.length > PREVIEW_LIMIT;
     const previewBefore = beforeTruncated ? `${before.slice(0, PREVIEW_LIMIT)}${TRUNCATION_NOTE}` : before;
@@ -2801,6 +3187,7 @@ var reviewMethods = {
       ...meta.rationale ? { rationale: meta.rationale.slice(0, 500) } : {},
       path,
       request: { kind, args: storedArgs },
+      ...meta.taskGuard ? { taskGuard: meta.taskGuard } : {},
       transactionState: "pending",
       ...["write_note", "patch_note", "frontmatter", "knowledge"].includes(kind) ? { expectedAfterHash: contentHash(after) } : {},
       before: previewBefore,
@@ -2822,7 +3209,7 @@ var reviewMethods = {
     const message = tf("confirm \u6A21\u5F0F\u4E0B\u5199\u5165\u5DF2\u6302\u8D77\u5F85\u5BA1\uFF1A{path}", { path });
     this.plugin.store.logDiagnostic("storage", message, `${id} \xB7 ${tool}`);
     if (meta.source !== "bridge") {
-      new import_obsidian3.Notice(`${t("\u5F85\u5BA1\u5199\u5165")}\uFF1A${path}`);
+      new import_obsidian4.Notice(`${t("\u5F85\u5BA1\u5199\u5165")}\uFF1A${path}`);
     }
     return { pending: true, pendingId: id, path, message };
   },
@@ -2912,7 +3299,7 @@ var reviewMethods = {
   async assertPendingUnchanged(record) {
     const file = this.vault.getAbstractFileByPath(record.path);
     if (record.expectAbsent) {
-      if (file instanceof import_obsidian3.TFile) {
+      if (file instanceof import_obsidian4.TFile) {
         throw new ApiError(
           "CONTENT_CHANGED",
           tf("\u5F85\u5BA1\u76EE\u6807\u5728\u6302\u8D77\u540E\u88AB\u521B\u5EFA\uFF0C\u8BF7\u9A73\u56DE\u540E\u8BA9 Agent \u91CD\u53D1\uFF1A{path}", { path: record.path }),
@@ -2922,12 +3309,12 @@ var reviewMethods = {
       return;
     }
     if (!record.expectAbsent && record.beforeHash === void 0) {
-      if (!(file instanceof import_obsidian3.TFile) || record.beforeTruncated || await this.vault.read(file) !== record.before) {
+      if (!(file instanceof import_obsidian4.TFile) || record.beforeTruncated || await this.vault.read(file) !== record.before) {
         throw new ApiError("CONTENT_CHANGED", "Legacy approval baseline cannot be verified", 409);
       }
       record.beforeHash = contentHash(record.before);
     }
-    if (!(file instanceof import_obsidian3.TFile)) {
+    if (!(file instanceof import_obsidian4.TFile)) {
       throw new ApiError(
         "STALE_PENDING",
         tf("\u5F85\u5BA1\u5199\u5165\u5DF2\u5931\u6548\uFF08\u76EE\u6807\u88AB\u5220\u9664\u6216\u79FB\u52A8\uFF09\uFF1A{path}\uFF0C\u8BF7\u9A73\u56DE\u540E\u8BA9 Agent \u91CD\u53D1", { path: record.path }),
@@ -2985,6 +3372,7 @@ var reviewMethods = {
       try {
         const expected = record.beforeHash;
         await this.replayPending(record.request, record.agent, record.after, (current, next) => {
+          if (record.taskGuard) checkTaskGuard(this, record.taskGuard);
           if (next !== void 0) {
             const exact = ["write_note", "patch_note", "frontmatter", "knowledge"].includes(record.request.kind) || record.request.kind === "worklog" && record.request.args.logTime;
             if (exact && (record.expectedAfterHash ? contentHash(next) !== record.expectedAfterHash : !record.afterTruncated && next !== record.after)) {
@@ -3053,7 +3441,7 @@ ${payload}`;
         )) == null ? void 0 : _e.id;
         let afterHash = committedHash;
         const landed = this.vault.getAbstractFileByPath(record.path);
-        if (!afterHash && landed instanceof import_obsidian3.TFile) {
+        if (!afterHash && landed instanceof import_obsidian4.TFile) {
           try {
             afterHash = contentHash(await this.vault.read(landed));
           } catch (e) {
@@ -3092,7 +3480,7 @@ ${payload}`;
     const failed = [];
     for (const id of new Set(ids)) {
       try {
-        await reviewMethods.approvePendingWrite.call(this, id);
+        await this.approvePendingWrite(id);
         approved.push(id);
       } catch (error) {
         failed.push({ id, error: error instanceof Error ? error.message : String(error) });
@@ -3242,11 +3630,18 @@ ${payload}`;
         await this.snapshotTasks(true, meta);
         return;
       case "claim_agent_task":
-        await this.claimAgentTask(str(args.id), false, meta);
-        return;
       case "complete_agent_task":
-        await this.completeAgentTask(str(args.id), args.resultPath ? str(args.resultPath) : void 0, false, meta);
+        throw new ApiError("STALE_PENDING", "Legacy task proposal must be resubmitted with its revision and lease", 409);
+      case "task_transition": {
+        const action = str(args.action);
+        if (!["claim", "submit", "checkpoint"].includes(action)) throw new ApiError("INVALID_PENDING", "Invalid task action", 400);
+        meta.taskCommand = requireRecord(args.command);
+        meta.taskArtifact = args.artifact;
+        meta.taskGoalHash = str(args.goalHash);
+        meta.taskLockHeld = true;
+        await executeTaskAction(this, action, str(args.id), args.resultPath ? str(args.resultPath) : void 0, false, meta);
         return;
+      }
       case "revert_agent_change":
         await this.revertAgentChange(str(args.id), meta);
         return;
@@ -3257,7 +3652,7 @@ ${payload}`;
 };
 
 // src/agent/api-queries.ts
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 
 // src/features/review.ts
 function buildWeeklyReview(store, anchor, canRead = () => true) {
@@ -3760,7 +4155,7 @@ var queryMethods = {
       agentTasks: this.plugin.store.data.memos.filter(
         (memo) => {
           var _a3, _b;
-          return this.isReadableMemo(memo) && memo.tags.includes("to-agent") && !memo.converted && !memo.archived && this.isReadablePath((_a3 = memo.sourcePath) != null ? _a3 : "") && this.isReadablePath((_b = memo.resultPath) != null ? _b : "");
+          return this.isReadableMemo(memo) && taskVisible(getTaskRecord(this.plugin.store.data.agentTasks, memo), memo) && this.isReadablePath((_a3 = memo.sourcePath) != null ? _a3 : "") && this.isReadablePath((_b = memo.resultPath) != null ? _b : "");
         }
       ),
       pendingWrites: ((_a2 = this.plugin.store.data.pendingWrites) != null ? _a2 : []).filter((record) => this.isReadablePath(record.path)).length
@@ -3781,7 +4176,7 @@ var queryMethods = {
     const safe = safeAgentPath(snapshot.path, this.vault.configDir);
     this.assertPathAllowed(safe, "overwrite");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian4.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
+    if (!(file instanceof import_obsidian5.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
     if (this.hasDeniedTag(file)) {
       throw new ApiError("FORBIDDEN", `\u64A4\u9500\u88AB\u62D2\u7EDD\uFF1A${safe} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E`, 403);
     }
@@ -3810,7 +4205,7 @@ var queryMethods = {
 };
 
 // src/agent/api-note-queries.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var noteQueryMethods = {
   listNotes(folder = "", limit = 50) {
     this.assertOperation("read");
@@ -3893,7 +4288,7 @@ var noteQueryMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian5.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
+    if (!(file instanceof import_obsidian6.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
     if (this.hasDeniedTag(file)) {
       throw new ApiError("FORBIDDEN", tf("\u8BBF\u95EE\u88AB\u62D2\u7EDD\uFF1A{path} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E", { path: safe }), 403);
     }
@@ -3904,7 +4299,7 @@ var noteQueryMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian5.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
+    if (!(file instanceof import_obsidian6.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
     if (this.hasDeniedTag(file)) {
       throw new ApiError("FORBIDDEN", tf("\u8BBF\u95EE\u88AB\u62D2\u7EDD\uFF1A{path} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E", { path: safe }), 403);
     }
@@ -3922,7 +4317,7 @@ var noteQueryMethods = {
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
     const file = this.vault.getAbstractFileByPath(safe);
-    if (!(file instanceof import_obsidian5.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
+    if (!(file instanceof import_obsidian6.TFile)) throw new ApiError("NOT_FOUND", `\u7B14\u8BB0\u4E0D\u5B58\u5728\uFF1A${safe}`, 404);
     if (this.hasDeniedTag(file)) {
       throw new ApiError("FORBIDDEN", tf("\u8BBF\u95EE\u88AB\u62D2\u7EDD\uFF1A{path} \u5E26\u6709\u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E", { path: safe }), 403);
     }
@@ -3946,388 +4341,6 @@ var import_obsidian8 = require("obsidian");
 
 // src/features/tasks.ts
 var import_obsidian7 = require("obsidian");
-
-// src/features/memo.ts
-var import_obsidian6 = require("obsidian");
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function isAgentTodoMemo(memo) {
-  return memo.tags.includes("to-agent") && !memo.converted && !memo.archived;
-}
-function headingIndex(content, heading) {
-  var _a2;
-  const match = content.match(new RegExp(`^${escapeRegExp(heading)}[ \\t]*$`, "m"));
-  return (_a2 = match == null ? void 0 : match.index) != null ? _a2 : -1;
-}
-var BULLET_PREFIX = /^[-*+•]\s+/;
-var NUMBER_PREFIX = /^\d{1,2}[.、)](?!\d)\s*/;
-function parseTodoItems(text) {
-  const lines = text.split("\n").map((l) => l.trim().replace(BULLET_PREFIX, "").trim()).filter(Boolean);
-  const splitLine = (line) => line.split(/[|｜]/).flatMap((part) => {
-    const numbered = part.split(/(?:^|\s)(?:\d{1,2}[.、)](?!\d)\s*)/).map((s) => s.trim()).filter(Boolean);
-    return numbered.length > 1 ? numbered : [part.replace(NUMBER_PREFIX, "").trim()];
-  }).filter(Boolean);
-  const flat = lines.flatMap(splitLine).filter(Boolean);
-  if (flat.length <= 1) return { items: flat };
-  const first = lines[0];
-  const colon = /:\/\//.test(first) ? null : first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
-  if (colon) {
-    const parent = colon[1].replace(NUMBER_PREFIX, "").replace(BULLET_PREFIX, "").trim();
-    const rest = [colon[2], ...lines.slice(1)].flatMap(splitLine).filter(Boolean);
-    if (parent && rest.length > (colon[2].trim() ? 1 : 0)) return { parent, items: rest };
-  }
-  return { items: flat };
-}
-function parseTodoPrefix(text) {
-  var _a2, _b;
-  const match = text.match(/^\s*#(?:todo|task)\b[ \t]*([\s\S]*)$/i);
-  if (!match) return null;
-  const lines = match[1].split(/\r?\n/);
-  let rest = ((_a2 = lines.shift()) != null ? _a2 : "").trim();
-  const now = /* @__PURE__ */ new Date();
-  let date = dateKey(now);
-  let time = "";
-  let invalidDate = false;
-  let invalidTime = false;
-  const useDate = (candidate) => {
-    if (isValidDateKey(candidate)) date = candidate;
-    else {
-      date = dateKey(now);
-      invalidDate = true;
-    }
-  };
-  const full = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$/);
-  const short = rest.match(/^(\d{1,2})-(\d{1,2})\s*(.*)$/);
-  const cnDay = rest.match(/^(\d{1,2})[月/](\d{1,2})[日号]?\s*(.*)$/);
-  const relative = { \u4ECA\u5929: 0, \u660E\u65E5: 1, \u660E\u5929: 1, \u540E\u5929: 2, \u5927\u540E\u5929: 3 };
-  const relMatch = rest.match(/^(今天|明日|明天|后天|大后天)\s*(.*)$/);
-  if (full) {
-    useDate(`${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`);
-    rest = full[4].trim();
-  } else if (short) {
-    let year = now.getFullYear();
-    const candidate = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
-    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
-    useDate(`${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`);
-    rest = short[3].trim();
-  } else if (cnDay) {
-    let year = now.getFullYear();
-    const candidate = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
-    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
-    useDate(`${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`);
-    rest = cnDay[3].trim();
-  } else if (relMatch && relative[relMatch[1]] !== void 0) {
-    const d = new Date(now);
-    d.setDate(d.getDate() + relative[relMatch[1]]);
-    date = dateKey(d);
-    rest = relMatch[2].trim();
-  }
-  const timeMatch = rest.match(/^(\d{1,2}):(\d{2})\s*(.*)$/);
-  const cnTime = rest.match(/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点(半)?\s*(.*)$/);
-  if (timeMatch) {
-    const hour = Number(timeMatch[1]);
-    const minute = Number(timeMatch[2]);
-    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
-      time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
-    } else {
-      invalidTime = true;
-    }
-    rest = timeMatch[3].trim();
-  } else if (cnTime) {
-    let hour = Number(cnTime[2]);
-    const period = (_b = cnTime[1]) != null ? _b : "";
-    if (period === "\u665A\u4E0A") {
-      if (hour < 12) hour += 12;
-      else if (hour === 12) hour = 0;
-    } else if (period === "\u4E0B\u5348") {
-      if (hour < 12) hour += 12;
-    }
-    if (period === "\u51CC\u6668" && hour === 12) hour = 0;
-    if (hour >= 0 && hour <= 23) {
-      const minute = cnTime[3] ? "30" : "00";
-      time = `${String(hour).padStart(2, "0")}:${minute}`;
-    } else {
-      invalidTime = true;
-    }
-    rest = cnTime[4].trim();
-  }
-  const content = [rest, ...lines].join("\n").trim();
-  if (!content) return null;
-  return {
-    content,
-    date,
-    time,
-    ...invalidDate ? { invalidDate: true } : {},
-    ...invalidTime ? { invalidTime: true } : {}
-  };
-}
-var MemoManager = class {
-  constructor(plugin) {
-    this.plugin = plugin;
-  }
-  get store() {
-    return this.plugin.store;
-  }
-  async add(text, tags = [], source, options) {
-    var _a2;
-    const clean = text.trim();
-    if (!clean) return null;
-    const now = /* @__PURE__ */ new Date();
-    const todo = (options == null ? void 0 : options.path) || !enabled(this.store.settings, "tasks") ? null : parseTodoPrefix(clean);
-    if (todo) {
-      if (todo.invalidDate) new import_obsidian6.Notice(t("\u65E5\u671F\u65E0\u6548\uFF0C\u5DF2\u6309\u4ECA\u5929\u5904\u7406"));
-      if (todo.invalidTime) new import_obsidian6.Notice(t("\u65F6\u95F4\u65E0\u6548\uFF0C\u5DF2\u5FFD\u7565"));
-      const group = parseTodoItems(todo.content);
-      const added = await this.addTasks(group, todo.date, todo.time);
-      if (!added) return null;
-      return {
-        id: `task-${now.getTime().toString(36)}`,
-        date: todo.date,
-        time: todo.time || hhmm(/* @__PURE__ */ new Date()),
-        text: todo.content,
-        tags: ["task"],
-        converted: true,
-        isTask: true
-      };
-    }
-    const memo = {
-      id: `${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      // 采纳重放按挂起当天归属，避免跨零点采纳把速记记到第二天。
-      date: (options == null ? void 0 : options.date) && isValidDateKey(options.date) ? options.date : dateKey(now),
-      time: hhmm(now),
-      text: clean,
-      tags,
-      converted: false,
-      ...source ? { sourcePath: source.path, sourceLine: source.line } : {}
-    };
-    try {
-      memo.vaultPath = (_a2 = options == null ? void 0 : options.path) != null ? _a2 : this.dailyNotePath(memo.date);
-      await this.appendToDailyNote(memo, memo.vaultPath, options == null ? void 0 : options.beforeWrite);
-    } catch (error) {
-      if (options == null ? void 0 : options.path) throw error;
-      logError(this.plugin.store, "\u901F\u8BB0\u5199\u5165\u65E5\u8BB0\u5931\u8D25", error);
-      new import_obsidian6.Notice(t("\u901F\u8BB0\u5199\u5165\u65E5\u8BB0\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u8F93\u5165\uFF0C\u8BF7\u91CD\u8BD5"));
-      return null;
-    }
-    this.store.addMemo(memo);
-    new import_obsidian6.Notice(t("\u901F\u8BB0\u5DF2\u8BB0\u5F55"));
-    return memo;
-  }
-  dailyNotePath(date) {
-    return dailyNotePath(this.store.settings, parseKey(date));
-  }
-  /** 自定义标题若漏写 # 则补成二级标题，保证按行精确匹配。 */
-  memoHeading() {
-    const raw = this.store.settings.memoHeading.trim();
-    if (!raw) return "## \u901F\u8BB0";
-    return /^#{1,6}\s/.test(raw) ? raw : `## ${raw}`;
-  }
-  /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
-   *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
-   *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
-   *  有父项时父项带勾选框，子项缩进一级各自带勾选框；无父项则并列。
-   *  @param date YYYY-MM-DD；@param time HH:mm（可空，空则只写日期）。 */
-  async addTasks(group, date, time) {
-    const items = group.items.map((s) => s.trim()).filter(Boolean);
-    if (items.length === 0) return false;
-    const vault = this.plugin.app.vault;
-    const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
-    const path = this.dailyNotePath(date);
-    try {
-      await ensureFolder(vault, folder);
-      await ensureParentFolder(vault, path);
-      const existing = vault.getAbstractFileByPath(path);
-      const file = existing instanceof import_obsidian6.TFile ? existing : await vault.create(path, `# ${date}
-
-`);
-      await vault.process(file, (content) => {
-        const stamp = time ? `${time} \xB7 ` : "";
-        const lines = group.parent ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `	- [ ] ${stamp}${s}`)] : items.map((s) => `- [ ] ${stamp}${s}`);
-        const block = lines.join("\n");
-        const heading = "## \u5F85\u529E";
-        const index = headingIndex(content, heading);
-        let next;
-        if (index >= 0) {
-          const lineEnd = content.indexOf("\n", index);
-          const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-          next = `${content.slice(0, insertAt)}${block}
-${content.slice(insertAt)}`;
-        } else {
-          next = `${content.trimEnd()}
-
-${heading}
-
-${block}
-`;
-        }
-        return next;
-      });
-    } catch (error) {
-      new import_obsidian6.Notice(tf("\u5F85\u529E\u5199\u5165\u5931\u8D25\uFF1A{error}", { error: error instanceof Error ? error.message : String(error) }));
-      return false;
-    }
-    new import_obsidian6.Notice(t("\u5F85\u529E\u5DF2\u52A0\u5165\u65E5\u8BB0"));
-    return true;
-  }
-  /** 单条待办的兼容入口（保留给可能的外部调用）。 */
-  async addTask(text, date, time) {
-    return this.addTasks({ items: [text] }, date, time);
-  }
-  async appendToDailyNote(memo, frozenPath, beforeWrite) {
-    const vault = this.plugin.app.vault;
-    const path = frozenPath != null ? frozenPath : this.dailyNotePath(memo.date);
-    await ensureParentFolder(vault, path);
-    const existing = vault.getAbstractFileByPath(path);
-    const render = (content) => {
-      const heading = this.memoHeading();
-      const callout = `${this.calloutHeader(memo)}
-${memo.text.split("\n").map((line) => `> ${line}`).join("\n")}
-`;
-      const index = headingIndex(content, heading);
-      let next;
-      if (index >= 0) {
-        const lineEnd = content.indexOf("\n", index);
-        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
-        next = `${content.slice(0, insertAt)}
-${callout}${content.slice(insertAt)}`;
-      } else {
-        next = `${content.trimEnd()}
-
-${heading}
-
-${callout}`;
-      }
-      return next;
-    };
-    if (existing instanceof import_obsidian6.TFile) {
-      await vault.process(existing, (current) => {
-        const next = render(current);
-        beforeWrite == null ? void 0 : beforeWrite(current, next);
-        return next;
-      });
-    } else {
-      const next = render(`# ${memo.date}
-
-`);
-      beforeWrite == null ? void 0 : beforeWrite(null, next);
-      await vault.create(path, next);
-    }
-  }
-  calloutHeader(memo) {
-    const tagStr = memo.tags.length ? ` ${memo.tags.map((tag) => `#${tag.replace(/^#/, "")}`).join(" ")}` : "";
-    return `> [!memo] ${memo.time}${tagStr} %%memo:${memo.id}%%`;
-  }
-  /**
-   * 在日记文本中定位某条速记的 Callout 行区间 [start, end)。
-   * 优先按行内 id 锚点匹配；旧数据没有锚点时回退「时间 + 正文首行」双重匹配，
-   * 避免误改同一分钟的另一条速记。
-   */
-  findCalloutRange(lines, memo, textOverride) {
-    const anchor = `%%memo:${memo.id}%%`;
-    const rangeAt = (i) => {
-      let end = i + 1;
-      while (end < lines.length && lines[end].startsWith(">")) end += 1;
-      return { start: i, end };
-    };
-    for (let i = 0; i < lines.length; i += 1) {
-      if (lines[i].startsWith("> [!memo]") && lines[i].includes(anchor)) return rangeAt(i);
-    }
-    const headerPrefix = `> [!memo] ${memo.time}`;
-    const memoLines = (textOverride != null ? textOverride : memo.text).split("\n");
-    for (let i = 0; i < lines.length; i += 1) {
-      if (!lines[i].startsWith(headerPrefix)) continue;
-      let match = true;
-      for (let j = 0; j < memoLines.length; j += 1) {
-        if (lines[i + 1 + j] !== `> ${memoLines[j]}`) {
-          match = false;
-          break;
-        }
-      }
-      if (!match) continue;
-      return rangeAt(i);
-    }
-    return null;
-  }
-  /** 把 data.json 里的最新标签同步回日记 Callout（claim/complete/编辑后调用）。 */
-  async syncTags(memo, frozenPath, beforeWrite) {
-    var _a2;
-    const file = this.plugin.app.vault.getAbstractFileByPath((_a2 = frozenPath != null ? frozenPath : memo.vaultPath) != null ? _a2 : this.dailyNotePath(memo.date));
-    if (!(file instanceof import_obsidian6.TFile)) {
-      beforeWrite == null ? void 0 : beforeWrite(null, "");
-      return;
-    }
-    await this.plugin.app.vault.process(file, (data) => {
-      const lines = data.split("\n");
-      const range = this.findCalloutRange(lines, memo);
-      if (!range) return data;
-      lines[range.start] = this.calloutHeader(memo);
-      const next = lines.join("\n");
-      beforeWrite == null ? void 0 : beforeWrite(data, next);
-      return next;
-    });
-  }
-  /** 重写或删除日记里的 Callout。nextText 为 null 表示删除整块。返回是否匹配成功。 */
-  async updateCallout(memo, nextText, oldText) {
-    const file = this.plugin.app.vault.getAbstractFileByPath(this.dailyNotePath(memo.date));
-    if (!(file instanceof import_obsidian6.TFile)) return false;
-    let found = false;
-    await this.plugin.app.vault.process(file, (data) => {
-      const lines = data.split("\n");
-      const range = this.findCalloutRange(lines, memo, oldText);
-      if (!range) return data;
-      found = true;
-      if (nextText === null) {
-        let start = range.start;
-        let end = range.end;
-        if (lines[start - 1] === "") start -= 1;
-        else if (lines[end] === "") end += 1;
-        lines.splice(start, end - start);
-      } else {
-        const body = nextText.split("\n").map((line) => `> ${line}`);
-        lines.splice(range.start, range.end - range.start, this.calloutHeader(memo), ...body);
-      }
-      return lines.join("\n");
-    });
-    return found;
-  }
-  /** 编辑速记正文（可选同时改标签），双写同步日记 Callout；失配时明确提示。 */
-  async edit(id, text, tags) {
-    const memo = this.store.data.memos.find((item) => item.id === id);
-    if (!memo) return null;
-    const clean = text.trim();
-    if (!clean) return null;
-    const oldText = memo.text;
-    const nextTags = tags ? tags.map((tag) => tag.replace(/^#/, "")).filter(Boolean) : memo.tags;
-    const synced = await this.updateCallout({ ...memo, tags: nextTags }, clean, oldText);
-    memo.text = clean;
-    memo.tags = nextTags;
-    this.store.scheduleSave();
-    new import_obsidian6.Notice(synced ? t("\u901F\u8BB0\u5DF2\u66F4\u65B0") : t("\u672A\u627E\u5230\u65E5\u8BB0\u4E2D\u5BF9\u5E94\u6761\u76EE\uFF0C\u901F\u8BB0\u5DF2\u66F4\u65B0\u4F46\u65E5\u8BB0\u672A\u540C\u6B65"));
-    return memo;
-  }
-  /** 删除速记：data.json 与日记 Callout 一起移除；失配时尽力按旧文本清理并提示。 */
-  async remove(id) {
-    const index = this.store.data.memos.findIndex((item) => item.id === id);
-    if (index < 0) return false;
-    const memo = this.store.data.memos[index];
-    const synced = await this.updateCallout(memo, null);
-    this.store.data.memos.splice(index, 1);
-    this.store.scheduleSave();
-    new import_obsidian6.Notice(synced ? t("\u901F\u8BB0\u5DF2\u5220\u9664") : t("\u672A\u627E\u5230\u65E5\u8BB0\u4E2D\u5BF9\u5E94\u6761\u76EE\uFF0C\u4EC5\u5220\u9664\u4E86\u901F\u8BB0\u8BB0\u5F55"));
-    return true;
-  }
-  /** 归档/取消归档：只影响列表与积压统计，日记里的历史记录保留。 */
-  setArchived(id, archived) {
-    const memo = this.store.data.memos.find((item) => item.id === id);
-    if (!memo) return null;
-    memo.archived = archived;
-    this.store.scheduleSave();
-    return memo;
-  }
-};
-
-// src/features/tasks.ts
 var CHECKBOX = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
 var TASK_TAG = /(^|\s)#(task|todo)\b/i;
 var TEMPLATE_FOLDER = /(^|\/)[Tt]emplates\//;
@@ -4408,17 +4421,26 @@ var TaskManager = class {
   }
   /** 速记委派的 Agent 任务（不读库）。 */
   agentTasks() {
-    return this.plugin.store.data.memos.filter(isAgentTodoMemo).map((memo) => ({
-      path: "",
-      line: 0,
-      text: memo.text,
-      date: memo.date,
-      checked: false,
-      depth: 0,
-      sourcePath: memo.sourcePath,
-      sourceLine: memo.sourceLine,
-      memoId: memo.id
-    }));
+    return this.plugin.store.data.memos.filter((memo) => taskVisible(getTaskRecord(this.plugin.store.data.agentTasks, memo), memo)).map((memo) => {
+      var _a2, _b;
+      const rec = getTaskRecord(this.plugin.store.data.agentTasks, memo);
+      return {
+        path: "",
+        line: 0,
+        text: memo.text,
+        date: memo.date,
+        checked: false,
+        depth: 0,
+        sourcePath: memo.sourcePath,
+        sourceLine: memo.sourceLine,
+        memoId: memo.id,
+        taskState: rec.state,
+        taskRevision: rec.revision,
+        taskOwner: (_a2 = rec.lease) == null ? void 0 : _a2.owner,
+        taskResult: (_b = rec.artifact) == null ? void 0 : _b.path,
+        leaseExpired: !!rec.lease && rec.lease.expiresAt <= Date.now()
+      };
+    });
   }
   /** 单次全库扫描：拿到所有原生复选框，后续按作用域分组，避免同一页签重复读库。 */
   async scanFileTasks(opts) {
@@ -4699,75 +4721,10 @@ ${task.text}
     } }) };
   },
   async claimAgentTask(id, bypassAccess = false, meta) {
-    var _a2, _b;
-    const memo = this.plugin.store.data.memos.find((item) => item.id === id);
-    if (!memo) throw new ApiError("NOT_FOUND", tf("\u901F\u8BB0\u4E0D\u5B58\u5728\uFF1A{id}", { id }), 404);
-    if (!memo.tags.includes("to-agent")) throw new ApiError("INVALID_INPUT", tf("\u901F\u8BB0 {id} \u4E0D\u662F\u5F85\u529E\u4EFB\u52A1", { id }), 400);
-    const target = (_b = (_a2 = meta == null ? void 0 : meta.path) != null ? _a2 : memo.vaultPath) != null ? _b : dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
-    const abstract = this.vault.getAbstractFileByPath(target);
-    const exists = abstract instanceof import_obsidian8.TFile;
-    if (!bypassAccess) {
-      this.assertPathAllowed(target, "patch");
-      if (!this.isReadableMemo(memo)) throw new ApiError("FORBIDDEN", "Memo is outside the allowed scope", 403);
-      if (!(meta == null ? void 0 : meta.replay) && needsReview(this.plugin.store.settings, target, meta)) {
-        const before = exists ? await this.vault.read(abstract) : "";
-        return this.holdForConfirm(
-          "claim_agent_task",
-          target,
-          "claim_agent_task",
-          { id, path: target, date: memo.date },
-          before,
-          tf("\u8BA4\u9886 Agent \u4EFB\u52A1\uFF1A{text}", { text: memo.text }),
-          meta
-        );
-      }
-    }
-    const next = { ...memo, tags: memo.tags.filter((tag) => tag !== "to-agent") };
-    if (!next.tags.includes("agent-in-progress")) next.tags.push("agent-in-progress");
-    await this.plugin.memos.syncTags(next, target, (current, after) => {
-      var _a3;
-      (_a3 = meta == null ? void 0 : meta.checkBase) == null ? void 0 : _a3.call(meta, current, after);
-      if (current !== null) this.backupNote(target, current, meta);
-    });
-    Object.assign(memo, next);
-    this.plugin.store.scheduleSave();
-    return memo;
+    return executeTaskAction(this, "claim", id, void 0, bypassAccess, meta);
   },
   async completeAgentTask(id, resultPath, bypassAccess = false, meta) {
-    var _a2, _b;
-    const memo = this.plugin.store.data.memos.find((item) => item.id === id);
-    if (!memo) throw new ApiError("NOT_FOUND", tf("\u901F\u8BB0\u4E0D\u5B58\u5728\uFF1A{id}", { id }), 404);
-    const safeResultPath = resultPath ? safeAgentReferencePath(resultPath, this.vault.configDir) : void 0;
-    const target = (_b = (_a2 = meta == null ? void 0 : meta.path) != null ? _a2 : memo.vaultPath) != null ? _b : dailyNotePath(this.plugin.store.settings, parseKey(memo.date));
-    const abstract = this.vault.getAbstractFileByPath(target);
-    const exists = abstract instanceof import_obsidian8.TFile;
-    if (!bypassAccess) {
-      this.assertPathAllowed(target, "patch");
-      if (!this.isReadableMemo(memo)) throw new ApiError("FORBIDDEN", "Memo is outside the allowed scope", 403);
-      if (!(meta == null ? void 0 : meta.replay) && needsReview(this.plugin.store.settings, target, meta)) {
-        const before = exists ? await this.vault.read(abstract) : "";
-        return this.holdForConfirm(
-          "complete_agent_task",
-          target,
-          "complete_agent_task",
-          { id, resultPath, path: target, date: memo.date },
-          before,
-          tf("\u5B8C\u6210 Agent \u4EFB\u52A1\uFF1A{text}", { text: memo.text }),
-          meta
-        );
-      }
-    }
-    const next = { ...memo, tags: memo.tags.filter((tag) => tag !== "to-agent" && tag !== "agent-in-progress" && tag !== "agent-done"), converted: true };
-    next.tags.push("agent-done");
-    if (safeResultPath) next.resultPath = safeResultPath;
-    await this.plugin.memos.syncTags(next, target, (current, after) => {
-      var _a3;
-      (_a3 = meta == null ? void 0 : meta.checkBase) == null ? void 0 : _a3.call(meta, current, after);
-      if (current !== null) this.backupNote(target, current, meta);
-    });
-    Object.assign(memo, next);
-    this.plugin.store.scheduleSave();
-    return memo;
+    return executeTaskAction(this, bypassAccess ? "accept" : "submit", id, resultPath, bypassAccess, meta);
   }
 };
 
@@ -5444,7 +5401,14 @@ var AgentApi = class {
     return reviewMethods.assertPendingUnchanged.call(this, record);
   }
   approvePendingWrite(id) {
-    return reviewMethods.approvePendingWrite.call(this, id);
+    var _a2, _b;
+    const record = this.getPendingWrite(id);
+    const taskId = (_b = (_a2 = record == null ? void 0 : record.taskGuard) == null ? void 0 : _a2.taskId) != null ? _b : (record == null ? void 0 : record.request.kind) === "task_transition" ? String(record.request.args.id) : void 0;
+    if (!taskId) return reviewMethods.approvePendingWrite.call(this, id);
+    return withTaskLock(this, taskId, async () => {
+      if (record == null ? void 0 : record.taskGuard) checkTaskGuard(this, record.taskGuard);
+      return reviewMethods.approvePendingWrite.call(this, id);
+    });
   }
   approvePendingBatch(ids) {
     return reviewMethods.approvePendingBatch.call(this, ids);
@@ -5681,8 +5645,10 @@ var AgentServer = class {
     return parsed;
   }
   async handle(request, response) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
     let failedCall = null;
+    let releaseTaskLock;
+    let taskReceipt = false;
     let statusCode = 200;
     let idempotencyScope = "";
     const rawResponse = response;
@@ -5699,7 +5665,7 @@ var AgentServer = class {
           const scope = idempotencyScope;
           try {
             if (scope) {
-              await ((_b2 = (_a3 = this.plugin.store).finishRequestReceipt) == null ? void 0 : _b2.call(_a3, scope, statusCode, body != null ? body : "", this.idempotency.nowMs + this.idempotency.retentionMs));
+              await ((_b2 = (_a3 = this.plugin.store).finishRequestReceipt) == null ? void 0 : _b2.call(_a3, scope, statusCode, body != null ? body : "", this.idempotency.nowMs + (taskReceipt ? Math.max(this.idempotency.retentionMs, 24 * 60 * 60 * 1e3) : this.idempotency.retentionMs)));
             } else if (failedCall && statusCode >= 200 && statusCode < 300) {
               await ((_d2 = (_c2 = this.plugin.store).saveCritical) == null ? void 0 : _d2.call(_c2));
             }
@@ -5782,15 +5748,24 @@ var AgentServer = class {
       const loggedPath = ((typeof body.path === "string" ? body.path : "") || str(query.get("path"), "") || (typeof body.snapshotId === "string" ? `snapshot:${body.snapshotId}` : "")).slice(0, 1024);
       const tool = `${request.method} ${url.pathname}`;
       const isWrite = request.method !== "GET" && request.method !== "HEAD";
-      const clientKey = isWrite ? readIdempotencyKey(request, body) : "";
+      let taskGuard;
+      if (body.taskBinding !== void 0) {
+        if (!["/note", "/patch-note", "/frontmatter", "/memo", "/knowledge", "/worklog", "/tasks/complete", "/tasks/delegate", "/tasks/snapshot"].includes(url.pathname)) throw new ApiError("INVALID_INPUT", "Unsupported task binding", 400);
+        if (!routeEnabled(this.plugin.store.settings, "/agent-task/status")) throw new ApiError("MODULE_DISABLED", "Agent task module disabled", 403);
+        taskGuard = parseTaskGuard(body.taskBinding);
+        checkTaskGuard(api, taskGuard);
+        taskReceipt = true;
+      }
+      const clientKey = isWrite ? (_f = taskGuard == null ? void 0 : taskGuard.commandId) != null ? _f : readIdempotencyKey(request, body) : "";
+      const receiptActor = taskGuard ? `task:${taskGuard.taskId}:${taskGuard.runId}` : agent;
       if (clientKey) {
-        const scope = idempotencyKey(tool, agent, { key: clientKey });
+        const scope = idempotencyKey(tool, receiptActor, { key: clientKey });
         const payload = { ...body };
         delete payload.idempotencyKey;
-        const fingerprint = idempotencyKey(tool, agent, { payload, query: url.search });
+        const fingerprint = idempotencyKey(tool, receiptActor, { payload, query: url.search });
         let claimed = false;
         for (let attempt = 0; attempt < 3; attempt += 1) {
-          const receipt = (_g = (_f = this.plugin.store).getRequestReceipt) == null ? void 0 : _g.call(_f, scope, this.idempotency.nowMs);
+          const receipt = (_h = (_g = this.plugin.store).getRequestReceipt) == null ? void 0 : _h.call(_g, scope, this.idempotency.nowMs);
           const active = this.activeReceipts.get(scope);
           if (receipt && receipt.fingerprint !== fingerprint || active && active !== fingerprint) {
             this.json(response, 409, { code: "IDEMPOTENCY_CONFLICT", error: "Idempotency key was used with different request data" });
@@ -5801,7 +5776,8 @@ var AgentServer = class {
               this.json(response, 403, { code: "FORBIDDEN" });
               return;
             }
-            this.raw(response, (_h = receipt.status) != null ? _h : 200, (_i = receipt.body) != null ? _i : "");
+            if (url.pathname.startsWith("/agent-task/")) assertTaskReceiptReadable(api, str(body.id), (_i = receipt.body) != null ? _i : "{}");
+            this.raw(response, (_j = receipt.status) != null ? _j : 200, (_k = receipt.body) != null ? _k : "");
             return;
           }
           if (receipt && !active) {
@@ -5815,6 +5791,7 @@ var AgentServer = class {
           }
           const first = await existing;
           if (first) {
+            if (url.pathname.startsWith("/agent-task/")) assertTaskReceiptReadable(api, str(body.id), first.body);
             this.raw(response, first.status, first.body);
             return;
           }
@@ -5826,7 +5803,7 @@ var AgentServer = class {
         idempotencyScope = scope;
         this.activeReceipts.set(scope, fingerprint);
         try {
-          await ((_k = (_j = this.plugin.store).beginRequestReceipt) == null ? void 0 : _k.call(_j, { scope, fingerprint, state: "applying", path: typeof body.path === "string" ? body.path : void 0, expiresAt: this.idempotency.nowMs + this.idempotency.retentionMs }, this.idempotency.nowMs));
+          await ((_m = (_l = this.plugin.store).beginRequestReceipt) == null ? void 0 : _m.call(_l, { scope, fingerprint, state: "applying", path: typeof body.path === "string" ? body.path : void 0, expiresAt: this.idempotency.nowMs + this.idempotency.retentionMs }, this.idempotency.nowMs));
         } catch (e) {
           throw new ApiError("AUDIT_UNAVAILABLE", "Cannot persist request; write cancelled", 503);
         }
@@ -5835,7 +5812,7 @@ var AgentServer = class {
         const scope = idempotencyKey(tool, agent, { nonce: Array.from(crypto.getRandomValues(new Uint8Array(16))) });
         idempotencyScope = scope;
         try {
-          await ((_m = (_l = this.plugin.store).beginRequestReceipt) == null ? void 0 : _m.call(_l, { scope, fingerprint: scope, state: "applying", path: typeof body.path === "string" ? body.path : void 0, expiresAt: this.idempotency.nowMs + this.idempotency.retentionMs }, this.idempotency.nowMs));
+          await ((_o = (_n = this.plugin.store).beginRequestReceipt) == null ? void 0 : _o.call(_n, { scope, fingerprint: scope, state: "applying", path: typeof body.path === "string" ? body.path : void 0, expiresAt: this.idempotency.nowMs + this.idempotency.retentionMs }, this.idempotency.nowMs));
         } catch (e) {
           throw new ApiError("AUDIT_UNAVAILABLE", "Cannot persist request; write cancelled", 503);
         }
@@ -5843,6 +5820,14 @@ var AgentServer = class {
       const call = isWrite ? api.logToolCall(tool, agent, redactAuditPath(loggedPath)) : null;
       failedCall = call;
       const writeMeta = api.callMeta(tool, agent, call);
+      if (taskGuard) {
+        const guard = taskGuard;
+        releaseTaskLock = acquireTaskLock(api, guard.taskId);
+        checkTaskGuard(api, guard);
+        writeMeta.taskGuard = guard;
+        writeMeta.checkBase = () => checkTaskGuard(api, guard);
+      }
+      writeMeta.taskRaw = body;
       if (body.changeSetId !== void 0) {
         if (typeof body.changeSetId !== "string" || !/^[\w.-]{1,64}$/.test(body.changeSetId) || !["/note", "/patch-note", "/memo", "/knowledge", "/worklog"].includes(url.pathname)) {
           throw new ApiError("INVALID_INPUT", "Invalid or unsupported changeSetId", 400);
@@ -6028,6 +6013,12 @@ var AgentServer = class {
           );
           return;
         }
+        case "GET /agent-task/status":
+          this.json(response, 200, taskStatus(api, str(query.get("id")) || void 0, query.has("runId") ? { runId: str(query.get("runId")), leaseToken: String((_p = request.headers["x-task-lease"]) != null ? _p : "") } : void 0));
+          return;
+        case "POST /agent-task/checkpoint":
+          this.json(response, 200, await executeTaskAction(api, "checkpoint", str(body.id), void 0, false, writeMeta));
+          return;
         case "POST /agent-task/claim":
           this.json(response, 200, await api.claimAgentTask(str(body.id), false, writeMeta));
           return;
@@ -6067,6 +6058,8 @@ var AgentServer = class {
       }
       logError(this.plugin.store, "\u672C\u5730 API \u8BF7\u6C42\u5904\u7406\u5931\u8D25", error instanceof Error ? error.message : String(error));
       this.json(response, 500, { error: sanitizeServerError(error), code: "INTERNAL" });
+    } finally {
+      releaseTaskLock == null ? void 0 : releaseTaskLock();
     }
   }
 };
@@ -6832,7 +6825,7 @@ function trimDiagnostics(records, cap = DIAGNOSTICS_CAP) {
 }
 function corruptFields(loaded) {
   const recordKeys = ["days", "reviewedChanges", "editSessions", "settings", "pomodoro"];
-  const arrayKeys = ["memos", "workLogs", "toolCalls", "snapshots", "diagnostics", "focusSessions", "pendingWrites", "writeDecisions", "requestReceipts"];
+  const arrayKeys = ["memos", "workLogs", "toolCalls", "snapshots", "diagnostics", "focusSessions", "pendingWrites", "writeDecisions", "requestReceipts", "agentTasks"];
   const corrupt = [];
   for (const key of recordKeys) {
     const value = loaded[key];
@@ -6841,6 +6834,14 @@ function corruptFields(loaded) {
   for (const key of arrayKeys) {
     const value = loaded[key];
     if (value != null && !Array.isArray(value)) corrupt.push(key);
+  }
+  if (Array.isArray(loaded.agentTasks)) {
+    const seen = /* @__PURE__ */ new Set();
+    if (loaded.agentTasks.some((task) => {
+      if (!validateTaskRecord(task) || seen.has(task.id)) return true;
+      seen.add(task.id);
+      return false;
+    })) corrupt.push("agentTasks");
   }
   return corrupt;
 }
@@ -6874,10 +6875,33 @@ function normalizeSettings(raw) {
 }
 function sanitizeLoadedData(loaded) {
   var _a2, _b;
+  const memos = onlyValid(loaded.memos, validMemo);
+  const stored = Array.isArray(loaded.agentTasks) ? loaded.agentTasks : [];
+  const agentTasks = [];
+  for (const memo of memos) {
+    const matches = stored.filter((item) => item && item.id === memo.id);
+    if (matches.length === 1 && validateTaskRecord(matches[0])) {
+      agentTasks.push(matches[0]);
+      continue;
+    }
+    const migrated = migratedTask(memo);
+    if (matches.length || loaded.agentTasks != null && !Array.isArray(loaded.agentTasks) && migrated) {
+      agentTasks.push({
+        id: memo.id,
+        revision: 0,
+        state: "uncertain",
+        sourceHash: contentHash(memo.text.trim()),
+        events: [],
+        recoveryEvidenceHash: contentHash(JSON.stringify(matches.length ? matches : loaded.agentTasks)),
+        recoveryReason: "Corrupt or duplicated task record; verify from recovery/backup before requeue"
+      });
+    } else if (migrated) agentTasks.push(migrated);
+  }
   return {
+    agentTasks,
     version: (_a2 = loaded.version) != null ? _a2 : 1,
     days: loaded.days && typeof loaded.days === "object" && !Array.isArray(loaded.days) ? loaded.days : {},
-    memos: onlyValid(loaded.memos, validMemo),
+    memos,
     workLogs: onlyValid(loaded.workLogs, validWorkLog),
     toolCalls: onlyValid(loaded.toolCalls, validToolCall),
     agentUsage: {},
@@ -7320,9 +7344,9 @@ ${detail}`);
   }
   /** Never replay a write left applying by an interrupted process. */
   async recoverInterruptedWrites() {
-    var _a2;
+    var _a2, _b;
     if (this.persistenceBlocked || this.restoring) return;
-    let changed = false;
+    let changed = recoverAgentTasks(this.data);
     for (const record of [...this.data.pendingWrites]) {
       if (record.transactionState !== "applying") continue;
       changed = true;
@@ -7333,7 +7357,14 @@ ${detail}`);
       } catch (e) {
       }
       const exact = ["write_note", "patch_note", "frontmatter"].includes(record.request.kind);
-      if (exact && record.expectedAfterHash && record.expectedAfterHash !== record.beforeHash && currentHash === record.expectedAfterHash) {
+      const task = record.request.kind === "task_transition" ? (_a2 = this.data.agentTasks) == null ? void 0 : _a2.find((item) => item.id === record.request.args.id) : void 0;
+      const command2 = record.request.args.command;
+      const appliedTaskEvent = task && !task.applying ? task.events.find((event) => {
+        var _a3;
+        return event.pendingId === record.id && event.commandId === (command2 == null ? void 0 : command2.commandId) && event.action === record.request.args.action && event.revision === ((_a3 = command2 == null ? void 0 : command2.revision) != null ? _a3 : -2) + 1;
+      }) : void 0;
+      const expectedAfter = exact ? record.expectedAfterHash : appliedTaskEvent == null ? void 0 : appliedTaskEvent.projectionHash;
+      if (expectedAfter && (appliedTaskEvent || expectedAfter !== record.beforeHash) && currentHash === expectedAfter) {
         this.removePendingWrite(record.id);
         this.releaseToolCall(record.id);
         let snapshotId;
@@ -7355,7 +7386,7 @@ ${detail}`);
         record.failureReason = "Interrupted approval; inspect the current note before submitting a new proposal";
       }
     }
-    for (const receipt of (_a2 = this.data.requestReceipts) != null ? _a2 : []) {
+    for (const receipt of (_b = this.data.requestReceipts) != null ? _b : []) {
       if (receipt.state === "applying") {
         receipt.state = "failed";
         changed = true;
@@ -7705,12 +7736,14 @@ ${detail}`);
   }
   /** 记录一次待审写入的人工决定，供变更时间线审计（含驳回）；只保留最近 500 条，更早的会被挤出。 */
   recordWriteDecision(record, decision, reason) {
-    var _a2, _b;
+    var _a2, _b, _c, _d, _e, _f;
     (_b = (_a2 = this.data).writeDecisions) != null ? _b : _a2.writeDecisions = [];
     this.data.writeDecisions.unshift({
       id: `decision:${record.id}:${decision}`,
       time: (/* @__PURE__ */ new Date()).toISOString(),
       pendingId: record.id,
+      ...record.taskGuard ? { taskId: record.taskGuard.taskId, taskRevision: record.taskGuard.revision, taskCommandId: record.taskGuard.commandId } : {},
+      ...((_c = record.request) == null ? void 0 : _c.kind) === "task_transition" ? { taskId: String(record.request.args.id), taskRevision: Number((_d = record.request.args.command) == null ? void 0 : _d.revision), taskCommandId: String((_f = (_e = record.request.args.command) == null ? void 0 : _e.commandId) != null ? _f : "") } : {},
       ...record.changeSetId ? { changeSetId: this.redact(record.changeSetId) } : {},
       ...record.rationale ? { rationale: this.redact(record.rationale) } : {},
       decision,
@@ -7865,8 +7898,394 @@ ${detail}`);
   }
 };
 
-// src/features/pomodoro.ts
+// src/features/memo.ts
 var import_obsidian15 = require("obsidian");
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function headingIndex(content, heading) {
+  var _a2;
+  const match = content.match(new RegExp(`^${escapeRegExp(heading)}[ \\t]*$`, "m"));
+  return (_a2 = match == null ? void 0 : match.index) != null ? _a2 : -1;
+}
+var BULLET_PREFIX = /^[-*+•]\s+/;
+var NUMBER_PREFIX = /^\d{1,2}[.、)](?!\d)\s*/;
+function parseTodoItems(text) {
+  const lines = text.split("\n").map((l) => l.trim().replace(BULLET_PREFIX, "").trim()).filter(Boolean);
+  const splitLine = (line) => line.split(/[|｜]/).flatMap((part) => {
+    const numbered = part.split(/(?:^|\s)(?:\d{1,2}[.、)](?!\d)\s*)/).map((s) => s.trim()).filter(Boolean);
+    return numbered.length > 1 ? numbered : [part.replace(NUMBER_PREFIX, "").trim()];
+  }).filter(Boolean);
+  const flat = lines.flatMap(splitLine).filter(Boolean);
+  if (flat.length <= 1) return { items: flat };
+  const first = lines[0];
+  const colon = /:\/\//.test(first) ? null : first.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+  if (colon) {
+    const parent = colon[1].replace(NUMBER_PREFIX, "").replace(BULLET_PREFIX, "").trim();
+    const rest = [colon[2], ...lines.slice(1)].flatMap(splitLine).filter(Boolean);
+    if (parent && rest.length > (colon[2].trim() ? 1 : 0)) return { parent, items: rest };
+  }
+  return { items: flat };
+}
+function parseTodoPrefix(text) {
+  var _a2, _b;
+  const match = text.match(/^\s*#(?:todo|task)\b[ \t]*([\s\S]*)$/i);
+  if (!match) return null;
+  const lines = match[1].split(/\r?\n/);
+  let rest = ((_a2 = lines.shift()) != null ? _a2 : "").trim();
+  const now = /* @__PURE__ */ new Date();
+  let date = dateKey(now);
+  let time = "";
+  let invalidDate = false;
+  let invalidTime = false;
+  const useDate = (candidate) => {
+    if (isValidDateKey(candidate)) date = candidate;
+    else {
+      date = dateKey(now);
+      invalidDate = true;
+    }
+  };
+  const full = rest.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s*(.*)$/);
+  const short = rest.match(/^(\d{1,2})-(\d{1,2})\s*(.*)$/);
+  const cnDay = rest.match(/^(\d{1,2})[月/](\d{1,2})[日号]?\s*(.*)$/);
+  const relative = { \u4ECA\u5929: 0, \u660E\u65E5: 1, \u660E\u5929: 1, \u540E\u5929: 2, \u5927\u540E\u5929: 3 };
+  const relMatch = rest.match(/^(今天|明日|明天|后天|大后天)\s*(.*)$/);
+  if (full) {
+    useDate(`${full[1]}-${full[2].padStart(2, "0")}-${full[3].padStart(2, "0")}`);
+    rest = full[4].trim();
+  } else if (short) {
+    let year = now.getFullYear();
+    const candidate = `${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`;
+    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
+    useDate(`${year}-${short[1].padStart(2, "0")}-${short[2].padStart(2, "0")}`);
+    rest = short[3].trim();
+  } else if (cnDay) {
+    let year = now.getFullYear();
+    const candidate = `${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`;
+    if (isValidDateKey(candidate) && candidate < dateKey(now)) year += 1;
+    useDate(`${year}-${cnDay[1].padStart(2, "0")}-${cnDay[2].padStart(2, "0")}`);
+    rest = cnDay[3].trim();
+  } else if (relMatch && relative[relMatch[1]] !== void 0) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + relative[relMatch[1]]);
+    date = dateKey(d);
+    rest = relMatch[2].trim();
+  }
+  const timeMatch = rest.match(/^(\d{1,2}):(\d{2})\s*(.*)$/);
+  const cnTime = rest.match(/^(凌晨|早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点(半)?\s*(.*)$/);
+  if (timeMatch) {
+    const hour = Number(timeMatch[1]);
+    const minute = Number(timeMatch[2]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+    } else {
+      invalidTime = true;
+    }
+    rest = timeMatch[3].trim();
+  } else if (cnTime) {
+    let hour = Number(cnTime[2]);
+    const period = (_b = cnTime[1]) != null ? _b : "";
+    if (period === "\u665A\u4E0A") {
+      if (hour < 12) hour += 12;
+      else if (hour === 12) hour = 0;
+    } else if (period === "\u4E0B\u5348") {
+      if (hour < 12) hour += 12;
+    }
+    if (period === "\u51CC\u6668" && hour === 12) hour = 0;
+    if (hour >= 0 && hour <= 23) {
+      const minute = cnTime[3] ? "30" : "00";
+      time = `${String(hour).padStart(2, "0")}:${minute}`;
+    } else {
+      invalidTime = true;
+    }
+    rest = cnTime[4].trim();
+  }
+  const content = [rest, ...lines].join("\n").trim();
+  if (!content) return null;
+  return {
+    content,
+    date,
+    time,
+    ...invalidDate ? { invalidDate: true } : {},
+    ...invalidTime ? { invalidTime: true } : {}
+  };
+}
+var MemoManager = class {
+  constructor(plugin) {
+    this.plugin = plugin;
+  }
+  get store() {
+    return this.plugin.store;
+  }
+  async add(text, tags = [], source, options) {
+    var _a2;
+    const clean = text.trim();
+    if (!clean) return null;
+    const now = /* @__PURE__ */ new Date();
+    const todo = (options == null ? void 0 : options.path) || !enabled(this.store.settings, "tasks") ? null : parseTodoPrefix(clean);
+    if (todo) {
+      if (todo.invalidDate) new import_obsidian15.Notice(t("\u65E5\u671F\u65E0\u6548\uFF0C\u5DF2\u6309\u4ECA\u5929\u5904\u7406"));
+      if (todo.invalidTime) new import_obsidian15.Notice(t("\u65F6\u95F4\u65E0\u6548\uFF0C\u5DF2\u5FFD\u7565"));
+      const group = parseTodoItems(todo.content);
+      const added = await this.addTasks(group, todo.date, todo.time);
+      if (!added) return null;
+      return {
+        id: `task-${now.getTime().toString(36)}`,
+        date: todo.date,
+        time: todo.time || hhmm(/* @__PURE__ */ new Date()),
+        text: todo.content,
+        tags: ["task"],
+        converted: true,
+        isTask: true
+      };
+    }
+    const memo = {
+      id: `${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      // 采纳重放按挂起当天归属，避免跨零点采纳把速记记到第二天。
+      date: (options == null ? void 0 : options.date) && isValidDateKey(options.date) ? options.date : dateKey(now),
+      time: hhmm(now),
+      text: clean,
+      tags,
+      converted: false,
+      ...source ? { sourcePath: source.path, sourceLine: source.line } : {}
+    };
+    try {
+      memo.vaultPath = (_a2 = options == null ? void 0 : options.path) != null ? _a2 : this.dailyNotePath(memo.date);
+      await this.appendToDailyNote(memo, memo.vaultPath, options == null ? void 0 : options.beforeWrite);
+    } catch (error) {
+      if (options == null ? void 0 : options.path) throw error;
+      logError(this.plugin.store, "\u901F\u8BB0\u5199\u5165\u65E5\u8BB0\u5931\u8D25", error);
+      new import_obsidian15.Notice(t("\u901F\u8BB0\u5199\u5165\u65E5\u8BB0\u5931\u8D25\uFF0C\u5DF2\u4FDD\u7559\u8F93\u5165\uFF0C\u8BF7\u91CD\u8BD5"));
+      return null;
+    }
+    this.store.addMemo(memo);
+    new import_obsidian15.Notice(t("\u901F\u8BB0\u5DF2\u8BB0\u5F55"));
+    return memo;
+  }
+  dailyNotePath(date) {
+    return dailyNotePath(this.store.settings, parseKey(date));
+  }
+  /** 自定义标题若漏写 # 则补成二级标题，保证按行精确匹配。 */
+  memoHeading() {
+    const raw = this.store.settings.memoHeading.trim();
+    if (!raw) return "## \u901F\u8BB0";
+    return /^#{1,6}\s/.test(raw) ? raw : `## ${raw}`;
+  }
+  /** 手动待办：写到指定日期日记的「## 待办」段落，原生复选框由 TaskManager 扫描。
+   *  与 Agent 无关：没有 memoId / sourcePath，不会进「Agent 待办」组。
+   *  日记目录里的复选框本来就会被扫，不必加 #task 标签，显示更干净。
+   *  有父项时父项带勾选框，子项缩进一级各自带勾选框；无父项则并列。
+   *  @param date YYYY-MM-DD；@param time HH:mm（可空，空则只写日期）。 */
+  async addTasks(group, date, time) {
+    const items = group.items.map((s) => s.trim()).filter(Boolean);
+    if (items.length === 0) return false;
+    const vault = this.plugin.app.vault;
+    const folder = normalizeFolder(this.store.settings.dailyNoteFolder);
+    const path = this.dailyNotePath(date);
+    try {
+      await ensureFolder(vault, folder);
+      await ensureParentFolder(vault, path);
+      const existing = vault.getAbstractFileByPath(path);
+      const file = existing instanceof import_obsidian15.TFile ? existing : await vault.create(path, `# ${date}
+
+`);
+      await vault.process(file, (content) => {
+        const stamp = time ? `${time} \xB7 ` : "";
+        const lines = group.parent ? [`- [ ] ${group.parent.trim()}`, ...items.map((s) => `	- [ ] ${stamp}${s}`)] : items.map((s) => `- [ ] ${stamp}${s}`);
+        const block = lines.join("\n");
+        const heading = "## \u5F85\u529E";
+        const index = headingIndex(content, heading);
+        let next;
+        if (index >= 0) {
+          const lineEnd = content.indexOf("\n", index);
+          const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+          next = `${content.slice(0, insertAt)}${block}
+${content.slice(insertAt)}`;
+        } else {
+          next = `${content.trimEnd()}
+
+${heading}
+
+${block}
+`;
+        }
+        return next;
+      });
+    } catch (error) {
+      new import_obsidian15.Notice(tf("\u5F85\u529E\u5199\u5165\u5931\u8D25\uFF1A{error}", { error: error instanceof Error ? error.message : String(error) }));
+      return false;
+    }
+    new import_obsidian15.Notice(t("\u5F85\u529E\u5DF2\u52A0\u5165\u65E5\u8BB0"));
+    return true;
+  }
+  /** 单条待办的兼容入口（保留给可能的外部调用）。 */
+  async addTask(text, date, time) {
+    return this.addTasks({ items: [text] }, date, time);
+  }
+  async appendToDailyNote(memo, frozenPath, beforeWrite) {
+    const vault = this.plugin.app.vault;
+    const path = frozenPath != null ? frozenPath : this.dailyNotePath(memo.date);
+    await ensureParentFolder(vault, path);
+    const existing = vault.getAbstractFileByPath(path);
+    const render = (content) => {
+      const heading = this.memoHeading();
+      const callout = `${this.calloutHeader(memo)}
+${memo.text.split("\n").map((line) => `> ${line}`).join("\n")}
+`;
+      const index = headingIndex(content, heading);
+      let next;
+      if (index >= 0) {
+        const lineEnd = content.indexOf("\n", index);
+        const insertAt = lineEnd >= 0 ? lineEnd + 1 : content.length;
+        next = `${content.slice(0, insertAt)}
+${callout}${content.slice(insertAt)}`;
+      } else {
+        next = `${content.trimEnd()}
+
+${heading}
+
+${callout}`;
+      }
+      return next;
+    };
+    if (existing instanceof import_obsidian15.TFile) {
+      await vault.process(existing, (current) => {
+        const next = render(current);
+        beforeWrite == null ? void 0 : beforeWrite(current, next);
+        return next;
+      });
+    } else {
+      const next = render(`# ${memo.date}
+
+`);
+      beforeWrite == null ? void 0 : beforeWrite(null, next);
+      await vault.create(path, next);
+    }
+  }
+  calloutHeader(memo) {
+    const tagStr = memo.tags.length ? ` ${memo.tags.map((tag) => `#${tag.replace(/^#/, "")}`).join(" ")}` : "";
+    return `> [!memo] ${memo.time}${tagStr} %%memo:${memo.id}%%`;
+  }
+  /**
+   * 在日记文本中定位某条速记的 Callout 行区间 [start, end)。
+   * 优先按行内 id 锚点匹配；旧数据没有锚点时回退「时间 + 正文首行」双重匹配，
+   * 避免误改同一分钟的另一条速记。
+   */
+  findCalloutRange(lines, memo, textOverride) {
+    const anchor = `%%memo:${memo.id}%%`;
+    const rangeAt = (i) => {
+      let end = i + 1;
+      while (end < lines.length && lines[end].startsWith(">")) end += 1;
+      return { start: i, end };
+    };
+    const matches = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i].startsWith("> [!memo]") && lines[i].includes(anchor)) matches.push(i);
+    }
+    if (matches.length > 1) return null;
+    if (matches.length === 1) return rangeAt(matches[0]);
+    const headerPrefix = `> [!memo] ${memo.time}`;
+    const memoLines = (textOverride != null ? textOverride : memo.text).split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!lines[i].startsWith(headerPrefix) || /%%memo:[^%]+%%/.test(lines[i])) continue;
+      let match = true;
+      for (let j = 0; j < memoLines.length; j += 1) {
+        if (lines[i + 1 + j] !== `> ${memoLines[j]}`) {
+          match = false;
+          break;
+        }
+      }
+      if (!match) continue;
+      matches.push(i);
+    }
+    return matches.length === 1 ? rangeAt(matches[0]) : null;
+  }
+  /** 把 data.json 里的最新标签同步回日记 Callout（claim/complete/编辑后调用）。 */
+  async syncTags(memo, frozenPath, beforeWrite) {
+    var _a2;
+    const file = this.plugin.app.vault.getAbstractFileByPath((_a2 = frozenPath != null ? frozenPath : memo.vaultPath) != null ? _a2 : this.dailyNotePath(memo.date));
+    if (!(file instanceof import_obsidian15.TFile)) return false;
+    let found = false;
+    await this.plugin.app.vault.process(file, (data) => {
+      const lines = data.split("\n");
+      const range = this.findCalloutRange(lines, memo);
+      if (!range) return data;
+      found = true;
+      lines[range.start] = this.calloutHeader(memo);
+      const next = lines.join("\n");
+      beforeWrite == null ? void 0 : beforeWrite(data, next);
+      return next;
+    });
+    return found;
+  }
+  /** 重写或删除日记里的 Callout。nextText 为 null 表示删除整块。返回是否匹配成功。 */
+  async updateCallout(memo, nextText, oldText) {
+    const file = this.plugin.app.vault.getAbstractFileByPath(this.dailyNotePath(memo.date));
+    if (!(file instanceof import_obsidian15.TFile)) return false;
+    let found = false;
+    await this.plugin.app.vault.process(file, (data) => {
+      const lines = data.split("\n");
+      const range = this.findCalloutRange(lines, memo, oldText);
+      if (!range) return data;
+      found = true;
+      if (nextText === null) {
+        let start = range.start;
+        let end = range.end;
+        if (lines[start - 1] === "") start -= 1;
+        else if (lines[end] === "") end += 1;
+        lines.splice(start, end - start);
+      } else {
+        const body = nextText.split("\n").map((line) => `> ${line}`);
+        lines.splice(range.start, range.end - range.start, this.calloutHeader(memo), ...body);
+      }
+      return lines.join("\n");
+    });
+    return found;
+  }
+  /** 编辑速记正文（可选同时改标签），双写同步日记 Callout；失配时明确提示。 */
+  async edit(id, text, tags) {
+    var _a2;
+    const memo = this.store.data.memos.find((item) => item.id === id);
+    if (!memo) return null;
+    if ((_a2 = this.store.data.agentTasks) == null ? void 0 : _a2.some((task) => task.id === id && taskVisible(task, memo))) throw new Error(t("\u8BF7\u901A\u8FC7 Agent \u4EFB\u52A1\u770B\u677F\u4FEE\u6539\u4EFB\u52A1"));
+    const clean = text.trim();
+    if (!clean) return null;
+    const oldText = memo.text;
+    const nextTags = tags ? tags.map((tag) => tag.replace(/^#/, "")).filter(Boolean) : memo.tags;
+    const synced = await this.updateCallout({ ...memo, tags: nextTags }, clean, oldText);
+    memo.text = clean;
+    memo.tags = nextTags;
+    this.store.scheduleSave();
+    new import_obsidian15.Notice(synced ? t("\u901F\u8BB0\u5DF2\u66F4\u65B0") : t("\u672A\u627E\u5230\u65E5\u8BB0\u4E2D\u5BF9\u5E94\u6761\u76EE\uFF0C\u901F\u8BB0\u5DF2\u66F4\u65B0\u4F46\u65E5\u8BB0\u672A\u540C\u6B65"));
+    return memo;
+  }
+  /** 删除速记：data.json 与日记 Callout 一起移除；失配时尽力按旧文本清理并提示。 */
+  async remove(id) {
+    var _a2;
+    const index = this.store.data.memos.findIndex((item) => item.id === id);
+    if (index < 0) return false;
+    const memo = this.store.data.memos[index];
+    if ((_a2 = this.store.data.agentTasks) == null ? void 0 : _a2.some((task) => task.id === id && taskVisible(task, memo))) throw new Error(t("\u8BF7\u901A\u8FC7 Agent \u4EFB\u52A1\u770B\u677F\u4FEE\u6539\u4EFB\u52A1"));
+    const synced = await this.updateCallout(memo, null);
+    this.store.data.memos.splice(index, 1);
+    this.store.scheduleSave();
+    new import_obsidian15.Notice(synced ? t("\u901F\u8BB0\u5DF2\u5220\u9664") : t("\u672A\u627E\u5230\u65E5\u8BB0\u4E2D\u5BF9\u5E94\u6761\u76EE\uFF0C\u4EC5\u5220\u9664\u4E86\u901F\u8BB0\u8BB0\u5F55"));
+    return true;
+  }
+  /** 归档/取消归档：只影响列表与积压统计，日记里的历史记录保留。 */
+  setArchived(id, archived) {
+    var _a2;
+    const memo = this.store.data.memos.find((item) => item.id === id);
+    if (!memo) return null;
+    if (archived && taskVisible(getTaskRecord(this.store.data.agentTasks, memo), memo) && ((_a2 = this.store.data.agentTasks) == null ? void 0 : _a2.some((task) => task.id === id))) throw new Error(t("\u8BF7\u901A\u8FC7 Agent \u4EFB\u52A1\u770B\u677F\u4FEE\u6539\u4EFB\u52A1"));
+    memo.archived = archived;
+    this.store.scheduleSave();
+    return memo;
+  }
+};
+
+// src/features/pomodoro.ts
+var import_obsidian16 = require("obsidian");
 var DURATION = {
   focus: 25 * 60,
   short: 5 * 60,
@@ -7951,7 +8370,7 @@ var PomodoroManager = class {
     if (cleanExit) this.clearReleased();
     if (isForeignLiveSession(saved, this.instanceId, this.now(), releasedId)) {
       this.disabled = true;
-      new import_obsidian15.Notice(t("\u68C0\u6D4B\u5230\u53E6\u4E00\u4E2A\u5B9E\u4F8B\u6B63\u5728\u4F7F\u7528\u4E13\u6CE8\u8BA1\u65F6\uFF0C\u672C\u5B9E\u4F8B\u5DF2\u7981\u7528\uFF0C\u53EF\u5728\u77E5\u8BC6\u5730\u5C42\u9875\u70B9\u51FB\u63A5\u7BA1\u6062\u590D"));
+      new import_obsidian16.Notice(t("\u68C0\u6D4B\u5230\u53E6\u4E00\u4E2A\u5B9E\u4F8B\u6B63\u5728\u4F7F\u7528\u4E13\u6CE8\u8BA1\u65F6\uFF0C\u672C\u5B9E\u4F8B\u5DF2\u7981\u7528\uFF0C\u53EF\u5728\u77E5\u8BC6\u5730\u5C42\u9875\u70B9\u51FB\u63A5\u7BA1\u6062\u590D"));
       return;
     }
     this.mode = saved.mode;
@@ -8127,7 +8546,7 @@ var PomodoroManager = class {
     this.mode = "focus";
     this.persist();
     this.emit();
-    new import_obsidian15.Notice(t("\u5DF2\u63A5\u7BA1\u4E13\u6CE8\u8BA1\u65F6\uFF0C\u672C\u5B9E\u4F8B\u53EF\u6B63\u5E38\u4F7F\u7528"));
+    new import_obsidian16.Notice(t("\u5DF2\u63A5\u7BA1\u4E13\u6CE8\u8BA1\u65F6\uFF0C\u672C\u5B9E\u4F8B\u53EF\u6B63\u5E38\u4F7F\u7528"));
   }
   toggle() {
     if (!this.trackingAllowed()) return;
@@ -8168,9 +8587,9 @@ var PomodoroManager = class {
         minutes: 25,
         source: "measured"
       });
-      if (!silent) new import_obsidian15.Notice(t("\u4E13\u6CE8\u5B8C\u6210\uFF0C\u5DF2\u8BB0\u5165 25 \u5206\u949F\uFF08\u5B9E\u6D4B\uFF09"));
+      if (!silent) new import_obsidian16.Notice(t("\u4E13\u6CE8\u5B8C\u6210\uFF0C\u5DF2\u8BB0\u5165 25 \u5206\u949F\uFF08\u5B9E\u6D4B\uFF09"));
     } else if (!silent) {
-      new import_obsidian15.Notice(t("\u4F11\u606F\u7ED3\u675F"));
+      new import_obsidian16.Notice(t("\u4F11\u606F\u7ED3\u675F"));
     }
     this.mode = this.mode === "focus" ? this.completed % 4 === 0 ? "long" : "short" : "focus";
     this.remaining = DURATION[this.mode];
@@ -8743,7 +9162,7 @@ async function rebuildHistory(store, vault) {
 }
 
 // src/ui/quick-memo-modal.ts
-var import_obsidian16 = require("obsidian");
+var import_obsidian17 = require("obsidian");
 
 // src/ui/dialog-layout.ts
 function dialogTitle(modal, title) {
@@ -8755,7 +9174,7 @@ function dialogActions(root, extra = "") {
 }
 
 // src/ui/quick-memo-modal.ts
-var QuickMemoModal = class extends import_obsidian16.Modal {
+var QuickMemoModal = class extends import_obsidian17.Modal {
   /** 返回 null 表示未写入（例如 #todo 内容为空），弹窗保留以便用户修改。 */
   constructor(app, onSubmit) {
     super(app);
@@ -8799,7 +9218,7 @@ var QuickMemoModal = class extends import_obsidian16.Modal {
   async doSubmit() {
     if (this.busy) return;
     if (!this.text.trim()) {
-      new import_obsidian16.Notice(t("\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u672A\u4FDD\u5B58"));
+      new import_obsidian17.Notice(t("\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u672A\u4FDD\u5B58"));
       return;
     }
     const text = this.text;
@@ -8812,12 +9231,12 @@ var QuickMemoModal = class extends import_obsidian16.Modal {
     try {
       const result = await this.onSubmit(text, tags);
       if (result === null || result === void 0) {
-        new import_obsidian16.Notice(t("\u672A\u5199\u5165\u4EFB\u4F55\u5185\u5BB9\uFF0C\u8BF7\u68C0\u67E5\u8F93\u5165"));
+        new import_obsidian17.Notice(t("\u672A\u5199\u5165\u4EFB\u4F55\u5185\u5BB9\uFF0C\u8BF7\u68C0\u67E5\u8F93\u5165"));
         return;
       }
       this.close();
     } catch (error) {
-      new import_obsidian16.Notice(`${t("\u4FDD\u5B58\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
+      new import_obsidian17.Notice(`${t("\u4FDD\u5B58\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       this.busy = false;
       if (this.saveButton && this.saveButton.isConnected) {
@@ -8832,7 +9251,7 @@ var QuickMemoModal = class extends import_obsidian16.Modal {
 };
 
 // src/ui/health-modal.ts
-var import_obsidian17 = require("obsidian");
+var import_obsidian18 = require("obsidian");
 
 // src/features/health.ts
 var STALE_DAYS = 90;
@@ -8937,7 +9356,7 @@ async function delegateHealthIssues(plugin, issues) {
 }
 
 // src/ui/health-modal.ts
-var HealthModal = class extends import_obsidian17.Modal {
+var HealthModal = class extends import_obsidian18.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -9008,7 +9427,7 @@ var HealthModal = class extends import_obsidian17.Modal {
       if (chosen.length === 0) return;
       this.button.disabled = true;
       void delegateHealthIssues(this.plugin, chosen).then((count) => {
-        new import_obsidian17.Notice(
+        new import_obsidian18.Notice(
           count > 0 ? tf("\u5DF2\u521B\u5EFA {n} \u6761 Agent \u6574\u7406\u4EFB\u52A1\uFF08#to-agent #note-health\uFF09", { n: count }) : t("\u6240\u9009\u95EE\u9898\u90FD\u5DF2\u6709\u5BF9\u5E94\u7684\u672A\u5B8C\u6210\u4EFB\u52A1")
         );
         this.close();
@@ -9017,7 +9436,7 @@ var HealthModal = class extends import_obsidian17.Modal {
         this.button.disabled = false;
         this.updateButton();
         logError(this.plugin.store, "\u5065\u5EB7\u68C0\u67E5\u59D4\u6D3E\u5931\u8D25", error);
-        new import_obsidian17.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
+        new import_obsidian18.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
       });
     };
   }
@@ -9031,7 +9450,7 @@ var HealthModal = class extends import_obsidian17.Modal {
 };
 
 // src/ui/export-modal.ts
-var import_obsidian18 = require("obsidian");
+var import_obsidian19 = require("obsidian");
 
 // src/features/export.ts
 var DEFAULT_EXPORT_OPTIONS = {
@@ -9208,7 +9627,7 @@ async function exportData(store, vault, options) {
 }
 
 // src/ui/export-modal.ts
-var ExportModal = class extends import_obsidian18.Modal {
+var ExportModal = class extends import_obsidian19.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -9227,44 +9646,44 @@ var ExportModal = class extends import_obsidian18.Modal {
       if (!csvOptionEl) return;
       csvOptionEl.textContent = this.options.audit ? t("CSV\uFF08\u4E8B\u4EF6\u6D41\uFF09") : t("CSV\uFF08\u6BCF\u65E5\u6307\u6807\uFF09");
     };
-    new import_obsidian18.Setting(contentEl).setName(t("\u5BA1\u8BA1\u5305\uFF08\u53D8\u66F4\u65F6\u95F4\u7EBF\uFF09")).setDesc(t("\u5F00\u542F\u540E\u5BFC\u51FA\u8C01/\u4F55\u65F6/\u6539\u4E86\u4EC0\u4E48/\u54C8\u5E0C/\u5BA1\u6279\u51B3\u5B9A/\u5FEB\u7167\uFF0C\u8DEF\u5F84\u9ED8\u8BA4\u4EE5\u77ED\u54C8\u5E0C\u4EE3\u66FF\u3002")).addToggle(
+    new import_obsidian19.Setting(contentEl).setName(t("\u5BA1\u8BA1\u5305\uFF08\u53D8\u66F4\u65F6\u95F4\u7EBF\uFF09")).setDesc(t("\u5F00\u542F\u540E\u5BFC\u51FA\u8C01/\u4F55\u65F6/\u6539\u4E86\u4EC0\u4E48/\u54C8\u5E0C/\u5BA1\u6279\u51B3\u5B9A/\u5FEB\u7167\uFF0C\u8DEF\u5F84\u9ED8\u8BA4\u4EE5\u77ED\u54C8\u5E0C\u4EE3\u66FF\u3002")).addToggle(
       (toggle) => toggle.setValue(Boolean(this.options.audit)).onChange((value) => {
         this.options.audit = value;
         syncCsvLabel();
       })
     );
-    new import_obsidian18.Setting(contentEl).setName(t("\u683C\u5F0F")).setDesc(t("\u672A\u5F00\u542F\u5BA1\u8BA1\u5305\u65F6 CSV \u53EA\u542B\u6BCF\u65E5\u805A\u5408\u6307\u6807\u3001JSON \u542B\u5929\u8BB0\u5F55\u3001\u901F\u8BB0\u5143\u6570\u636E\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\uFF1B\u5F00\u542F\u5BA1\u8BA1\u5305\u540E CSV/JSON \u5747\u4E3A\u4E8B\u4EF6\u6D41\u3002")).addDropdown((dropdown) => {
+    new import_obsidian19.Setting(contentEl).setName(t("\u683C\u5F0F")).setDesc(t("\u672A\u5F00\u542F\u5BA1\u8BA1\u5305\u65F6 CSV \u53EA\u542B\u6BCF\u65E5\u805A\u5408\u6307\u6807\u3001JSON \u542B\u5929\u8BB0\u5F55\u3001\u901F\u8BB0\u5143\u6570\u636E\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\uFF1B\u5F00\u542F\u5BA1\u8BA1\u5305\u540E CSV/JSON \u5747\u4E3A\u4E8B\u4EF6\u6D41\u3002")).addDropdown((dropdown) => {
       dropdown.addOption("json", t("JSON\uFF08\u5B8C\u6574\u7ED3\u6784\uFF09")).addOption("csv", t("CSV\uFF08\u6BCF\u65E5\u6307\u6807\uFF09")).setValue(this.options.format).onChange((value) => {
         this.options.format = value;
       });
       csvOptionEl = dropdown.selectEl.querySelector('option[value="csv"]');
       syncCsvLabel();
     });
-    new import_obsidian18.Setting(contentEl).setName(t("\u5305\u542B\u901F\u8BB0\u6B63\u6587")).setDesc(t("\u5173\u95ED\u65F6\u53EA\u5BFC\u51FA\u901F\u8BB0\u7684\u65F6\u95F4\u3001\u6807\u7B7E\u4E0E\u72B6\u6001\u3002")).addToggle(
+    new import_obsidian19.Setting(contentEl).setName(t("\u5305\u542B\u901F\u8BB0\u6B63\u6587")).setDesc(t("\u5173\u95ED\u65F6\u53EA\u5BFC\u51FA\u901F\u8BB0\u7684\u65F6\u95F4\u3001\u6807\u7B7E\u4E0E\u72B6\u6001\u3002")).addToggle(
       (toggle) => toggle.setValue(this.options.includeMemoText).onChange((value) => {
         this.options.includeMemoText = value;
       })
     );
-    new import_obsidian18.Setting(contentEl).setName(t("\u5305\u542B\u5DE5\u4F5C\u65E5\u5FD7\u6B63\u6587")).setDesc(t("\u5173\u95ED\u65F6\u53EA\u5BFC\u51FA\u65E5\u671F\u3001\u667A\u80FD\u4F53\u4E0E\u6807\u7B7E\uFF1B\u4EFB\u52A1/\u7ED3\u8BBA\u7B49\u81EA\u7531\u6587\u672C\u53EF\u80FD\u542B\u8DEF\u5F84\u4E0E\u4E1A\u52A1\u7EC6\u8282\u3002")).addToggle(
+    new import_obsidian19.Setting(contentEl).setName(t("\u5305\u542B\u5DE5\u4F5C\u65E5\u5FD7\u6B63\u6587")).setDesc(t("\u5173\u95ED\u65F6\u53EA\u5BFC\u51FA\u65E5\u671F\u3001\u667A\u80FD\u4F53\u4E0E\u6807\u7B7E\uFF1B\u4EFB\u52A1/\u7ED3\u8BBA\u7B49\u81EA\u7531\u6587\u672C\u53EF\u80FD\u542B\u8DEF\u5F84\u4E0E\u4E1A\u52A1\u7EC6\u8282\u3002")).addToggle(
       (toggle) => toggle.setValue(this.options.includeWorkLogText).onChange((value) => {
         this.options.includeWorkLogText = value;
       })
     );
-    new import_obsidian18.Setting(contentEl).setName(t("\u5305\u542B\u6587\u4EF6\u8DEF\u5F84")).setDesc(t("\u5173\u95ED\u65F6\u5254\u9664\u6765\u6E90\u5F85\u529E\u8DEF\u5F84\u3001\u4EA7\u51FA\u8DEF\u5F84\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\u6D89\u53CA\u6587\u4EF6\u3002")).addToggle(
+    new import_obsidian19.Setting(contentEl).setName(t("\u5305\u542B\u6587\u4EF6\u8DEF\u5F84")).setDesc(t("\u5173\u95ED\u65F6\u5254\u9664\u6765\u6E90\u5F85\u529E\u8DEF\u5F84\u3001\u4EA7\u51FA\u8DEF\u5F84\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\u6D89\u53CA\u6587\u4EF6\u3002")).addToggle(
       (toggle) => toggle.setValue(this.options.includePaths).onChange((value) => {
         this.options.includePaths = value;
       })
     );
-    new import_obsidian18.Setting(dialogActions(contentEl)).addButton(
+    new import_obsidian19.Setting(dialogActions(contentEl)).addButton(
       (button) => button.setButtonText(t("\u5BFC\u51FA")).setCta().onClick(() => {
         button.setDisabled(true);
         void exportData(this.plugin.store, this.plugin.app.vault, this.options).then((path) => {
-          new import_obsidian18.Notice(tf("\u5DF2\u5BFC\u51FA\uFF1A{path}", { path }));
+          new import_obsidian19.Notice(tf("\u5DF2\u5BFC\u51FA\uFF1A{path}", { path }));
           this.close();
           void this.plugin.app.workspace.openLinkText(path, "", false);
         }).catch((error) => {
           button.setDisabled(false);
-          new import_obsidian18.Notice(`${t("\u5BFC\u51FA\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
+          new import_obsidian19.Notice(`${t("\u5BFC\u51FA\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
         });
       })
     );
@@ -9275,7 +9694,7 @@ var ExportModal = class extends import_obsidian18.Modal {
 };
 
 // src/ui/diagnostics-modal.ts
-var import_obsidian19 = require("obsidian");
+var import_obsidian20 = require("obsidian");
 
 // src/ui/diagnostics-pure.ts
 var DIAGNOSTIC_EXPORT_LIMIT = 100;
@@ -9292,7 +9711,7 @@ function categoryLabel(category) {
   if (category === "performance") return t("\u6027\u80FD");
   return t("\u5B58\u50A8");
 }
-var DiagnosticsModal = class extends import_obsidian19.Modal {
+var DiagnosticsModal = class extends import_obsidian20.Modal {
   constructor(app, records) {
     super(app);
     this.records = records;
@@ -9329,10 +9748,10 @@ var DiagnosticsModal = class extends import_obsidian19.Modal {
     dialogActions(contentEl).createEl("button", { text: t("\u590D\u5236\u65E5\u5FD7") }).onclick = () => {
       const { text, exported, total } = diagnosticExport(this.records);
       void navigator.clipboard.writeText(text).then(
-        () => new import_obsidian19.Notice(
+        () => new import_obsidian20.Notice(
           exported < total ? tf("\u5DF2\u590D\u5236\u524D {shown} \u6761\uFF08\u5171 {total} \u6761\uFF0C\u672A\u5C55\u793A\u90E8\u5206\u4E0D\u5728\u5BFC\u51FA\u4E2D\uFF09", { shown: exported, total }) : t("\u65E5\u5FD7\u5DF2\u590D\u5236")
         )
-      ).catch(() => new import_obsidian19.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C")));
+      ).catch(() => new import_obsidian20.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C")));
     };
   }
   onClose() {
@@ -9341,10 +9760,10 @@ var DiagnosticsModal = class extends import_obsidian19.Modal {
 };
 
 // src/ui/mcp-uninstall-modal.ts
-var import_obsidian20 = require("obsidian");
+var import_obsidian21 = require("obsidian");
 
 // src/agent/bridge-source.ts
-var BRIDGE_SOURCE = '#!/usr/bin/env node\n/**\n * Sediment MCP stdio bridge.\n * \u66B4\u9732\u4EFB\u52A1\u578B\u5DE5\u5177\u548C\u53EA\u8BFB\u5DE5\u4F5C\u533A\u805A\u5408\u5165\u53E3\uFF1B\u65E7\u7EC6\u7C92\u5EA6\u5DE5\u5177\u540D\u4E0D\u518D\u4FDD\u7559\u3002\n */\n\nimport process from "node:process";\nimport http from "node:http";\nimport https from "node:https";\n\nconst BASE = process.env.SEDIMENT_URL || "http://127.0.0.1:27123";\nconst TOKEN = process.env.SEDIMENT_TOKEN || "";\n\n/** HTTP \u8BF7\u6C42\u8D85\u65F6\u4E0E\u54CD\u5E94\u4F53/stdin \u7F13\u51B2\u4E0A\u9650\uFF0C\u9632\u6B62\u6302\u6B7B\u4E0E\u65E0\u754C\u5185\u5B58\u589E\u957F\u3002 */\nconst REQUEST_TIMEOUT_MS = 30_000;\nconst MAX_RESPONSE_CHARS = 8 * 1024 * 1024;\nconst MAX_STDIN_BUFFER_CHARS = 1024 * 1024;\n\nconst TOOLS = [\n  {\n    name: "get_daily_context",\n    description: "\u83B7\u53D6\u4ECA\u65E5\u72B6\u6001\u3001\u6700\u8FD1\u5DE5\u4F5C\u65E5\u5FD7\u3001\u901F\u8BB0\u3001\u7B14\u8BB0\u548C Agent \u5F85\u529E\u3002",\n    inputSchema: { type: "object", properties: { days: { type: "number", description: "\u56DE\u6EAF\u5929\u6570\uFF0C\u9ED8\u8BA4 7" } } },\n  },\n  {\n    name: "get_active_context",\n    description: "\u83B7\u53D6\u5F53\u524D\u7B14\u8BB0\u3001\u9009\u4E2D\u6587\u672C\u3001\u5149\u6807\u884C\u548C\u5149\u6807\u6BB5\u843D\u3002",\n    inputSchema: { type: "object", properties: {} },\n  },\n  {\n    name: "search_notes",\n    description: "\u5168\u6587\u6216\u672C\u5730\u8BED\u4E49\u68C0\u7D22\u7B14\u8BB0\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        query: { type: "string" },\n        limit: { type: "number", description: "\u6700\u591A\u8FD4\u56DE\u6761\u6570\uFF0C\u9ED8\u8BA4 10" },\n        mode: { type: "string", enum: ["text", "semantic"], description: "\u9ED8\u8BA4 text" },\n      },\n      required: ["query"],\n    },\n  },\n  {\n    name: "list_notes",\n    description: "\u5217\u51FA\u7B14\u8BB0\uFF0C\u53EF\u6309\u6587\u4EF6\u5939\u8FC7\u6EE4\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        folder: { type: "string" },\n        limit: { type: "number", description: "\u6700\u591A\u8FD4\u56DE\u6761\u6570\uFF0C\u9ED8\u8BA4 50" },\n      },\n    },\n  },\n  {\n    name: "read_note",\n    description: "\u8BFB\u53D6\u6307\u5B9A\u7B14\u8BB0\u5168\u6587\u6216\u53EA\u8BFB\u5143\u6570\u636E\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        path: { type: "string" },\n        metadataOnly: { type: "boolean", description: "\u53EA\u8FD4\u56DE frontmatter\u3001\u6807\u7B7E\u3001\u6807\u9898\u5927\u7EB2\u548C\u94FE\u63A5" },\n      },\n      required: ["path"],\n    },\n  },\n  {\n    name: "write_note",\n    description: "\u7EDF\u4E00\u5199\u5165\u7B14\u8BB0\uFF1Acreate\u3001append \u6216 overwrite\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        path: { type: "string" },\n        content: { type: "string" },\n        action: { type: "string", enum: ["create", "append", "overwrite"], description: "\u9ED8\u8BA4 create" },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["path", "content"],\n    },\n  },\n  {\n    name: "patch_note",\n    description: "\u6309\u6807\u9898\u6216\u6587\u672C\u7247\u6BB5\u5C40\u90E8\u4FEE\u6539\uFF0C\u652F\u6301\u9884\u89C8\u3001\u7248\u672C\u51B2\u7A81\u548C\u5FEB\u7167\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        path: { type: "string" },\n        heading: { type: "string" },\n        find: { type: "string" },\n        content: { type: "string" },\n        mode: { type: "string", enum: ["replace", "append", "prepend"] },\n        operation: {\n          type: "string",\n          enum: ["append_under_heading", "prepend_under_heading", "replace_block", "update_frontmatter"],\n        },\n        index: { type: "number" },\n        ifMatch: { type: "string" },\n        expectedMtime: { type: "number" },\n        dryRun: { type: "boolean" },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["path", "content"],\n    },\n  },\n  {\n    name: "add_memo",\n    description: "\u8BB0\u4E00\u6761\u901F\u8BB0\uFF0C\u53EF\u5173\u8054\u5F85\u529E\u6765\u6E90\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        text: { type: "string" },\n        tags: { type: "array", items: { type: "string" } },\n        sourcePath: { type: "string" },\n        sourceLine: { type: "number" },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["text"],\n    },\n  },\n  {\n    name: "add_knowledge",\n    description: "\u6C89\u6DC0\u77E5\u8BC6\u7B14\u8BB0\u3001\u5206\u7C7B\u3001\u6807\u7B7E\u548C\u5173\u8054\u6765\u6E90\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        title: { type: "string" },\n        content: { type: "string" },\n        category: { type: "string" },\n        folder: { type: "string" },\n        tags: { type: "array", items: { type: "string" } },\n        agent: { type: "string" },\n        source: { type: "string" },\n        links: { type: "array", items: { type: "string" } },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["title", "content"],\n    },\n  },\n  {\n    name: "record_work_log",\n    description: "\u8BB0\u5F55 Agent \u5DE5\u4F5C\u65E5\u5FD7\u3001\u51B3\u7B56\u3001\u6D89\u53CA\u6587\u4EF6\u3001\u5B66\u4E60\u548C\u5F85\u786E\u8BA4\u4E8B\u9879\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        agent: { type: "string" },\n        task: { type: "string" },\n        summary: { type: "string" },\n        decisions: { type: "string" },\n        learnings: { type: "string" },\n        openQuestions: { type: "string" },\n        files: { type: "array", items: { type: "string" } },\n        tags: { type: "array", items: { type: "string" } },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["task", "summary"],\n    },\n  },\n  {\n    name: "manage_tasks",\n    description: "\u7EDF\u4E00\u7BA1\u7406\u4EFB\u52A1\uFF1Alist\u3001complete\u3001delegate\u3001snapshot\u3001claim \u6216 complete_agent\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        action: { type: "string", enum: ["list", "complete", "delegate", "snapshot", "claim", "complete_agent"] },\n        scope: { type: "string", enum: ["today", "overdue", "all", "agent"] },\n        id: { type: "string" },\n        path: { type: "string" },\n        line: { type: "number" },\n        resultPath: { type: "string" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["action"],\n    },\n  },\n  {\n    name: "get_workspace_state",\n    description: "\u6309\u9700\u805A\u5408\u53EA\u8BFB\u9AD8\u7EA7\u72B6\u6001\uFF1A\u7EDF\u8BA1\u3001\u56FE\u8C31\u3001\u756A\u8304\u949F\u3001\u5468\u590D\u76D8\u3001\u8C03\u7528\u6D3B\u52A8\u3001\u5DE5\u4F5C\u65E5\u5FD7\u6216\u5206\u7C7B\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        sections: {\n          type: "array",\n          items: {\n            type: "string",\n            enum: ["stats", "graph", "pomodoro", "weekly_review", "tool_activity", "work_logs", "categories"],\n          },\n          description: "\u7559\u7A7A\u65F6\u8FD4\u56DE today\u3001stats\u3001pomodoro\u3001work_logs\u3001categories \u548C tool_activity",\n        },\n        path: { type: "string", description: "graph section \u4F7F\u7528\u7684\u7B14\u8BB0\u8DEF\u5F84" },\n        types: { type: "string", description: "graph \u7C7B\u578B\uFF0C\u9ED8\u8BA4 outgoing,backlinks,tags" },\n        days: { type: "number", description: "stats/work_logs \u56DE\u6EAF\u5929\u6570" },\n        date: { type: "string", description: "weekly_review \u951A\u5B9A\u65E5\u671F YYYY-MM-DD" },\n        limit: { type: "number", description: "tool_activity \u6216 work_logs \u6570\u91CF\u4E0A\u9650" },\n      },\n    },\n  },\n  {\n    name: "manage_changes",\n    description: "\u7EDF\u4E00\u5BA1\u67E5 Agent \u4FEE\u6539\uFF1Alist \u6216 revert\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        action: { type: "string", enum: ["list", "revert"] },\n        snapshotId: { type: "string" },\n        limit: { type: "number" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["action"],\n    },\n  },\n  {\n    name: "get_change_timeline",\n    description: "\u53EA\u8BFB\u5BA1\u8BA1\u65F6\u95F4\u7EBF\uFF1A\u5408\u5E76 Agent \u8C03\u7528\u3001\u5F85\u5BA1\u5199\u5165\u3001\u5BA1\u6279\u51B3\u5B9A\u4E0E\u5FEB\u7167\uFF0C\u53EF\u6309 agent / \u8DEF\u5F84\u8FC7\u6EE4\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        limit: { type: "number", description: "\u6700\u591A\u8FD4\u56DE\u6761\u6570\uFF0C\u9ED8\u8BA4 50" },\n        agent: { type: "string", description: "\u6309\u5BA2\u6237\u7AEF\u540D\u8FC7\u6EE4" },\n        path: { type: "string", description: "\u6309\u76EE\u6807\u8DEF\u5F84\u5B50\u4E32\u8FC7\u6EE4" },\n      },\n    },\n  },\n  {\n    name: "get_pending_status",\n    description: "\u67E5\u8BE2\u5F85\u5BA1\u5199\u5165\u73B0\u5728\u600E\u6837\u4E86\uFF1Apending / approved / rejected / stale\uFF1B\u53EF\u6309 id \u67E5\u5355\u6761\uFF0C\u7701\u7565\u5219\u5217\u51FA\u6700\u8FD1\u6761\u76EE\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        id: { type: "string", description: "\u5F85\u5BA1\u5199\u5165 id\uFF1B\u7701\u7565\u5219\u8FD4\u56DE\u6700\u8FD1\u6761\u76EE" },\n        limit: { type: "number", description: "\u6700\u591A\u8FD4\u56DE\u6761\u6570\uFF0C\u9ED8\u8BA4 50" },\n      },\n    },\n  },\n];\n\n/** \u5E26 HTTP \u8BED\u4E49\uFF08\u4E1A\u52A1\u9519\u8BEF\u7801 + \u72B6\u6001\u7801\uFF09\u7684\u9519\u8BEF\uFF0C\u4F9B tools/call \u7684 isError \u6587\u672C\u900F\u51FA\u3002 */\nfunction httpError(message, code, status) {\n  const error = new Error(message);\n  if (code !== undefined && code !== null) error.code = String(code);\n  if (status !== undefined && status !== null) error.status = Number(status);\n  return error;\n}\n\n/** \u628A\u9519\u8BEF\u683C\u5F0F\u5316\u6210 isError \u6587\u672C\uFF1B\u6709 code/status \u65F6\u8FFD\u52A0\uFF0C\u907F\u514D\u8BED\u4E49\u5728\u6865\u63A5\u5C42\u4E22\u5931\u3002 */\nfunction formatError(error) {\n  const parts = [];\n  if (error?.code !== undefined) parts.push(`code=${error.code}`);\n  if (error?.status !== undefined && !Number.isNaN(Number(error.status))) parts.push(`status=${error.status}`);\n  const message = error?.message ?? String(error);\n  return parts.length > 0 ? `Error: ${message} (${parts.join(", ")})` : `Error: ${message}`;\n}\n\nfunction request(url, method, payload, extraHeaders = {}) {\n  return new Promise((resolve, reject) => {\n    const transport = url.protocol === "https:" ? https : http;\n    const body = payload === undefined ? null : JSON.stringify(payload);\n    const headers = { ...extraHeaders };\n    if (body) {\n      headers["Content-Type"] = "application/json";\n      headers["Content-Length"] = Buffer.byteLength(body);\n    }\n    const req = transport.request(url, { method, headers }, (res) => {\n      let raw = "";\n      let oversized = false;\n      res.setEncoding("utf8");\n      res.on("data", (chunk) => {\n        raw += chunk;\n        if (raw.length > MAX_RESPONSE_CHARS) {\n          oversized = true;\n          req.destroy(new Error(`\u54CD\u5E94\u4F53\u8FC7\u5927\uFF08\u4E0A\u9650 ${MAX_RESPONSE_CHARS} \u5B57\u7B26\uFF09`));\n        }\n      });\n      res.on("end", () => {\n        if (oversized) return;\n        let data;\n        try { data = JSON.parse(raw); } catch { data = raw; }\n        if (res.statusCode >= 200 && res.statusCode < 300) resolve(data);\n        // \u4FDD\u7559 HTTP \u72B6\u6001\u7801\u4E0E\u4E1A\u52A1\u9519\u8BEF\u7801\uFF1A\u53EA\u56DE\u4E00\u53E5\u6587\u672C\u4F1A\u8BA9 Agent \u5206\u4E0D\u6E05 400/403/409\u3002\n        else reject(httpError(data?.error || `HTTP ${res.statusCode}`, data?.code, res.statusCode));\n      });\n    });\n    req.setTimeout(REQUEST_TIMEOUT_MS, () => {\n      req.destroy(new Error(`\u8BF7\u6C42\u8D85\u65F6\uFF08${REQUEST_TIMEOUT_MS / 1000}s\uFF09\uFF1A${url.pathname}`));\n    });\n    req.on("error", reject);\n    if (body) req.write(body);\n    req.end();\n  });\n}\n\nasync function call(path, params = {}, method = "GET", extraHeaders = {}) {\n  // \u4EE4\u724C\u7F3A\u5931\u4E0E\u4EE4\u724C\u9519\u8BEF\u5206\u5F00\u63D0\u793A\uFF1A\u7F3A\u5931\u662F\u914D\u7F6E\u95EE\u9898\uFF0C401 \u624D\u662F\u4EE4\u724C\u4E0D\u5339\u914D\u3002\n  if (!TOKEN) {\n    throw new Error("\u7F3A\u5C11\u4EE4\u724C\uFF1A\u8BF7\u8BBE\u7F6E SEDIMENT_TOKEN \u73AF\u5883\u53D8\u91CF\uFF08\u63D2\u4EF6\u8BBE\u7F6E \u2192 Agent \u63A5\u5165\u53EF\u590D\u5236\uFF09");\n  }\n  const url = new URL(path, BASE);\n  url.searchParams.set("agent", process.env.AGENT_NAME || "");\n  // \u4EE4\u724C\u53EA\u8D70 Authorization \u5934\uFF0C\u4E0D\u518D\u653E\u67E5\u8BE2\u4E32\uFF08\u4F1A\u843D\u5165\u65E5\u5FD7/\u4EE3\u7406\u7F13\u5B58\uFF09\u3002\n  const headers = { Authorization: `Bearer ${TOKEN}`, ...extraHeaders };\n  if (method === "POST") return request(url, method, params, headers);\n  for (const [key, value] of Object.entries(params)) {\n    if (value !== undefined && value !== null) url.searchParams.set(key, String(value));\n  }\n  return request(url, method, undefined, headers);\n}\n\n/** \u8FD0\u884C\u65F6\u518D\u6821\u9A8C\u58F0\u660E\u91CC\u7684\u679A\u4E3E\u4E0E\u9690\u5F0F\u5FC5\u586B\uFF1AMCP \u5BA2\u6237\u7AEF\u4E0D\u4E00\u5B9A\u9075\u5B88 inputSchema\u3002 */\nfunction validateArgs(tool, args) {\n  for (const [key, schema] of Object.entries(tool.inputSchema.properties ?? {})) {\n    const value = args[key];\n    if (value === undefined) continue;\n    // \u663E\u5F0F\u4F20 null \u5C5E\u4E8E\u975E\u6CD5\u503C\uFF08\u5982 search_notes.mode=null\uFF09\uFF0C\u4E0D\u80FD\u9759\u9ED8\u56DE\u9000\u5230\u9ED8\u8BA4\u884C\u4E3A\u3002\n    if (value === null) {\n      throw new Error(`\u53C2\u6570 ${key} \u4E0D\u652F\u6301\uFF1Anull`);\n    }\n    if (schema.enum && !schema.enum.includes(value)) {\n      throw new Error(`\u53C2\u6570 ${key} \u4E0D\u652F\u6301\uFF1A${String(value)}\uFF08\u53EF\u9009\uFF1A${schema.enum.join(", ")}\uFF09`);\n    }\n    if (schema.items?.enum && Array.isArray(value)) {\n      const unsupported = value.filter((item) => !schema.items.enum.includes(item));\n      if (unsupported.length > 0) {\n        throw new Error(\n          `\u53C2\u6570 ${key} \u542B\u4E0D\u652F\u6301\u7684\u503C\uFF1A${unsupported.join(", ")}\uFF08\u53EF\u9009\uFF1A${schema.items.enum.join(", ")}\uFF09`\n        );\n      }\n    }\n  }\n  // \u52A8\u4F5C\u578B\u5DE5\u5177\u7684\u90E8\u5206\u53C2\u6570\u7EC4\u5408\u662F\u9690\u5F0F\u5FC5\u586B\uFF0CinputSchema \u65E0\u6CD5\u8868\u8FBE\u3002\n  if (tool.name === "manage_tasks") {\n    if (\n      (args.action === "complete" || args.action === "delegate") &&\n      (typeof args.path !== "string" || args.path === "" || typeof args.line !== "number")\n    ) {\n      throw new Error(`manage_tasks.${args.action} \u9700\u8981 path \u4E0E line`);\n    }\n    if ((args.action === "claim" || args.action === "complete_agent") && (typeof args.id !== "string" || args.id === "")) {\n      throw new Error(`manage_tasks.${args.action} \u9700\u8981 id`);\n    }\n  }\n  if (tool.name === "manage_changes" && args.action === "revert" && (typeof args.snapshotId !== "string" || args.snapshotId === "")) {\n    throw new Error("manage_changes.revert \u9700\u8981 snapshotId");\n  }\n  assertSafePathArgs(tool.name, args);\n}\n\n/** \u8DEF\u5F84\u7C7B\u53C2\u6570\u5728\u6865\u63A5\u4FA7\u5148\u6321\u660E\u663E\u8D8A\u754C\u5199\u6CD5\uFF08\u540E\u7AEF\u4ECD\u505A\u6743\u5A01\u6821\u9A8C\uFF0C\u8FD9\u91CC\u662F\u7EB5\u6DF1\u9632\u5FA1\uFF09\u3002\n *  \u4E0E\u540E\u7AEF safeAgentPath \u540C\u53E3\u5F84\uFF1A\u5148\u5F52\u4E00\u5316\uFF08\u53CD\u659C\u6760\u8F6C\u6B63\u659C\u6760\u3001\u5265\u524D\u5BFC\u659C\u6760\u3001\u5408\u5E76\u91CD\u590D\u659C\u6760\uFF09\u518D\u6821\u9A8C\uFF1B\n *  get_change_timeline \u7684 path \u662F\u5B50\u4E32\u8FC7\u6EE4\u6761\u4EF6\u800C\u975E\u771F\u5B9E\u8DEF\u5F84\uFF0C\u4E0D\u53C2\u4E0E\u8DEF\u5F84\u6821\u9A8C\u3002 */\nfunction assertSafePathArgs(toolName, args) {\n  const keys = toolName === "get_change_timeline"\n    ? ["sourcePath", "resultPath"]\n    : ["path", "folder", "snapshotId", "sourcePath", "resultPath"];\n  for (const key of keys) {\n    const value = args[key];\n    if (typeof value !== "string" || value === "") continue;\n    const normalized = value.replace(/\\\\/g, "/").replace(/^\\/+/, "").replace(/\\/+/g, "/");\n    if (\n      value.includes("\\0") ||\n      /^[A-Za-z]:/.test(normalized) ||\n      normalized.split("/").includes("..")\n    ) {\n      throw new Error(`\u975E\u6CD5\u8DEF\u5F84\u53C2\u6570 ${key}\uFF1A${value}`);\n    }\n  }\n}\n\n// Discover the active vault\'s modules on each list request. The HTTP layer\n// checks every operation too, including calls from clients with stale schemas.\nasync function availableTools() {\n  let modules;\n  try { modules = (await call("/health")).modules; }\n  catch { return TOOLS; } // Older servers or offline discovery.\n  if (!Array.isArray(modules)) return TOOLS;\n  const active = new Set(modules);\n  const required = {\n    get_daily_context: ["memo", "logs", "stats", "agentTasks"],\n    add_memo: ["memo"], record_work_log: ["logs"], manage_tasks: ["tasks"],\n  };\n  const tools = TOOLS.filter(tool => (required[tool.name] ?? []).every(key => active.has(key)))\n    .map(tool => JSON.parse(JSON.stringify(tool)));\n  for (const tool of tools) {\n    const props = tool.inputSchema.properties;\n    if (tool.name === "search_notes" && !active.has("semantic")) {\n      tool.description = "\u5168\u6587\u68C0\u7D22\u7B14\u8BB0\u3002";\n      props.mode.enum = ["text"];\n    }\n    if (tool.name === "manage_tasks" && !active.has("agentTasks")) {\n      tool.description = "\u7BA1\u7406\u5F85\u529E\uFF1Alist\u3001complete\u3001snapshot\u3002";\n      props.action.enum = ["list", "complete", "snapshot"];\n      props.scope.enum = ["today", "overdue", "all"];\n    }\n    if (tool.name === "get_workspace_state") {\n      const deps = { stats: "stats", pomodoro: "focus", weekly_review: "logs", work_logs: "logs" };\n      props.sections.items.enum = props.sections.items.enum.filter(key => !deps[key] || active.has(deps[key]));\n      tool.description = "\u67E5\u8BE2\u5F53\u524D\u542F\u7528\u7684\u5DE5\u4F5C\u533A\u6570\u636E\u3002";\n      props.sections.description = props.sections.items.enum.join(", ");\n    }\n  }\n  return tools;\n}\n\nasync function dispatch(name, args) {\n  const tool = TOOLS.find((candidate) => candidate.name === name);\n  if (!tool) throw new Error(`\u672A\u77E5\u5DE5\u5177\uFF1A${name}`);\n  const missing = (tool.inputSchema.required ?? []).filter(\n    (key) => args[key] === undefined || args[key] === null || args[key] === ""\n  );\n  if (missing.length > 0) throw new Error(`\u7F3A\u5C11\u5FC5\u586B\u53C2\u6570\uFF1A${missing.join(", ")}`);\n  validateArgs(tool, args);\n\n  // \u53EF\u9009\u5E42\u7B49\u952E\uFF1A\u53EA\u5BF9\u5199\u8BF7\u6C42\u751F\u6548\uFF0C\u900F\u4F20\u4E3A Idempotency-Key \u5934\uFF0C\u4F9B\u63D2\u4EF6\u4FA7\u53BB\u91CD\u91CD\u653E\u3002\n  const idemHeaders =\n    typeof args.idempotencyKey === "string" && args.idempotencyKey !== ""\n      ? { "Idempotency-Key": args.idempotencyKey }\n      : {};\n\n  const review = { changeSetId: args.changeSetId, rationale: args.rationale };\n  switch (name) {\n    case "get_daily_context":\n      return call("/context", { days: args.days ?? 7 });\n    case "get_active_context":\n      return call("/active-context");\n    case "search_notes":\n      return call(args.mode === "semantic" ? "/semantic-search" : "/search", {\n        q: args.query ?? "",\n        query: args.query ?? "",\n        limit: args.limit ?? 10,\n      });\n    case "list_notes":\n      return call("/notes", { folder: args.folder ?? "", limit: args.limit ?? 50 });\n    case "read_note":\n      return args.metadataOnly\n        ? call("/note-metadata", { path: args.path })\n        : call("/note", { path: args.path });\n    case "write_note":\n      return call("/note", { ...review, path: args.path, content: args.content, mode: args.action ?? "create" }, "POST", idemHeaders);\n    case "patch_note":\n      return call("/patch-note", { ...review,\n        path: args.path,\n        heading: args.heading ?? "",\n        find: args.find ?? "",\n        content: args.content,\n        mode: args.mode ?? "replace",\n        operation: args.operation,\n        index: args.index,\n        ifMatch: args.ifMatch ?? "",\n        expectedMtime: args.expectedMtime,\n        dryRun: args.dryRun === true,\n      }, "POST", idemHeaders);\n    case "add_memo":\n      return call("/memo", { ...review,\n        text: args.text,\n        tags: args.tags ?? [],\n        sourcePath: args.sourcePath ?? "",\n        sourceLine: args.sourceLine ?? 0,\n      }, "POST", idemHeaders);\n    case "add_knowledge":\n      return call("/knowledge", { ...review,\n        title: args.title,\n        content: args.content,\n        category: args.category ?? "",\n        folder: args.folder ?? "",\n        tags: args.tags ?? [],\n        agent: args.agent ?? "",\n        source: args.source ?? "",\n        links: args.links ?? [],\n      }, "POST", idemHeaders);\n    case "record_work_log":\n      return call("/worklog", { ...review,\n        agent: args.agent ?? "",\n        task: args.task,\n        summary: args.summary,\n        decisions: args.decisions ?? "",\n        learnings: args.learnings ?? "",\n        openQuestions: args.openQuestions ?? "",\n        files: args.files ?? [],\n        tags: args.tags ?? [],\n      }, "POST", idemHeaders);\n    case "manage_tasks":\n      switch (args.action) {\n        case "list": return call("/tasks", { scope: args.scope ?? "all" });\n        case "complete": return call("/tasks/complete", { path: args.path, line: args.line }, "POST", idemHeaders);\n        case "delegate": return call("/tasks/delegate", { path: args.path, line: args.line }, "POST", idemHeaders);\n        case "snapshot": return call("/tasks/snapshot", {}, "POST", idemHeaders);\n        case "claim": return call("/agent-task/claim", { id: args.id }, "POST", idemHeaders);\n        case "complete_agent":\n          return call("/agent-task/complete", { id: args.id, resultPath: args.resultPath ?? "" }, "POST", idemHeaders);\n      }\n      throw new Error("manage_tasks.action \u65E0\u6548");\n    case "get_workspace_state":\n      {\n        const schema = (await availableTools()).find(item => item.name === name);\n        const allowed = new Set(schema.inputSchema.properties.sections.items.enum);\n        const requested = Array.isArray(args.sections)\n          ? args.sections.filter((section) => allowed.has(section))\n          : ["stats", "pomodoro", "tool_activity", "work_logs", "categories"];\n        const sections = [...new Set(requested)].filter(section => allowed.has(section));\n        const state = {};\n        const reads = [];\n        // \u5355\u6BB5\u5931\u8D25\u4E0D\u62D6\u57AE\u6574\u4E2A\u805A\u5408\uFF1A\u628A\u9519\u8BEF\u7559\u5728\u8BE5\u6BB5\uFF0C\u5176\u4F59\u6B63\u5E38\u8FD4\u56DE\u3002\n        const collect = (key, promise) => {\n          reads.push(\n            promise\n              .then((value) => { state[key] = value; })\n              .catch((error) => { state[key] = { error: error.message }; })\n          );\n        };\n\n        if (sections.includes("stats")) {\n          collect("stats", call("/stats", { days: args.days ?? 30 }));\n        }\n        if (sections.includes("graph")) {\n          if (!args.path) {\n            state.graph = { skipped: true, reason: "graph \u9700\u8981 path \u53C2\u6570" };\n          } else {\n            collect("graph", call("/graph", { path: args.path, types: args.types ?? "outgoing,backlinks,tags" }));\n          }\n        }\n        if (sections.includes("pomodoro")) {\n          collect("pomodoro", call("/pomodoro"));\n        }\n        if (sections.includes("weekly_review")) {\n          collect("weeklyReview", call("/review", { date: args.date ?? "" }));\n        }\n        if (sections.includes("tool_activity")) {\n          collect("toolActivity", call("/activity"));\n        }\n        if (sections.includes("work_logs")) {\n          collect("workLogs", call("/worklogs", { days: args.days ?? 7 }));\n        }\n        if (sections.includes("categories")) {\n          collect("categories", call("/categories"));\n        }\n\n        await Promise.all(reads);\n        return state;\n      }\n    case "manage_changes":\n      if (args.action === "list") return call("/agent/audit", { limit: args.limit ?? 20 });\n      if (args.action === "revert") return call("/agent/revert", { snapshotId: args.snapshotId }, "POST", idemHeaders);\n      throw new Error("manage_changes.action \u65E0\u6548");\n    case "get_change_timeline":\n      return call("/change-timeline", {\n        limit: args.limit ?? 50,\n        agent: args.agent ?? "",\n        path: args.path ?? "",\n      });\n    case "get_pending_status":\n      // id \u7701\u7565\u65F6\u7531\u63D2\u4EF6\u4FA7\u8FD4\u56DE\u5217\u8868\uFF1B\u5355\u6761\u8D8A\u6743/\u672A\u77E5 id \u7531\u63D2\u4EF6\u4FA7\u8FD4\u56DE 403/404 \u5E76\u539F\u6837\u900F\u51FA\u3002\n      return call("/pending", { id: args.id, limit: args.limit ?? 50 });\n  }\n}\n\nfunction send(message) {\n  process.stdout.write(JSON.stringify(message) + "\\n");\n}\n\nasync function handle(message) {\n  if (message.id === undefined) return;\n  const { id, method, params } = message;\n  switch (method) {\n    case "initialize":\n      send({\n        jsonrpc: "2.0",\n        id,\n        result: {\n          protocolVersion: "2024-11-05",\n          capabilities: { tools: {} },\n          serverInfo: { name: "sediment", version: "2.0.1" },\n        },\n      });\n      break;\n    case "tools/list":\n      send({ jsonrpc: "2.0", id, result: { tools: await availableTools() } });\n      break;\n    case "tools/call":\n      try {\n        const data = await dispatch(params?.name, params?.arguments ?? {});\n        send({\n          jsonrpc: "2.0",\n          id,\n          result: {\n            content: [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data, null, 2) }],\n          },\n        });\n      } catch (error) {\n        send({\n          jsonrpc: "2.0",\n          id,\n          result: { content: [{ type: "text", text: formatError(error) }], isError: true },\n        });\n      }\n      break;\n    case "ping":\n      send({ jsonrpc: "2.0", id, result: {} });\n      break;\n    default:\n      send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });\n  }\n}\n\nlet buffer = "";\nprocess.stdin.setEncoding("utf8");\nprocess.stdin.on("data", (chunk) => {\n  buffer += chunk;\n  if (buffer.length > MAX_STDIN_BUFFER_CHARS) {\n    process.stderr.write("sediment-mcp: stdin \u7F13\u51B2\u8D85\u8FC7 1MB \u4E0A\u9650\uFF0C\u65AD\u5F00\u8FDE\u63A5\\n");\n    process.exit(1);\n  }\n  let index;\n  while ((index = buffer.indexOf("\\n")) >= 0) {\n    const line = buffer.slice(0, index).trim();\n    buffer = buffer.slice(index + 1);\n    if (!line) continue;\n    let message;\n    try {\n      message = JSON.parse(line);\n    } catch (error) {\n      // \u7578\u5F62 JSON \u8BF4\u660E\u6D41\u5DF2\u4E0D\u53EF\u4FE1\uFF1A\u8BB0\u8BCA\u65AD\uFF08stderr\uFF09\u540E\u65AD\u5F00\uFF0C\u4E0D\u518D\u9759\u9ED8\u541E\u6389\u3002\n      process.stderr.write(`sediment-mcp: \u7578\u5F62 JSON \u8F93\u5165\uFF0C\u65AD\u5F00\u8FDE\u63A5\uFF1A${error.message}\\n`);\n      process.exit(1);\n    }\n    void handle(message).catch((error) => {\n      // stdout \u5DF2\u5173\u95ED\uFF08EPIPE\uFF09\u7B49\u6781\u7AEF\u60C5\u51B5\uFF1A\u8BB0 stderr\uFF0C\u907F\u514D unhandled rejection \u76F4\u63A5\u6740\u6389\u6865\u63A5\u3002\n      process.stderr.write(`sediment-mcp: \u5904\u7406\u6D88\u606F\u5931\u8D25\uFF1A${error?.message ?? error}\\n`);\n    });\n  }\n});\n';
+var BRIDGE_SOURCE = '#!/usr/bin/env node\n/**\n * Sediment MCP stdio bridge.\n * \u66B4\u9732\u4EFB\u52A1\u578B\u5DE5\u5177\u548C\u53EA\u8BFB\u5DE5\u4F5C\u533A\u805A\u5408\u5165\u53E3\uFF1B\u65E7\u7EC6\u7C92\u5EA6\u5DE5\u5177\u540D\u4E0D\u518D\u4FDD\u7559\u3002\n */\n\nimport process from "node:process";\nimport http from "node:http";\nimport https from "node:https";\n\nconst BASE = process.env.SEDIMENT_URL || "http://127.0.0.1:27123";\nconst TOKEN = process.env.SEDIMENT_TOKEN || "";\n\n/** HTTP \u8BF7\u6C42\u8D85\u65F6\u4E0E\u54CD\u5E94\u4F53/stdin \u7F13\u51B2\u4E0A\u9650\uFF0C\u9632\u6B62\u6302\u6B7B\u4E0E\u65E0\u754C\u5185\u5B58\u589E\u957F\u3002 */\nconst REQUEST_TIMEOUT_MS = 30_000;\nconst MAX_RESPONSE_CHARS = 8 * 1024 * 1024;\nconst MAX_STDIN_BUFFER_CHARS = 1024 * 1024;\n\nconst TOOLS = [\n  {\n    name: "get_daily_context",\n    description: "\u83B7\u53D6\u4ECA\u65E5\u72B6\u6001\u3001\u6700\u8FD1\u5DE5\u4F5C\u65E5\u5FD7\u3001\u901F\u8BB0\u3001\u7B14\u8BB0\u548C Agent \u5F85\u529E\u3002",\n    inputSchema: { type: "object", properties: { days: { type: "number", description: "\u56DE\u6EAF\u5929\u6570\uFF0C\u9ED8\u8BA4 7" } } },\n  },\n  {\n    name: "get_active_context",\n    description: "\u83B7\u53D6\u5F53\u524D\u7B14\u8BB0\u3001\u9009\u4E2D\u6587\u672C\u3001\u5149\u6807\u884C\u548C\u5149\u6807\u6BB5\u843D\u3002",\n    inputSchema: { type: "object", properties: {} },\n  },\n  {\n    name: "search_notes",\n    description: "\u5168\u6587\u6216\u672C\u5730\u8BED\u4E49\u68C0\u7D22\u7B14\u8BB0\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        query: { type: "string" },\n        limit: { type: "number", description: "\u6700\u591A\u8FD4\u56DE\u6761\u6570\uFF0C\u9ED8\u8BA4 10" },\n        mode: { type: "string", enum: ["text", "semantic"], description: "\u9ED8\u8BA4 text" },\n      },\n      required: ["query"],\n    },\n  },\n  {\n    name: "list_notes",\n    description: "\u5217\u51FA\u7B14\u8BB0\uFF0C\u53EF\u6309\u6587\u4EF6\u5939\u8FC7\u6EE4\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        folder: { type: "string" },\n        limit: { type: "number", description: "\u6700\u591A\u8FD4\u56DE\u6761\u6570\uFF0C\u9ED8\u8BA4 50" },\n      },\n    },\n  },\n  {\n    name: "read_note",\n    description: "\u8BFB\u53D6\u6307\u5B9A\u7B14\u8BB0\u5168\u6587\u6216\u53EA\u8BFB\u5143\u6570\u636E\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        path: { type: "string" },\n        metadataOnly: { type: "boolean", description: "\u53EA\u8FD4\u56DE frontmatter\u3001\u6807\u7B7E\u3001\u6807\u9898\u5927\u7EB2\u548C\u94FE\u63A5" },\n      },\n      required: ["path"],\n    },\n  },\n  {\n    name: "write_note",\n    description: "\u7EDF\u4E00\u5199\u5165\u7B14\u8BB0\uFF1Acreate\u3001append \u6216 overwrite\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        path: { type: "string" },\n        content: { type: "string" },\n        action: { type: "string", enum: ["create", "append", "overwrite"], description: "\u9ED8\u8BA4 create" },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["path", "content"],\n    },\n  },\n  {\n    name: "patch_note",\n    description: "\u6309\u6807\u9898\u6216\u6587\u672C\u7247\u6BB5\u5C40\u90E8\u4FEE\u6539\uFF0C\u652F\u6301\u9884\u89C8\u3001\u7248\u672C\u51B2\u7A81\u548C\u5FEB\u7167\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        path: { type: "string" },\n        heading: { type: "string" },\n        find: { type: "string" },\n        content: { type: "string" },\n        mode: { type: "string", enum: ["replace", "append", "prepend"] },\n        operation: {\n          type: "string",\n          enum: ["append_under_heading", "prepend_under_heading", "replace_block", "update_frontmatter"],\n        },\n        index: { type: "number" },\n        ifMatch: { type: "string" },\n        expectedMtime: { type: "number" },\n        dryRun: { type: "boolean" },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["path", "content"],\n    },\n  },\n  {\n    name: "add_memo",\n    description: "\u8BB0\u4E00\u6761\u901F\u8BB0\uFF0C\u53EF\u5173\u8054\u5F85\u529E\u6765\u6E90\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        text: { type: "string" },\n        tags: { type: "array", items: { type: "string" } },\n        sourcePath: { type: "string" },\n        sourceLine: { type: "number" },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["text"],\n    },\n  },\n  {\n    name: "add_knowledge",\n    description: "\u6C89\u6DC0\u77E5\u8BC6\u7B14\u8BB0\u3001\u5206\u7C7B\u3001\u6807\u7B7E\u548C\u5173\u8054\u6765\u6E90\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        title: { type: "string" },\n        content: { type: "string" },\n        category: { type: "string" },\n        folder: { type: "string" },\n        tags: { type: "array", items: { type: "string" } },\n        agent: { type: "string" },\n        source: { type: "string" },\n        links: { type: "array", items: { type: "string" } },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["title", "content"],\n    },\n  },\n  {\n    name: "record_work_log",\n    description: "\u8BB0\u5F55 Agent \u5DE5\u4F5C\u65E5\u5FD7\u3001\u51B3\u7B56\u3001\u6D89\u53CA\u6587\u4EF6\u3001\u5B66\u4E60\u548C\u5F85\u786E\u8BA4\u4E8B\u9879\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        agent: { type: "string" },\n        task: { type: "string" },\n        summary: { type: "string" },\n        decisions: { type: "string" },\n        learnings: { type: "string" },\n        openQuestions: { type: "string" },\n        files: { type: "array", items: { type: "string" } },\n        tags: { type: "array", items: { type: "string" } },\n        changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },\n        rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["task", "summary"],\n    },\n  },\n  {\n    name: "manage_tasks",\n    description: "\u7BA1\u7406\u539F\u751F\u5F85\u529E\u548C\u6301\u4E45 Agent \u4EFB\u52A1\uFF1Bclaim / submit / checkpoint \u9700\u8981 revision\u3001commandId\u3001runId\u3001leaseToken\uFF0Ccomplete_agent \u662F submit \u7684\u65E7\u540D\u79F0\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        action: { type: "string", enum: ["list", "complete", "delegate", "snapshot", "claim", "complete_agent", "submit", "status", "mine", "checkpoint"] },\n        scope: { type: "string", enum: ["today", "overdue", "all", "agent"] },\n        id: { type: "string" },\n        revision: { type: "integer", minimum: 0 },\n        commandId: { type: "string" },\n        runId: { type: "string" },\n        leaseToken: { type: "string", description: "\u5BA2\u6237\u7AEF\u751F\u6210\u5E76\u4FDD\u7BA1\u968F\u673A 32 \u5B57\u8282\u5341\u516D\u8FDB\u5236\u79DF\u7EA6\u51ED\u636E\uFF0C\u4E0D\u5F97\u8BB0\u5F55\u5230\u7B14\u8BB0" },\n        checkpoint: { type: "string", description: "\u5916\u90E8\u6267\u884C\u5668\u7684\u975E\u79D8\u5BC6 checkpoint \u5F15\u7528\uFF0C\u4E0D\u542B\u4F1A\u8BDD\u5185\u5BB9" },\n        path: { type: "string" },\n        line: { type: "number" },\n        resultPath: { type: "string" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["action"],\n    },\n  },\n  {\n    name: "get_workspace_state",\n    description: "\u6309\u9700\u805A\u5408\u53EA\u8BFB\u9AD8\u7EA7\u72B6\u6001\uFF1A\u7EDF\u8BA1\u3001\u56FE\u8C31\u3001\u756A\u8304\u949F\u3001\u5468\u590D\u76D8\u3001\u8C03\u7528\u6D3B\u52A8\u3001\u5DE5\u4F5C\u65E5\u5FD7\u6216\u5206\u7C7B\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        sections: {\n          type: "array",\n          items: {\n            type: "string",\n            enum: ["stats", "graph", "pomodoro", "weekly_review", "tool_activity", "work_logs", "categories"],\n          },\n          description: "\u7559\u7A7A\u65F6\u8FD4\u56DE today\u3001stats\u3001pomodoro\u3001work_logs\u3001categories \u548C tool_activity",\n        },\n        path: { type: "string", description: "graph section \u4F7F\u7528\u7684\u7B14\u8BB0\u8DEF\u5F84" },\n        types: { type: "string", description: "graph \u7C7B\u578B\uFF0C\u9ED8\u8BA4 outgoing,backlinks,tags" },\n        days: { type: "number", description: "stats/work_logs \u56DE\u6EAF\u5929\u6570" },\n        date: { type: "string", description: "weekly_review \u951A\u5B9A\u65E5\u671F YYYY-MM-DD" },\n        limit: { type: "number", description: "tool_activity \u6216 work_logs \u6570\u91CF\u4E0A\u9650" },\n      },\n    },\n  },\n  {\n    name: "manage_changes",\n    description: "\u7EDF\u4E00\u5BA1\u67E5 Agent \u4FEE\u6539\uFF1Alist \u6216 revert\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        action: { type: "string", enum: ["list", "revert"] },\n        snapshotId: { type: "string" },\n        limit: { type: "number" },\n        idempotencyKey: {\n          type: "string",\n          description: "\u53EF\u9009\u5E42\u7B49\u952E\uFF1B\u540C\u952E\u91CD\u653E\u8FD4\u56DE\u9996\u6B21\u7ED3\u679C\uFF0C\u4E0D\u91CD\u590D\u843D\u76D8",\n        },\n      },\n      required: ["action"],\n    },\n  },\n  {\n    name: "get_change_timeline",\n    description: "\u53EA\u8BFB\u5BA1\u8BA1\u65F6\u95F4\u7EBF\uFF1A\u5408\u5E76 Agent \u8C03\u7528\u3001\u5F85\u5BA1\u5199\u5165\u3001\u5BA1\u6279\u51B3\u5B9A\u4E0E\u5FEB\u7167\uFF0C\u53EF\u6309 agent / \u8DEF\u5F84\u8FC7\u6EE4\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        limit: { type: "number", description: "\u6700\u591A\u8FD4\u56DE\u6761\u6570\uFF0C\u9ED8\u8BA4 50" },\n        agent: { type: "string", description: "\u6309\u5BA2\u6237\u7AEF\u540D\u8FC7\u6EE4" },\n        path: { type: "string", description: "\u6309\u76EE\u6807\u8DEF\u5F84\u5B50\u4E32\u8FC7\u6EE4" },\n      },\n    },\n  },\n  {\n    name: "get_pending_status",\n    description: "\u67E5\u8BE2\u5F85\u5BA1\u5199\u5165\u73B0\u5728\u600E\u6837\u4E86\uFF1Apending / approved / rejected / stale\uFF1B\u53EF\u6309 id \u67E5\u5355\u6761\uFF0C\u7701\u7565\u5219\u5217\u51FA\u6700\u8FD1\u6761\u76EE\u3002",\n    inputSchema: {\n      type: "object",\n      properties: {\n        id: { type: "string", description: "\u5F85\u5BA1\u5199\u5165 id\uFF1B\u7701\u7565\u5219\u8FD4\u56DE\u6700\u8FD1\u6761\u76EE" },\n        limit: { type: "number", description: "\u6700\u591A\u8FD4\u56DE\u6761\u6570\uFF0C\u9ED8\u8BA4 50" },\n      },\n    },\n  },\n];\n\n/** \u5E26 HTTP \u8BED\u4E49\uFF08\u4E1A\u52A1\u9519\u8BEF\u7801 + \u72B6\u6001\u7801\uFF09\u7684\u9519\u8BEF\uFF0C\u4F9B tools/call \u7684 isError \u6587\u672C\u900F\u51FA\u3002 */\nfunction httpError(message, code, status) {\n  const error = new Error(message);\n  if (code !== undefined && code !== null) error.code = String(code);\n  if (status !== undefined && status !== null) error.status = Number(status);\n  return error;\n}\n\n/** \u628A\u9519\u8BEF\u683C\u5F0F\u5316\u6210 isError \u6587\u672C\uFF1B\u6709 code/status \u65F6\u8FFD\u52A0\uFF0C\u907F\u514D\u8BED\u4E49\u5728\u6865\u63A5\u5C42\u4E22\u5931\u3002 */\nfunction formatError(error) {\n  const parts = [];\n  if (error?.code !== undefined) parts.push(`code=${error.code}`);\n  if (error?.status !== undefined && !Number.isNaN(Number(error.status))) parts.push(`status=${error.status}`);\n  const message = error?.message ?? String(error);\n  return parts.length > 0 ? `Error: ${message} (${parts.join(", ")})` : `Error: ${message}`;\n}\n\nfunction request(url, method, payload, extraHeaders = {}) {\n  return new Promise((resolve, reject) => {\n    const transport = url.protocol === "https:" ? https : http;\n    const body = payload === undefined ? null : JSON.stringify(payload);\n    const headers = { ...extraHeaders };\n    if (body) {\n      headers["Content-Type"] = "application/json";\n      headers["Content-Length"] = Buffer.byteLength(body);\n    }\n    const req = transport.request(url, { method, headers }, (res) => {\n      let raw = "";\n      let oversized = false;\n      res.setEncoding("utf8");\n      res.on("data", (chunk) => {\n        raw += chunk;\n        if (raw.length > MAX_RESPONSE_CHARS) {\n          oversized = true;\n          req.destroy(new Error(`\u54CD\u5E94\u4F53\u8FC7\u5927\uFF08\u4E0A\u9650 ${MAX_RESPONSE_CHARS} \u5B57\u7B26\uFF09`));\n        }\n      });\n      res.on("end", () => {\n        if (oversized) return;\n        let data;\n        try { data = JSON.parse(raw); } catch { data = raw; }\n        if (res.statusCode >= 200 && res.statusCode < 300) resolve(data);\n        // \u4FDD\u7559 HTTP \u72B6\u6001\u7801\u4E0E\u4E1A\u52A1\u9519\u8BEF\u7801\uFF1A\u53EA\u56DE\u4E00\u53E5\u6587\u672C\u4F1A\u8BA9 Agent \u5206\u4E0D\u6E05 400/403/409\u3002\n        else reject(httpError(data?.error || `HTTP ${res.statusCode}`, data?.code, res.statusCode));\n      });\n    });\n    req.setTimeout(REQUEST_TIMEOUT_MS, () => {\n      req.destroy(new Error(`\u8BF7\u6C42\u8D85\u65F6\uFF08${REQUEST_TIMEOUT_MS / 1000}s\uFF09\uFF1A${url.pathname}`));\n    });\n    req.on("error", reject);\n    if (body) req.write(body);\n    req.end();\n  });\n}\n\nasync function call(path, params = {}, method = "GET", extraHeaders = {}) {\n  // \u4EE4\u724C\u7F3A\u5931\u4E0E\u4EE4\u724C\u9519\u8BEF\u5206\u5F00\u63D0\u793A\uFF1A\u7F3A\u5931\u662F\u914D\u7F6E\u95EE\u9898\uFF0C401 \u624D\u662F\u4EE4\u724C\u4E0D\u5339\u914D\u3002\n  if (!TOKEN) {\n    throw new Error("\u7F3A\u5C11\u4EE4\u724C\uFF1A\u8BF7\u8BBE\u7F6E SEDIMENT_TOKEN \u73AF\u5883\u53D8\u91CF\uFF08\u63D2\u4EF6\u8BBE\u7F6E \u2192 Agent \u63A5\u5165\u53EF\u590D\u5236\uFF09");\n  }\n  const url = new URL(path, BASE);\n  url.searchParams.set("agent", process.env.AGENT_NAME || "");\n  // \u4EE4\u724C\u53EA\u8D70 Authorization \u5934\uFF0C\u4E0D\u518D\u653E\u67E5\u8BE2\u4E32\uFF08\u4F1A\u843D\u5165\u65E5\u5FD7/\u4EE3\u7406\u7F13\u5B58\uFF09\u3002\n  const headers = { Authorization: `Bearer ${TOKEN}`, ...extraHeaders };\n  if (method === "POST") return request(url, method, params, headers);\n  for (const [key, value] of Object.entries(params)) {\n    if (value !== undefined && value !== null) url.searchParams.set(key, String(value));\n  }\n  return request(url, method, undefined, headers);\n}\n\n/** \u8FD0\u884C\u65F6\u518D\u6821\u9A8C\u58F0\u660E\u91CC\u7684\u679A\u4E3E\u4E0E\u9690\u5F0F\u5FC5\u586B\uFF1AMCP \u5BA2\u6237\u7AEF\u4E0D\u4E00\u5B9A\u9075\u5B88 inputSchema\u3002 */\nfunction validateArgs(tool, args) {\n  for (const [key, schema] of Object.entries(tool.inputSchema.properties ?? {})) {\n    const value = args[key];\n    if (value === undefined) continue;\n    // \u663E\u5F0F\u4F20 null \u5C5E\u4E8E\u975E\u6CD5\u503C\uFF08\u5982 search_notes.mode=null\uFF09\uFF0C\u4E0D\u80FD\u9759\u9ED8\u56DE\u9000\u5230\u9ED8\u8BA4\u884C\u4E3A\u3002\n    if (value === null) {\n      throw new Error(`\u53C2\u6570 ${key} \u4E0D\u652F\u6301\uFF1Anull`);\n    }\n    if (schema.enum && !schema.enum.includes(value)) {\n      throw new Error(`\u53C2\u6570 ${key} \u4E0D\u652F\u6301\uFF1A${String(value)}\uFF08\u53EF\u9009\uFF1A${schema.enum.join(", ")}\uFF09`);\n    }\n    if (schema.items?.enum && Array.isArray(value)) {\n      const unsupported = value.filter((item) => !schema.items.enum.includes(item));\n      if (unsupported.length > 0) {\n        throw new Error(\n          `\u53C2\u6570 ${key} \u542B\u4E0D\u652F\u6301\u7684\u503C\uFF1A${unsupported.join(", ")}\uFF08\u53EF\u9009\uFF1A${schema.items.enum.join(", ")}\uFF09`\n        );\n      }\n    }\n  }\n  // \u52A8\u4F5C\u578B\u5DE5\u5177\u7684\u90E8\u5206\u53C2\u6570\u7EC4\u5408\u662F\u9690\u5F0F\u5FC5\u586B\uFF0CinputSchema \u65E0\u6CD5\u8868\u8FBE\u3002\n  if (tool.name === "manage_tasks") {\n    if (\n      (args.action === "complete" || args.action === "delegate") &&\n      (typeof args.path !== "string" || args.path === "" || typeof args.line !== "number")\n    ) {\n      throw new Error(`manage_tasks.${args.action} \u9700\u8981 path \u4E0E line`);\n    }\n    if (["claim", "submit", "complete_agent", "checkpoint"].includes(args.action) && (typeof args.id !== "string" || args.id === "")) {\n      throw new Error(`manage_tasks.${args.action} \u9700\u8981 id`);\n    }\n    if (["claim", "submit", "complete_agent", "checkpoint"].includes(args.action)\n        && (!Number.isSafeInteger(args.revision) || args.revision < 0 || !args.commandId || !args.runId || !/^[a-fA-F0-9]{64}$/.test(args.leaseToken ?? ""))) {\n      throw new Error("manage_tasks requires revision, commandId, runId, random 32-byte hex leaseToken");\n    }\n    if (args.action === "mine" && (!args.runId || !/^[a-fA-F0-9]{64}$/.test(args.leaseToken ?? ""))) throw new Error("manage_tasks.mine requires runId and leaseToken");\n  }\n  if (tool.name === "manage_changes" && args.action === "revert" && (typeof args.snapshotId !== "string" || args.snapshotId === "")) {\n    throw new Error("manage_changes.revert \u9700\u8981 snapshotId");\n  }\n  assertSafePathArgs(tool.name, args);\n}\n\n/** \u8DEF\u5F84\u7C7B\u53C2\u6570\u5728\u6865\u63A5\u4FA7\u5148\u6321\u660E\u663E\u8D8A\u754C\u5199\u6CD5\uFF08\u540E\u7AEF\u4ECD\u505A\u6743\u5A01\u6821\u9A8C\uFF0C\u8FD9\u91CC\u662F\u7EB5\u6DF1\u9632\u5FA1\uFF09\u3002\n *  \u4E0E\u540E\u7AEF safeAgentPath \u540C\u53E3\u5F84\uFF1A\u5148\u5F52\u4E00\u5316\uFF08\u53CD\u659C\u6760\u8F6C\u6B63\u659C\u6760\u3001\u5265\u524D\u5BFC\u659C\u6760\u3001\u5408\u5E76\u91CD\u590D\u659C\u6760\uFF09\u518D\u6821\u9A8C\uFF1B\n *  get_change_timeline \u7684 path \u662F\u5B50\u4E32\u8FC7\u6EE4\u6761\u4EF6\u800C\u975E\u771F\u5B9E\u8DEF\u5F84\uFF0C\u4E0D\u53C2\u4E0E\u8DEF\u5F84\u6821\u9A8C\u3002 */\nfunction assertSafePathArgs(toolName, args) {\n  const keys = toolName === "get_change_timeline"\n    ? ["sourcePath", "resultPath"]\n    : ["path", "folder", "snapshotId", "sourcePath", "resultPath"];\n  for (const key of keys) {\n    const value = args[key];\n    if (typeof value !== "string" || value === "") continue;\n    const normalized = value.replace(/\\\\/g, "/").replace(/^\\/+/, "").replace(/\\/+/g, "/");\n    if (\n      value.includes("\\0") ||\n      /^[A-Za-z]:/.test(normalized) ||\n      normalized.split("/").includes("..")\n    ) {\n      throw new Error(`\u975E\u6CD5\u8DEF\u5F84\u53C2\u6570 ${key}\uFF1A${value}`);\n    }\n  }\n}\n\n// Discover the active vault\'s modules on each list request. The HTTP layer\n// checks every operation too, including calls from clients with stale schemas.\nasync function availableTools() {\n  let modules;\n  try { modules = (await call("/health")).modules; }\n  catch { return TOOLS; } // Older servers or offline discovery.\n  if (!Array.isArray(modules)) return TOOLS;\n  const active = new Set(modules);\n  const required = {\n    get_daily_context: ["memo", "logs", "stats", "agentTasks"],\n    add_memo: ["memo"], record_work_log: ["logs"], manage_tasks: ["tasks"],\n  };\n  const tools = TOOLS.filter(tool => (required[tool.name] ?? []).every(key => active.has(key)))\n    .map(tool => JSON.parse(JSON.stringify(tool)));\n  for (const tool of tools) {\n    const props = tool.inputSchema.properties;\n    if (active.has("agentTasks") && ["write_note", "patch_note", "add_memo", "add_knowledge", "record_work_log", "manage_tasks"].includes(tool.name)) {\n      props.taskBinding = { type: "object", description: "Optional task fencing context for note operations", required: ["taskId", "commandId", "revision", "runId", "leaseToken"],\n        properties: { taskId: { type: "string" }, commandId: { type: "string" }, revision: { type: "integer" }, runId: { type: "string" }, leaseToken: { type: "string" } } };\n    }\n    if (tool.name === "search_notes" && !active.has("semantic")) {\n      tool.description = "\u5168\u6587\u68C0\u7D22\u7B14\u8BB0\u3002";\n      props.mode.enum = ["text"];\n    }\n    if (tool.name === "manage_tasks" && !active.has("agentTasks")) {\n      tool.description = "\u7BA1\u7406\u5F85\u529E\uFF1Alist\u3001complete\u3001snapshot\u3002";\n      props.action.enum = ["list", "complete", "snapshot"];\n      props.scope.enum = ["today", "overdue", "all"];\n    }\n    if (tool.name === "get_workspace_state") {\n      const deps = { stats: "stats", pomodoro: "focus", weekly_review: "logs", work_logs: "logs" };\n      props.sections.items.enum = props.sections.items.enum.filter(key => !deps[key] || active.has(deps[key]));\n      tool.description = "\u67E5\u8BE2\u5F53\u524D\u542F\u7528\u7684\u5DE5\u4F5C\u533A\u6570\u636E\u3002";\n      props.sections.description = props.sections.items.enum.join(", ");\n    }\n  }\n  return tools;\n}\n\nasync function dispatch(name, args) {\n  const tool = TOOLS.find((candidate) => candidate.name === name);\n  if (!tool) throw new Error(`\u672A\u77E5\u5DE5\u5177\uFF1A${name}`);\n  const missing = (tool.inputSchema.required ?? []).filter(\n    (key) => args[key] === undefined || args[key] === null || args[key] === ""\n  );\n  if (missing.length > 0) throw new Error(`\u7F3A\u5C11\u5FC5\u586B\u53C2\u6570\uFF1A${missing.join(", ")}`);\n  validateArgs(tool, args);\n\n  // \u53EF\u9009\u5E42\u7B49\u952E\uFF1A\u53EA\u5BF9\u5199\u8BF7\u6C42\u751F\u6548\uFF0C\u900F\u4F20\u4E3A Idempotency-Key \u5934\uFF0C\u4F9B\u63D2\u4EF6\u4FA7\u53BB\u91CD\u91CD\u653E\u3002\n  const idemHeaders =\n    typeof args.idempotencyKey === "string" && args.idempotencyKey !== ""\n      ? { "Idempotency-Key": args.idempotencyKey }\n      : {};\n\n  const review = { changeSetId: args.changeSetId, rationale: args.rationale, taskBinding: args.taskBinding };\n  switch (name) {\n    case "get_daily_context":\n      return call("/context", { days: args.days ?? 7 });\n    case "get_active_context":\n      return call("/active-context");\n    case "search_notes":\n      return call(args.mode === "semantic" ? "/semantic-search" : "/search", {\n        q: args.query ?? "",\n        query: args.query ?? "",\n        limit: args.limit ?? 10,\n      });\n    case "list_notes":\n      return call("/notes", { folder: args.folder ?? "", limit: args.limit ?? 50 });\n    case "read_note":\n      return args.metadataOnly\n        ? call("/note-metadata", { path: args.path })\n        : call("/note", { path: args.path });\n    case "write_note":\n      return call("/note", { ...review, path: args.path, content: args.content, mode: args.action ?? "create" }, "POST", idemHeaders);\n    case "patch_note":\n      return call("/patch-note", { ...review,\n        path: args.path,\n        heading: args.heading ?? "",\n        find: args.find ?? "",\n        content: args.content,\n        mode: args.mode ?? "replace",\n        operation: args.operation,\n        index: args.index,\n        ifMatch: args.ifMatch ?? "",\n        expectedMtime: args.expectedMtime,\n        dryRun: args.dryRun === true,\n      }, "POST", idemHeaders);\n    case "add_memo":\n      return call("/memo", { ...review,\n        text: args.text,\n        tags: args.tags ?? [],\n        sourcePath: args.sourcePath ?? "",\n        sourceLine: args.sourceLine ?? 0,\n      }, "POST", idemHeaders);\n    case "add_knowledge":\n      return call("/knowledge", { ...review,\n        title: args.title,\n        content: args.content,\n        category: args.category ?? "",\n        folder: args.folder ?? "",\n        tags: args.tags ?? [],\n        agent: args.agent ?? "",\n        source: args.source ?? "",\n        links: args.links ?? [],\n      }, "POST", idemHeaders);\n    case "record_work_log":\n      return call("/worklog", { ...review,\n        agent: args.agent ?? "",\n        task: args.task,\n        summary: args.summary,\n        decisions: args.decisions ?? "",\n        learnings: args.learnings ?? "",\n        openQuestions: args.openQuestions ?? "",\n        files: args.files ?? [],\n        tags: args.tags ?? [],\n      }, "POST", idemHeaders);\n    case "manage_tasks":\n      switch (args.action) {\n        case "list": return call("/tasks", { scope: args.scope ?? "all" });\n        case "complete": return call("/tasks/complete", { path: args.path, line: args.line, taskBinding: args.taskBinding }, "POST", idemHeaders);\n        case "delegate": return call("/tasks/delegate", { path: args.path, line: args.line, taskBinding: args.taskBinding }, "POST", idemHeaders);\n        case "snapshot": return call("/tasks/snapshot", { taskBinding: args.taskBinding }, "POST", idemHeaders);\n        case "status": return call("/agent-task/status", { id: args.id });\n        case "mine": return call("/agent-task/status", { runId: args.runId }, "GET", { "X-Task-Lease": args.leaseToken });\n        case "claim": case "submit": case "complete_agent": case "checkpoint": {\n          const route = args.action === "claim" ? "claim" : args.action === "checkpoint" ? "checkpoint" : "complete";\n          return call("/agent-task/" + route, { id: args.id, revision: args.revision, commandId: args.commandId, runId: args.runId, leaseToken: args.leaseToken, resultPath: args.resultPath, checkpoint: args.checkpoint }, "POST", idemHeaders);\n        }\n      }\n      throw new Error("manage_tasks.action \u65E0\u6548");\n    case "get_workspace_state":\n      {\n        const schema = (await availableTools()).find(item => item.name === name);\n        const allowed = new Set(schema.inputSchema.properties.sections.items.enum);\n        const requested = Array.isArray(args.sections)\n          ? args.sections.filter((section) => allowed.has(section))\n          : ["stats", "pomodoro", "tool_activity", "work_logs", "categories"];\n        const sections = [...new Set(requested)].filter(section => allowed.has(section));\n        const state = {};\n        const reads = [];\n        // \u5355\u6BB5\u5931\u8D25\u4E0D\u62D6\u57AE\u6574\u4E2A\u805A\u5408\uFF1A\u628A\u9519\u8BEF\u7559\u5728\u8BE5\u6BB5\uFF0C\u5176\u4F59\u6B63\u5E38\u8FD4\u56DE\u3002\n        const collect = (key, promise) => {\n          reads.push(\n            promise\n              .then((value) => { state[key] = value; })\n              .catch((error) => { state[key] = { error: error.message }; })\n          );\n        };\n\n        if (sections.includes("stats")) {\n          collect("stats", call("/stats", { days: args.days ?? 30 }));\n        }\n        if (sections.includes("graph")) {\n          if (!args.path) {\n            state.graph = { skipped: true, reason: "graph \u9700\u8981 path \u53C2\u6570" };\n          } else {\n            collect("graph", call("/graph", { path: args.path, types: args.types ?? "outgoing,backlinks,tags" }));\n          }\n        }\n        if (sections.includes("pomodoro")) {\n          collect("pomodoro", call("/pomodoro"));\n        }\n        if (sections.includes("weekly_review")) {\n          collect("weeklyReview", call("/review", { date: args.date ?? "" }));\n        }\n        if (sections.includes("tool_activity")) {\n          collect("toolActivity", call("/activity"));\n        }\n        if (sections.includes("work_logs")) {\n          collect("workLogs", call("/worklogs", { days: args.days ?? 7 }));\n        }\n        if (sections.includes("categories")) {\n          collect("categories", call("/categories"));\n        }\n\n        await Promise.all(reads);\n        return state;\n      }\n    case "manage_changes":\n      if (args.action === "list") return call("/agent/audit", { limit: args.limit ?? 20 });\n      if (args.action === "revert") return call("/agent/revert", { snapshotId: args.snapshotId }, "POST", idemHeaders);\n      throw new Error("manage_changes.action \u65E0\u6548");\n    case "get_change_timeline":\n      return call("/change-timeline", {\n        limit: args.limit ?? 50,\n        agent: args.agent ?? "",\n        path: args.path ?? "",\n      });\n    case "get_pending_status":\n      // id \u7701\u7565\u65F6\u7531\u63D2\u4EF6\u4FA7\u8FD4\u56DE\u5217\u8868\uFF1B\u5355\u6761\u8D8A\u6743/\u672A\u77E5 id \u7531\u63D2\u4EF6\u4FA7\u8FD4\u56DE 403/404 \u5E76\u539F\u6837\u900F\u51FA\u3002\n      return call("/pending", { id: args.id, limit: args.limit ?? 50 });\n  }\n}\n\nfunction send(message) {\n  process.stdout.write(JSON.stringify(message) + "\\n");\n}\n\nasync function handle(message) {\n  if (message.id === undefined) return;\n  const { id, method, params } = message;\n  switch (method) {\n    case "initialize":\n      send({\n        jsonrpc: "2.0",\n        id,\n        result: {\n          protocolVersion: "2024-11-05",\n          capabilities: { tools: {} },\n          serverInfo: { name: "sediment", version: "2.0.2" },\n        },\n      });\n      break;\n    case "tools/list":\n      send({ jsonrpc: "2.0", id, result: { tools: await availableTools() } });\n      break;\n    case "tools/call":\n      try {\n        const data = await dispatch(params?.name, params?.arguments ?? {});\n        send({\n          jsonrpc: "2.0",\n          id,\n          result: {\n            content: [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data, null, 2) }],\n          },\n        });\n      } catch (error) {\n        send({\n          jsonrpc: "2.0",\n          id,\n          result: { content: [{ type: "text", text: formatError(error) }], isError: true },\n        });\n      }\n      break;\n    case "ping":\n      send({ jsonrpc: "2.0", id, result: {} });\n      break;\n    default:\n      send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });\n  }\n}\n\nlet buffer = "";\nprocess.stdin.setEncoding("utf8");\nprocess.stdin.on("data", (chunk) => {\n  buffer += chunk;\n  if (buffer.length > MAX_STDIN_BUFFER_CHARS) {\n    process.stderr.write("sediment-mcp: stdin \u7F13\u51B2\u8D85\u8FC7 1MB \u4E0A\u9650\uFF0C\u65AD\u5F00\u8FDE\u63A5\\n");\n    process.exit(1);\n  }\n  let index;\n  while ((index = buffer.indexOf("\\n")) >= 0) {\n    const line = buffer.slice(0, index).trim();\n    buffer = buffer.slice(index + 1);\n    if (!line) continue;\n    let message;\n    try {\n      message = JSON.parse(line);\n    } catch (error) {\n      // \u7578\u5F62 JSON \u8BF4\u660E\u6D41\u5DF2\u4E0D\u53EF\u4FE1\uFF1A\u8BB0\u8BCA\u65AD\uFF08stderr\uFF09\u540E\u65AD\u5F00\uFF0C\u4E0D\u518D\u9759\u9ED8\u541E\u6389\u3002\n      process.stderr.write(`sediment-mcp: \u7578\u5F62 JSON \u8F93\u5165\uFF0C\u65AD\u5F00\u8FDE\u63A5\uFF1A${error.message}\\n`);\n      process.exit(1);\n    }\n    void handle(message).catch((error) => {\n      // stdout \u5DF2\u5173\u95ED\uFF08EPIPE\uFF09\u7B49\u6781\u7AEF\u60C5\u51B5\uFF1A\u8BB0 stderr\uFF0C\u907F\u514D unhandled rejection \u76F4\u63A5\u6740\u6389\u6865\u63A5\u3002\n      process.stderr.write(`sediment-mcp: \u5904\u7406\u6D88\u606F\u5931\u8D25\uFF1A${error?.message ?? error}\\n`);\n    });\n  }\n});\n';
 
 // src/agent/config-formats.ts
 function tomlString(value) {
@@ -9590,8 +10009,8 @@ function resolveBridgePath(plugin, target) {
       const servers = (_c = root.servers) != null ? _c : {};
       const entries = [root.sediment, servers.sediment].filter(Boolean);
       for (const entry of entries) {
-        const command = Array.isArray(entry.command) ? entry.command.filter((x) => typeof x === "string") : [];
-        const candidates = [...(_d = entry.args) != null ? _d : [], ...command];
+        const command2 = Array.isArray(entry.command) ? entry.command.filter((x) => typeof x === "string") : [];
+        const candidates = [...(_d = entry.args) != null ? _d : [], ...command2];
         const existing = candidates.find((arg) => arg.endsWith("index.mjs") && fileExists(arg));
         if (existing) {
           if (vaultBridge && samePath(existing, vaultBridge)) return syncVaultBridge();
@@ -9810,7 +10229,7 @@ function uninstallMcp(plugin, selectedClientIds, removeBridge) {
 }
 
 // src/ui/mcp-uninstall-modal.ts
-var McpUninstallModal = class extends import_obsidian20.Modal {
+var McpUninstallModal = class extends import_obsidian21.Modal {
   constructor(plugin) {
     super(plugin.app);
     this.plugin = plugin;
@@ -9863,9 +10282,9 @@ var McpUninstallModal = class extends import_obsidian20.Modal {
         bridge: result.bridge ? t("\uFF0C\u5E76\u5220\u9664\u6865\u63A5\u811A\u672C") : ""
       });
       if (result.failures.length > 0) {
-        new import_obsidian20.Notice(`${summary} ${tf("\u5931\u8D25\uFF1A{list}", { list: result.failures.join(t("\uFF1B")) })}`);
+        new import_obsidian21.Notice(`${summary} ${tf("\u5931\u8D25\uFF1A{list}", { list: result.failures.join(t("\uFF1B")) })}`);
       } else {
-        new import_obsidian20.Notice(summary);
+        new import_obsidian21.Notice(summary);
       }
       this.close();
     };
@@ -9876,7 +10295,7 @@ var McpUninstallModal = class extends import_obsidian20.Modal {
 };
 
 // src/ui/settings-tab.ts
-var import_obsidian30 = require("obsidian");
+var import_obsidian31 = require("obsidian");
 
 // src/features/folder-migration.ts
 var LEGACY_FOLDER_MIGRATIONS = [
@@ -10125,11 +10544,11 @@ function createDailyNotesAccess(app) {
 }
 
 // src/ui/confirm-modal.ts
-var import_obsidian21 = require("obsidian");
+var import_obsidian22 = require("obsidian");
 function confirmAction(app, message, cta = t("\u7EE7\u7EED"), destructive = false) {
   return new Promise((resolve) => new ConfirmModal(app, message, cta, destructive, resolve).open());
 }
-var ConfirmModal = class extends import_obsidian21.Modal {
+var ConfirmModal = class extends import_obsidian22.Modal {
   constructor(app, message, cta, destructive, resolve) {
     super(app);
     this.message = message;
@@ -10313,16 +10732,16 @@ function validateFolderInput(value, list) {
       const code = (_a3 = ch.codePointAt(0)) != null ? _a3 : 0;
       return code < 32 || code === 127;
     });
-    const invalid = hasControl || item.includes("\\") || item.startsWith("/") || /^[A-Za-z]:/.test(item) || // Windows 下尾部点与无后缀名等价，会导致黑白名单匹配漂移。
+    const invalid2 = hasControl || item.includes("\\") || item.startsWith("/") || /^[A-Za-z]:/.test(item) || // Windows 下尾部点与无后缀名等价，会导致黑白名单匹配漂移。
     item.split("/").some((segment) => segment === "" || segment === "." || segment === ".." || /\.$/.test(segment));
-    if (invalid) return { ok: false, value, invalid: item };
+    if (invalid2) return { ok: false, value, invalid: item };
     items.push(item);
   }
   return { ok: true, value: list ? items.join(", ") : (_a2 = items[0]) != null ? _a2 : "" };
 }
 
 // src/ui/modules-panel.ts
-var import_obsidian22 = require("obsidian");
+var import_obsidian23 = require("obsidian");
 function renderModules(root, plugin, redraw) {
   const s = plugin.store.settings;
   const save = () => {
@@ -10340,7 +10759,7 @@ function renderModules(root, plugin, redraw) {
     const active = features({ ...s, profile: value });
     const count = 11 + Number(active.includes("memo")) + Number(active.includes("logs")) + Number(active.includes("tasks")) + Number(["memo", "logs", "stats", "agentTasks"].every((key) => active.some((k) => k === key)));
     const card = modes.createEl("button", { attr: { "aria-pressed": String(s.profile === value) } });
-    (0, import_obsidian22.setIcon)(card.createSpan(), icon);
+    (0, import_obsidian23.setIcon)(card.createSpan(), icon);
     card.createEl("strong", { text: name });
     card.createSpan({ text: desc });
     card.createEl("small", { text: active.length + " " + t("\u6269\u5C55\u6A21\u5757") + " \xB7 " + count + " MCP" });
@@ -10354,7 +10773,7 @@ function renderModules(root, plugin, redraw) {
   const labels = { memo: t("\u5185\u5BB9\u7BA1\u7406"), stats: t("\u6570\u636E\u4E0E\u6D1E\u5BDF"), focus: t("\u6548\u7387\u4E0E\u5916\u89C2") };
   for (const key of [...FEATURES.filter((k) => k !== "focus" && k !== "decor"), "focus", "decor"]) {
     if (key in labels) root.createEl("h4", { text: labels[key] });
-    new import_obsidian22.Setting(root).setName(t(MODULES[key])).addToggle((field) => field.setValue(enabled(s, key)).onChange(async (value) => {
+    new import_obsidian23.Setting(root).setName(t(MODULES[key])).addToggle((field) => field.setValue(enabled(s, key)).onChange(async (value) => {
       const next = { ...s };
       toggleFeature(next, key, value);
       const linked = FEATURES.filter((k) => k !== key && enabled(next, k) !== enabled(s, k));
@@ -10369,7 +10788,7 @@ function renderModules(root, plugin, redraw) {
 }
 
 // src/ui/settings-agent.ts
-var import_obsidian23 = require("obsidian");
+var import_obsidian24 = require("obsidian");
 var WORK_MODE_SWITCH_TOGGLES = [
   { key: "agentAllowRead", permission: "read", label: "\u5141\u8BB8\u8BFB\u53D6" },
   { key: "agentAllowCreate", permission: "create", label: "\u5141\u8BB8\u65B0\u5EFA" },
@@ -10404,15 +10823,15 @@ function renderAgentSections(ctx) {
   });
   renderWorkModeSection(ctx);
   const { settings, save } = ctx;
-  new import_obsidian23.Setting(ctx.containerEl).setName(t("\u59CB\u7EC8\u5BA1\u6279\u7684\u76EE\u5F55")).setDesc(t("\u591A\u4E2A\u76EE\u5F55\u7528\u9017\u53F7\u5206\u9694\uFF0C\u4F18\u5148\u4E8E\u81EA\u52A8\u901A\u8FC7\u3002")).addText((field) => field.setValue(settings.agentReviewFolders).onChange((value) => {
+  new import_obsidian24.Setting(ctx.containerEl).setName(t("\u59CB\u7EC8\u5BA1\u6279\u7684\u76EE\u5F55")).setDesc(t("\u591A\u4E2A\u76EE\u5F55\u7528\u9017\u53F7\u5206\u9694\uFF0C\u4F18\u5148\u4E8E\u81EA\u52A8\u901A\u8FC7\u3002")).addText((field) => field.setValue(settings.agentReviewFolders).onChange((value) => {
     settings.agentReviewFolders = value;
     save();
   }));
-  new import_obsidian23.Setting(ctx.containerEl).setName(t("\u81EA\u52A8\u901A\u8FC7\u65B0\u5EFA\u7B14\u8BB0\u7684\u76EE\u5F55")).setDesc(t("\u786E\u8BA4\u6A21\u5F0F\u4E0B\u4EC5\u653E\u884C write_note \u7684\u65B0\u5EFA\u64CD\u4F5C\u3002\u7559\u7A7A\u5173\u95ED\uFF0C\u6587\u4EF6\u6865\u548C\u53D8\u66F4\u96C6\u4ECD\u9700\u5BA1\u6279\u3002")).addText((field) => field.setValue(settings.agentAutoCreateFolder).onChange((value) => {
+  new import_obsidian24.Setting(ctx.containerEl).setName(t("\u81EA\u52A8\u901A\u8FC7\u65B0\u5EFA\u7B14\u8BB0\u7684\u76EE\u5F55")).setDesc(t("\u786E\u8BA4\u6A21\u5F0F\u4E0B\u4EC5\u653E\u884C write_note \u7684\u65B0\u5EFA\u64CD\u4F5C\u3002\u7559\u7A7A\u5173\u95ED\uFF0C\u6587\u4EF6\u6865\u548C\u53D8\u66F4\u96C6\u4ECD\u9700\u5BA1\u6279\u3002")).addText((field) => field.setValue(settings.agentAutoCreateFolder).onChange((value) => {
     settings.agentAutoCreateFolder = value.trim();
     save();
   }));
-  new import_obsidian23.Setting(ctx.containerEl).setName(t("\u8986\u76D6\u548C\u6062\u590D\u59CB\u7EC8\u5BA1\u6279")).addToggle((toggle) => toggle.setValue(settings.agentReviewOverwrites).onChange((value) => {
+  new import_obsidian24.Setting(ctx.containerEl).setName(t("\u8986\u76D6\u548C\u6062\u590D\u59CB\u7EC8\u5BA1\u6279")).addToggle((toggle) => toggle.setValue(settings.agentReviewOverwrites).onChange((value) => {
     settings.agentReviewOverwrites = value;
     save();
   }));
@@ -10421,7 +10840,7 @@ function renderAgentSections(ctx) {
 }
 function renderWorkModeSection(ctx) {
   const { containerEl, settings, save } = ctx;
-  new import_obsidian23.Setting(containerEl).setName(t("Agent \u5DE5\u4F5C\u6A21\u5F0F")).setDesc(t("\u9009\u62E9\u53EA\u8BFB\u3001\u4EC5\u65B0\u5EFA\u3001\u786E\u8BA4\u540E\u5199\u5165\u6216\u81EA\u52A8\u6267\u884C\uFF1B\u300C\u4EC5\u65B0\u5EFA\u300D\u6863\u53EF\u8BFB\u53EF\u65B0\u5EFA\uFF0C\u4E0D\u4FEE\u6539\u5DF2\u6709\u7B14\u8BB0\uFF0C\u5199\u5165\u76F4\u63A5\u843D\u76D8\uFF1B\u300C\u786E\u8BA4\u540E\u5199\u5165\u300D\u6863\u4E0B Agent \u7684\u5199\u64CD\u4F5C\u4F1A\u6302\u8D77\u4E3A\u5F85\u5BA1\u9879\uFF0C\u5728\u770B\u677F\u300C\u5F85\u5BA1\u5199\u5165\u300D\u4E2D\u91C7\u7EB3\u540E\u624D\u843D\u76D8\u3002\u5B9E\u9645\u6743\u9650\u4ECD\u53D7\u4E0B\u65B9\u5F00\u5173\u7EA6\u675F\u3002")).addDropdown((dropdown) => {
+  new import_obsidian24.Setting(containerEl).setName(t("Agent \u5DE5\u4F5C\u6A21\u5F0F")).setDesc(t("\u9009\u62E9\u53EA\u8BFB\u3001\u4EC5\u65B0\u5EFA\u3001\u786E\u8BA4\u540E\u5199\u5165\u6216\u81EA\u52A8\u6267\u884C\uFF1B\u300C\u4EC5\u65B0\u5EFA\u300D\u6863\u53EF\u8BFB\u53EF\u65B0\u5EFA\uFF0C\u4E0D\u4FEE\u6539\u5DF2\u6709\u7B14\u8BB0\uFF0C\u5199\u5165\u76F4\u63A5\u843D\u76D8\uFF1B\u300C\u786E\u8BA4\u540E\u5199\u5165\u300D\u6863\u4E0B Agent \u7684\u5199\u64CD\u4F5C\u4F1A\u6302\u8D77\u4E3A\u5F85\u5BA1\u9879\uFF0C\u5728\u770B\u677F\u300C\u5F85\u5BA1\u5199\u5165\u300D\u4E2D\u91C7\u7EB3\u540E\u624D\u843D\u76D8\u3002\u5B9E\u9645\u6743\u9650\u4ECD\u53D7\u4E0B\u65B9\u5F00\u5173\u7EA6\u675F\u3002")).addDropdown((dropdown) => {
     for (const mode of WORK_MODES) dropdown.addOption(mode, t(WORK_MODE_LABELS[mode]));
     dropdown.setValue(settings.agentWorkMode).onChange((value) => {
       const next = value;
@@ -10445,18 +10864,18 @@ function renderWorkModeSection(ctx) {
 }
 function renderPermissionSection(ctx) {
   const { containerEl, settings, save } = ctx;
-  new import_obsidian23.Setting(containerEl).setName(t("\u8BBF\u95EE\u6A21\u5F0F")).setDesc(t("allowlist \u6A21\u5F0F\u4E0B Agent \u53EA\u80FD\u8BBF\u95EE\u4E0B\u65B9\u767D\u540D\u5355\u76EE\u5F55\u3002\u9ED8\u8BA4\u5168\u5E93\uFF0C\u4F46\u7CFB\u7EDF\u76EE\u5F55\u59CB\u7EC8\u7981\u6B62\u3002")).addDropdown(
+  new import_obsidian24.Setting(containerEl).setName(t("\u8BBF\u95EE\u6A21\u5F0F")).setDesc(t("allowlist \u6A21\u5F0F\u4E0B Agent \u53EA\u80FD\u8BBF\u95EE\u4E0B\u65B9\u767D\u540D\u5355\u76EE\u5F55\u3002\u9ED8\u8BA4\u5168\u5E93\uFF0C\u4F46\u7CFB\u7EDF\u76EE\u5F55\u59CB\u7EC8\u7981\u6B62\u3002")).addDropdown(
     (dropdown) => dropdown.addOption("allow-all", t("\u5168\u5E93\u53EF\u8BBF\u95EE\uFF08\u9ED8\u8BA4\uFF09")).addOption("allowlist", t("\u4EC5\u767D\u540D\u5355\u76EE\u5F55")).setValue(settings.agentAccessMode).onChange((value) => {
       settings.agentAccessMode = value;
       save();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("\u767D\u540D\u5355\u76EE\u5F55")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF0C\u4F8B\u5982 knowledge,projects,agent-logs\u3002")).addText(
+  new import_obsidian24.Setting(containerEl).setName(t("\u767D\u540D\u5355\u76EE\u5F55")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF0C\u4F8B\u5982 knowledge,projects,agent-logs\u3002")).addText(
     (text) => text.setPlaceholder("knowledge,projects").setValue(settings.agentAllowedFolders).onChange((value) => {
       var _a2;
       const result = validateFolderInput(value, true);
       if (!result.ok) {
-        new import_obsidian23.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
+        new import_obsidian24.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
         text.setValue(settings.agentAllowedFolders);
         return;
       }
@@ -10464,31 +10883,31 @@ function renderPermissionSection(ctx) {
       save();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("\u5141\u8BB8\u8BFB\u53D6")).addToggle(
+  new import_obsidian24.Setting(containerEl).setName(t("\u5141\u8BB8\u8BFB\u53D6")).addToggle(
     (toggle) => toggle.setValue(settings.agentAllowRead).onChange((value) => {
       settings.agentAllowRead = value;
       save();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("\u5141\u8BB8\u65B0\u5EFA")).addToggle(
+  new import_obsidian24.Setting(containerEl).setName(t("\u5141\u8BB8\u65B0\u5EFA")).addToggle(
     (toggle) => toggle.setValue(settings.agentAllowCreate).onChange((value) => {
       settings.agentAllowCreate = value;
       save();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("\u5141\u8BB8\u5C40\u90E8\u4FEE\u6539")).addToggle(
+  new import_obsidian24.Setting(containerEl).setName(t("\u5141\u8BB8\u5C40\u90E8\u4FEE\u6539")).addToggle(
     (toggle) => toggle.setValue(settings.agentAllowPatch).onChange((value) => {
       settings.agentAllowPatch = value;
       save();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("\u5141\u8BB8\u5168\u91CF\u8986\u76D6")).setDesc(t("\u9ED8\u8BA4\u5173\u95ED\uFF1A\u5168\u91CF\u8986\u76D6\u987B\u663E\u5F0F\u5F00\u542F\uFF0C\u5207\u6362\u5DE5\u4F5C\u6A21\u5F0F\u4E0D\u4F1A\u6539\u52A8\u6B64\u5F00\u5173\uFF1B\u5173\u95ED\u65F6 Agent \u53EA\u80FD\u7528 patch_note \u5C40\u90E8\u4FEE\u6539\u3002")).addToggle(
+  new import_obsidian24.Setting(containerEl).setName(t("\u5141\u8BB8\u5168\u91CF\u8986\u76D6")).setDesc(t("\u9ED8\u8BA4\u5173\u95ED\uFF1A\u5168\u91CF\u8986\u76D6\u987B\u663E\u5F0F\u5F00\u542F\uFF0C\u5207\u6362\u5DE5\u4F5C\u6A21\u5F0F\u4E0D\u4F1A\u6539\u52A8\u6B64\u5F00\u5173\uFF1B\u5173\u95ED\u65F6 Agent \u53EA\u80FD\u7528 patch_note \u5C40\u90E8\u4FEE\u6539\u3002")).addToggle(
     (toggle) => toggle.setValue(settings.agentAllowOverwrite).onChange((value) => {
       settings.agentAllowOverwrite = value;
       save();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("\u4FEE\u6539\u524D\u5B58\u5FEB\u7167")).setDesc(t("\u8986\u76D6\u6216 Patch \u524D\u4FDD\u5B58\u539F\u6587\uFF0C\u652F\u6301\u53D8\u66F4\u5386\u53F2\u4E0E\u4E00\u952E\u6062\u590D\u3002")).addToggle(
+  new import_obsidian24.Setting(containerEl).setName(t("\u4FEE\u6539\u524D\u5B58\u5FEB\u7167")).setDesc(t("\u8986\u76D6\u6216 Patch \u524D\u4FDD\u5B58\u539F\u6587\uFF0C\u652F\u6301\u53D8\u66F4\u5386\u53F2\u4E0E\u4E00\u952E\u6062\u590D\u3002")).addToggle(
     (toggle) => toggle.setValue(settings.enableAuditSnapshot).onChange((value) => {
       settings.enableAuditSnapshot = value;
       save();
@@ -10497,12 +10916,12 @@ function renderPermissionSection(ctx) {
 }
 function renderAgentFoldersSection(ctx) {
   const { containerEl, settings, save } = ctx;
-  if (enabled(settings, "logs")) new import_obsidian23.Setting(containerEl).setName(t("Agent \u5DE5\u4F5C\u65E5\u5FD7\u76EE\u5F55")).setDesc(t("\u667A\u80FD\u4F53\u6BCF\u6B21\u5DE5\u4F5C\u7684\u6C89\u6DC0\u65E5\u5FD7\uFF0C\u9ED8\u8BA4\u6309\u5929\u5199\u5165\u4E00\u4E2A\u6587\u4EF6\u3002")).addText(
+  if (enabled(settings, "logs")) new import_obsidian24.Setting(containerEl).setName(t("Agent \u5DE5\u4F5C\u65E5\u5FD7\u76EE\u5F55")).setDesc(t("\u667A\u80FD\u4F53\u6BCF\u6B21\u5DE5\u4F5C\u7684\u6C89\u6DC0\u65E5\u5FD7\uFF0C\u9ED8\u8BA4\u6309\u5929\u5199\u5165\u4E00\u4E2A\u6587\u4EF6\u3002")).addText(
     (text) => text.setPlaceholder("Sediment/agent-logs").setValue(settings.workLogFolder).onChange((value) => {
       var _a2;
       const result = validateFolderInput(value, false);
       if (!result.ok) {
-        new import_obsidian23.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
+        new import_obsidian24.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
         text.setValue(settings.workLogFolder);
         return;
       }
@@ -10510,12 +10929,12 @@ function renderAgentFoldersSection(ctx) {
       save();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("\u77E5\u8BC6\u6C89\u6DC0\u76EE\u5F55")).setDesc(t("\u667A\u80FD\u4F53\u901A\u8FC7 add_knowledge \u5199\u5165\u7684\u957F\u671F\u7B14\u8BB0\u76EE\u5F55\u3002")).addText(
+  new import_obsidian24.Setting(containerEl).setName(t("\u77E5\u8BC6\u6C89\u6DC0\u76EE\u5F55")).setDesc(t("\u667A\u80FD\u4F53\u901A\u8FC7 add_knowledge \u5199\u5165\u7684\u957F\u671F\u7B14\u8BB0\u76EE\u5F55\u3002")).addText(
     (text) => text.setPlaceholder("Sediment/knowledge").setValue(settings.knowledgeFolder).onChange((value) => {
       var _a2;
       const result = validateFolderInput(value, false);
       if (!result.ok) {
-        new import_obsidian23.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
+        new import_obsidian24.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
         text.setValue(settings.knowledgeFolder);
         return;
       }
@@ -10523,12 +10942,12 @@ function renderAgentFoldersSection(ctx) {
       save();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("\u77E5\u8BC6\u5E93\u5206\u7C7B")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF0C\u667A\u80FD\u4F53\u6C89\u6DC0\u7B14\u8BB0\u65F6\u4F1A\u6309\u5206\u7C7B\u5EFA\u5B50\u76EE\u5F55\u3002")).addText(
+  new import_obsidian24.Setting(containerEl).setName(t("\u77E5\u8BC6\u5E93\u5206\u7C7B")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF0C\u667A\u80FD\u4F53\u6C89\u6DC0\u7B14\u8BB0\u65F6\u4F1A\u6309\u5206\u7C7B\u5EFA\u5B50\u76EE\u5F55\u3002")).addText(
     (text) => text.setPlaceholder(t("\u6280\u672F,\u9879\u76EE,\u65B9\u6CD5,\u7075\u611F,\u590D\u76D8")).setValue(settings.knowledgeCategories).onChange((value) => {
       var _a2;
       const result = validateFolderInput(value, true);
       if (!result.ok) {
-        new import_obsidian23.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
+        new import_obsidian24.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
         text.setValue(settings.knowledgeCategories);
         return;
       }
@@ -10537,12 +10956,12 @@ function renderAgentFoldersSection(ctx) {
       ctx.plugin.refreshViews();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("Agent \u7981\u6B62\u8BBF\u95EE\u7684\u6587\u4EF6\u5939")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF1B\u8FD9\u4E9B\u76EE\u5F55\u5BF9 Agent \u7684\u8BFB\u5199\u548C\u641C\u7D22\u5168\u90E8\u9690\u85CF\u3002")).addText(
+  new import_obsidian24.Setting(containerEl).setName(t("Agent \u7981\u6B62\u8BBF\u95EE\u7684\u6587\u4EF6\u5939")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF1B\u8FD9\u4E9B\u76EE\u5F55\u5BF9 Agent \u7684\u8BFB\u5199\u548C\u641C\u7D22\u5168\u90E8\u9690\u85CF\u3002")).addText(
     (text) => text.setPlaceholder(t("\u4F8B\u5982\uFF1A\u8D22\u52A1,\u79C1\u4EBA\u65E5\u8BB0")).setValue(settings.deniedFolders).onChange((value) => {
       var _a2;
       const result = validateFolderInput(value, true);
       if (!result.ok) {
-        new import_obsidian23.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
+        new import_obsidian24.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
         text.setValue(settings.deniedFolders);
         return;
       }
@@ -10550,7 +10969,7 @@ function renderAgentFoldersSection(ctx) {
       save();
     })
   );
-  new import_obsidian23.Setting(containerEl).setName(t("Agent \u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF1B\u5E26\u8FD9\u4E9B\u6807\u7B7E\u7684\u7B14\u8BB0\u5BF9 Agent \u4E0D\u53EF\u8BFB\u5199\u3002")).addText(
+  new import_obsidian24.Setting(containerEl).setName(t("Agent \u7981\u6B62\u8BBF\u95EE\u7684\u6807\u7B7E")).setDesc(t("\u9017\u53F7\u5206\u9694\uFF1B\u5E26\u8FD9\u4E9B\u6807\u7B7E\u7684\u7B14\u8BB0\u5BF9 Agent \u4E0D\u53EF\u8BFB\u5199\u3002")).addText(
     (text) => text.setPlaceholder(t("\u4F8B\u5982\uFF1A\u79C1\u5BC6,\u5BC6\u7801")).setValue(settings.deniedTags).onChange((value) => {
       settings.deniedTags = value;
       save();
@@ -10560,21 +10979,21 @@ function renderAgentFoldersSection(ctx) {
 }
 
 // src/ui/settings-backup.ts
-var import_obsidian24 = require("obsidian");
+var import_obsidian25 = require("obsidian");
 function renderBackupSection(ctx) {
   const { containerEl, settings, save } = ctx;
-  new import_obsidian24.Setting(containerEl).setName(t("\u81EA\u52A8\u5907\u4EFD\u7EDF\u8BA1\u6570\u636E")).setDesc(t("\u628A data.json \u5907\u4EFD\u5199\u5165\u5E93\u5185\u666E\u901A\u6587\u4EF6\u5939\uFF0C\u907F\u514D\u914D\u7F6E\u6587\u4EF6\u5939\u88AB\u540C\u6B65\u5DE5\u5177\u5FFD\u7565\u3002")).addToggle(
+  new import_obsidian25.Setting(containerEl).setName(t("\u81EA\u52A8\u5907\u4EFD\u7EDF\u8BA1\u6570\u636E")).setDesc(t("\u628A data.json \u5907\u4EFD\u5199\u5165\u5E93\u5185\u666E\u901A\u6587\u4EF6\u5939\uFF0C\u907F\u514D\u914D\u7F6E\u6587\u4EF6\u5939\u88AB\u540C\u6B65\u5DE5\u5177\u5FFD\u7565\u3002")).addToggle(
     (toggle) => toggle.setValue(settings.backupEnabled).onChange((value) => {
       settings.backupEnabled = value;
       save();
     })
   );
-  new import_obsidian24.Setting(containerEl).setName(t("\u5907\u4EFD\u76EE\u5F55")).setDesc(t("\u5E93\u5185\u76F8\u5BF9\u8DEF\u5F84\uFF0C\u9ED8\u8BA4 Sediment/backups/\u3002")).addText(
+  new import_obsidian25.Setting(containerEl).setName(t("\u5907\u4EFD\u76EE\u5F55")).setDesc(t("\u5E93\u5185\u76F8\u5BF9\u8DEF\u5F84\uFF0C\u9ED8\u8BA4 Sediment/backups/\u3002")).addText(
     (text) => text.setPlaceholder("Sediment/backups").setValue(settings.backupFolder).onChange((value) => {
       var _a2;
       const result = validateFolderInput(value, false);
       if (!result.ok) {
-        new import_obsidian24.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
+        new import_obsidian25.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
         text.setValue(settings.backupFolder);
         return;
       }
@@ -10582,15 +11001,15 @@ function renderBackupSection(ctx) {
       save();
     })
   );
-  new import_obsidian24.Setting(containerEl).setName(t("\u4FDD\u7559\u5907\u4EFD\u4EFD\u6570")).addText(
+  new import_obsidian25.Setting(containerEl).setName(t("\u4FDD\u7559\u5907\u4EFD\u4EFD\u6570")).addText(
     (text) => text.setPlaceholder("10").setValue(String(settings.backupKeep)).onChange((value) => {
       const { count, valid } = parseBackupKeep(value);
       settings.backupKeep = count;
-      if (!valid) new import_obsidian24.Notice(t("\u4FDD\u7559\u4EFD\u6570\u9700\u4E3A\u6B63\u6574\u6570\uFF0C\u5DF2\u56DE\u9000\u4E3A 10"));
+      if (!valid) new import_obsidian25.Notice(t("\u4FDD\u7559\u4EFD\u6570\u9700\u4E3A\u6B63\u6574\u6570\uFF0C\u5DF2\u56DE\u9000\u4E3A 10"));
       save();
     })
   );
-  new import_obsidian24.Setting(containerEl).setName(t("\u5BA1\u8BA1\u81EA\u52A8\u5F52\u6863")).setDesc(
+  new import_obsidian25.Setting(containerEl).setName(t("\u5BA1\u8BA1\u81EA\u52A8\u5F52\u6863")).setDesc(
     t("\u5F00\u542F\u540E\uFF0C\u88AB\u4FDD\u7559\u4E0A\u9650\u6324\u51FA\u7684\u8C03\u7528\u6D41\u6C34\u3001\u5BA1\u6279\u51B3\u5B9A\u4E0E\u5FEB\u7167\u7D22\u5F15\u5148\u5199\u5165\u5F52\u6863\u76EE\u5F55\uFF08\u6309\u6708 JSONL\uFF09\u518D\u6E05\u7406\uFF0C\u5BA1\u8BA1\u94FE\u4E0D\u56E0\u6E05\u7406\u800C\u65AD\u3002\u5FEB\u7167\u5F52\u6863\u53EA\u8BB0\u7D22\u5F15\uFF0C\u4E0D\u542B\u7B14\u8BB0\u6B63\u6587\u3002")
   ).addToggle(
     (toggle) => toggle.setValue(settings.auditAutoArchive).onChange((value) => {
@@ -10599,11 +11018,11 @@ function renderBackupSection(ctx) {
     })
   );
   const retentionInput = (name, desc, key, fallback) => {
-    new import_obsidian24.Setting(containerEl).setName(t(name)).setDesc(t(desc)).addText(
+    new import_obsidian25.Setting(containerEl).setName(t(name)).setDesc(t(desc)).addText(
       (text) => text.setPlaceholder(String(settings[key])).setValue(String(settings[key])).onChange((value) => {
         const { count, valid } = parseRetentionCount(value, fallback);
         settings[key] = count;
-        if (!valid) new import_obsidian24.Notice(tf("\u4FDD\u7559\u6761\u6570\u9700\u4E3A\u6B63\u6574\u6570\uFF0C\u5DF2\u56DE\u9000\u4E3A {n}", { n: fallback }));
+        if (!valid) new import_obsidian25.Notice(tf("\u4FDD\u7559\u6761\u6570\u9700\u4E3A\u6B63\u6574\u6570\uFF0C\u5DF2\u56DE\u9000\u4E3A {n}", { n: fallback }));
         save();
       })
     );
@@ -10611,12 +11030,12 @@ function renderBackupSection(ctx) {
   retentionInput("\u8C03\u7528\u8BB0\u5F55\u4FDD\u7559\u6761\u6570", "\u9ED8\u8BA4 500\uFF1B\u8D85\u51FA\u540E\u6700\u65E7\u7684\u5148\u5F52\u6863\u518D\u6E05\u7406\u3002", "retentionCalls", 500);
   retentionInput("\u5FEB\u7167\u4FDD\u7559\u4EFD\u6570", "\u9ED8\u8BA4 200\uFF1B\u8D85\u51FA\u540E\u6700\u65E7\u7684\u5148\u5F52\u6863\u518D\u6E05\u7406\uFF08\u53EA\u5F52\u6863\u7D22\u5F15\u5143\u6570\u636E\uFF09\u3002", "retentionSnapshots", 200);
   retentionInput("\u901F\u8BB0\u4FDD\u7559\u6761\u6570", "\u9ED8\u8BA4 2000\uFF1B\u901F\u8BB0\u5DF2\u53CC\u5199\u65E5\u8BB0\uFF0C\u8D85\u51FA\u540E\u6700\u65E7\u7684\u5148\u5F52\u6863\u518D\u6E05\u7406\u3002", "retentionMemos", 2e3);
-  new import_obsidian24.Setting(containerEl).setName(t("\u5F52\u6863\u76EE\u5F55")).setDesc(t("\u5E93\u5185\u76F8\u5BF9\u8DEF\u5F84\uFF0C\u9ED8\u8BA4 Sediment/archives/\u3002")).addText(
+  new import_obsidian25.Setting(containerEl).setName(t("\u5F52\u6863\u76EE\u5F55")).setDesc(t("\u5E93\u5185\u76F8\u5BF9\u8DEF\u5F84\uFF0C\u9ED8\u8BA4 Sediment/archives/\u3002")).addText(
     (text) => text.setPlaceholder("Sediment/archives").setValue(settings.archiveFolder).onChange((value) => {
       var _a2;
       const result = validateFolderInput(value, false);
       if (!result.ok) {
-        new import_obsidian24.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
+        new import_obsidian25.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a2 = result.invalid) != null ? _a2 : value }));
         text.setValue(settings.archiveFolder);
         return;
       }
@@ -10668,14 +11087,14 @@ function renderRecoveryList(ctx) {
         if (!ok) return;
         void ctx.plugin.store.restoreDataBackup(backup.name).then((result) => {
           if (result.recovery === "none") {
-            new import_obsidian24.Notice(tf("\u5DF2\u4ECE {name} \u6062\u590D\uFF08\u6B64\u524D\u65E0\u6570\u636E\uFF0C\u65E0\u9700\u6062\u590D\u526F\u672C\uFF09", { name: backup.name }));
+            new import_obsidian25.Notice(tf("\u5DF2\u4ECE {name} \u6062\u590D\uFF08\u6B64\u524D\u65E0\u6570\u636E\uFF0C\u65E0\u9700\u6062\u590D\u526F\u672C\uFF09", { name: backup.name }));
           } else {
-            new import_obsidian24.Notice(tf("\u5DF2\u4ECE {name} \u6062\u590D\uFF0C\u6062\u590D\u526F\u672C\uFF1A{path}", { name: backup.name, path: result.recoveryPath }));
+            new import_obsidian25.Notice(tf("\u5DF2\u4ECE {name} \u6062\u590D\uFF0C\u6062\u590D\u526F\u672C\uFF1A{path}", { name: backup.name, path: result.recoveryPath }));
           }
           ctx.plugin.refreshViews();
           ctx.rerender();
         }).catch((error) => {
-          new import_obsidian24.Notice(error instanceof Error ? error.message : String(error));
+          new import_obsidian25.Notice(error instanceof Error ? error.message : String(error));
         });
       });
     };
@@ -10707,7 +11126,7 @@ function renderDataCorruptionCard(ctx, confirm = confirmAction) {
         ctx.plugin.refreshViews();
         ctx.rerender();
       } catch (error) {
-        new import_obsidian24.Notice(error instanceof Error ? error.message : String(error));
+        new import_obsidian25.Notice(error instanceof Error ? error.message : String(error));
       }
     })();
   };
@@ -10741,13 +11160,13 @@ function renderDataCorruptionCard(ctx, confirm = confirmAction) {
               if (!ok) return;
               try {
                 const result = await store.restoreDataBackup(backup.name);
-                new import_obsidian24.Notice(
+                new import_obsidian25.Notice(
                   result.recovery === "none" ? tf("\u5DF2\u4ECE {name} \u6062\u590D\uFF08\u6B64\u524D\u65E0\u6570\u636E\uFF0C\u65E0\u9700\u6062\u590D\u526F\u672C\uFF09", { name: backup.name }) : tf("\u5DF2\u4ECE {name} \u6062\u590D\uFF0C\u6062\u590D\u526F\u672C\uFF1A{path}", { name: backup.name, path: result.recoveryPath })
                 );
                 ctx.plugin.refreshViews();
                 ctx.rerender();
               } catch (error) {
-                new import_obsidian24.Notice(error instanceof Error ? error.message : String(error));
+                new import_obsidian25.Notice(error instanceof Error ? error.message : String(error));
               }
             })();
           };
@@ -10765,7 +11184,7 @@ function renderDataCorruptionCard(ctx, confirm = confirmAction) {
 }
 
 // src/ui/settings-stats.ts
-var import_obsidian25 = require("obsidian");
+var import_obsidian26 = require("obsidian");
 var WORDS_PER_WRITE_CAP_DESC = "\u4E00\u6B21\u4FDD\u5B58/\u7C98\u8D34\u6700\u591A\u8BA1\u5165\u7684\u8BCD\u6570\uFF0C0 \u8868\u793A\u4E0D\u5C01\u9876\u3002\u9ED8\u8BA4 4000\u3002\u53EA\u5BF9\u4E4B\u540E\u7684\u5199\u5165\u751F\u6548\uFF0C\u5386\u53F2\u8BB0\u5F55\u4E0D\u4F1A\u91CD\u7B97\u3002";
 var STATS_SCOPE_HINT = "\u300C\u5355\u6B21\u5199\u5165\u8BCD\u6570\u4E0A\u9650\u300D\u53EA\u5728\u5199\u5165\u65F6\u622A\u65AD\uFF0C\u53EA\u5F71\u54CD\u4E4B\u540E\u7684\u5199\u5165\uFF0C\u5386\u53F2\u8BB0\u5F55\u4E0D\u4F1A\u91CD\u7B97\u3002\u6743\u91CD\u4E0E\u5355\u65E5\u5C01\u9876\u6309\u5DF2\u4FDD\u5B58\u7684\u6BCF\u65E5\u8BB0\u5F55\u91CD\u65B0\u8BA1\u7B97\u8D21\u732E\u5206\u3002Agent \u5199\u5165\u53EA\u8BA1\u300CAI \u65B0\u589E\u8BCD\u300D\uFF0C\u4E0D\u91CD\u590D\u8BA1\u5165\u4EBA\u7C7B\u5199\u4F5C\u7EDF\u8BA1\u3002";
 function renderStatsSection(ctx) {
@@ -10776,7 +11195,7 @@ function renderStatsSection(ctx) {
   };
   const numberSetting = (name, desc, key, fallback, min = 0, target = containerEl) => {
     let debounceTimer = null;
-    new import_obsidian25.Setting(target).setName(t(name)).setDesc(t(desc)).addText(
+    new import_obsidian26.Setting(target).setName(t(name)).setDesc(t(desc)).addText(
       (text) => text.setPlaceholder(String(fallback)).setValue(String(settings[key])).onChange((value) => {
         if (debounceTimer !== null) {
           window.clearTimeout(debounceTimer);
@@ -10811,25 +11230,25 @@ function renderStatsSection(ctx) {
 }
 
 // src/ui/settings-search.ts
-var import_obsidian26 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 function renderSearchSection(ctx) {
   const { containerEl, settings, save } = ctx;
   const invalidate = () => ctx.plugin.semantic.invalidate();
-  new import_obsidian26.Setting(containerEl).setName(t("\u8BED\u4E49\u68C0\u7D22\u5F15\u64CE")).setDesc(t("\u9ED8\u8BA4 TF-IDF \u7EAF\u672C\u5730\u3002\u9009 Embedding \u9700\u672C\u673A\u8FD0\u884C Ollama\uFF0C\u4E0D\u53EF\u7528\u65F6\u81EA\u52A8\u56DE\u9000 TF-IDF\u3002")).addDropdown(
+  new import_obsidian27.Setting(containerEl).setName(t("\u8BED\u4E49\u68C0\u7D22\u5F15\u64CE")).setDesc(t("\u9ED8\u8BA4 TF-IDF \u7EAF\u672C\u5730\u3002\u9009 Embedding \u9700\u672C\u673A\u8FD0\u884C Ollama\uFF0C\u4E0D\u53EF\u7528\u65F6\u81EA\u52A8\u56DE\u9000 TF-IDF\u3002")).addDropdown(
     (dropdown) => dropdown.addOption("tfidf", t("TF-IDF\uFF08\u7EAF\u672C\u5730\uFF09")).addOption("embedding", t("Embedding\uFF08Ollama\uFF09")).setValue(settings.semanticEngine).onChange((value) => {
       settings.semanticEngine = value;
       save();
       invalidate();
     })
   );
-  new import_obsidian26.Setting(containerEl).setName(t("Ollama \u5730\u5740")).setDesc(t("\u9ED8\u8BA4 http://127.0.0.1:11434\uFF0C\u4EC5\u672C\u673A\u56DE\u73AF\u3002")).addText(
+  new import_obsidian27.Setting(containerEl).setName(t("Ollama \u5730\u5740")).setDesc(t("\u9ED8\u8BA4 http://127.0.0.1:11434\uFF0C\u4EC5\u672C\u673A\u56DE\u73AF\u3002")).addText(
     (text) => text.setPlaceholder("http://127.0.0.1:11434").setValue(settings.embeddingEndpoint).onChange((value) => {
       settings.embeddingEndpoint = value.trim() || "http://127.0.0.1:11434";
       save();
       invalidate();
     })
   );
-  new import_obsidian26.Setting(containerEl).setName(t("Embedding \u6A21\u578B")).setDesc(t("\u9700\u5148 ollama pull\uFF0C\u4F8B\u5982 bge-m3\u3002\u66F4\u6362\u6A21\u578B\u4F1A\u91CD\u5EFA\u5411\u91CF\u3002")).addText(
+  new import_obsidian27.Setting(containerEl).setName(t("Embedding \u6A21\u578B")).setDesc(t("\u9700\u5148 ollama pull\uFF0C\u4F8B\u5982 bge-m3\u3002\u66F4\u6362\u6A21\u578B\u4F1A\u91CD\u5EFA\u5411\u91CF\u3002")).addText(
     (text) => text.setPlaceholder("bge-m3").setValue(settings.embeddingModel).onChange((value) => {
       settings.embeddingModel = value.trim() || "bge-m3";
       save();
@@ -10843,10 +11262,10 @@ function renderSearchSection(ctx) {
 }
 
 // src/ui/settings-connection.ts
-var import_obsidian28 = require("obsidian");
+var import_obsidian29 = require("obsidian");
 
 // src/features/agents-guide.ts
-var import_obsidian27 = require("obsidian");
+var import_obsidian28 = require("obsidian");
 var AGENTS_GUIDE = `# \u5728\u8FD9\u4E2A\u77E5\u8BC6\u5E93\u91CC\u5DE5\u4F5C\u7684\u89C4\u5219
 
 \u672C\u5E93\u7531 Obsidian \u63D2\u4EF6 **Sediment** \u7BA1\u7406\u3002Agent \u5BF9\u5E93\u7684\u8BFB\u5199\u5E94\u8D70 Sediment \u63D0\u4F9B\u7684 MCP \u5DE5\u5177\uFF0C\u800C\u4E0D\u662F\u76F4\u63A5\u64CD\u4F5C\u6587\u4EF6\u7CFB\u7EDF\u3002
@@ -10896,7 +11315,7 @@ function backupSuffix(now) {
 }
 async function installAgentsGuide(vault, overwrite = false) {
   const existing = vault.getAbstractFileByPath("AGENTS.md");
-  if (existing && !(existing instanceof import_obsidian27.TFile)) {
+  if (existing && !(existing instanceof import_obsidian28.TFile)) {
     throw new Error(t("\u5E93\u6839\u7684 AGENTS.md \u662F\u6587\u4EF6\u5939\uFF0C\u8BF7\u5148\u624B\u52A8\u5904\u7406"));
   }
   if (!existing) {
@@ -10917,13 +11336,13 @@ function hasAgentsGuide(vault) {
 // src/ui/settings-connection.ts
 function renderConnectionSection(ctx) {
   const { containerEl, settings, save } = ctx;
-  new import_obsidian28.Setting(containerEl).setName(t("\u542F\u7528\u672C\u5730 Agent API")).setDesc(t("\u53EA\u76D1\u542C 127.0.0.1\uFF0C\u4F9B MCP \u6865\u63A5\u548C\u672C\u5730\u811A\u672C\u8C03\u7528\u4E2A\u4EBA\u77E5\u8BC6\u5E93\u3002")).addToggle(
+  new import_obsidian29.Setting(containerEl).setName(t("\u542F\u7528\u672C\u5730 Agent API")).setDesc(t("\u53EA\u76D1\u542C 127.0.0.1\uFF0C\u4F9B MCP \u6865\u63A5\u548C\u672C\u5730\u811A\u672C\u8C03\u7528\u4E2A\u4EBA\u77E5\u8BC6\u5E93\u3002")).addToggle(
     (toggle) => toggle.setValue(settings.agentServerEnabled).onChange((value) => {
       settings.agentServerEnabled = value;
       save();
     })
   );
-  new import_obsidian28.Setting(containerEl).setName(t("\u7AEF\u53E3")).setDesc(t("\u9ED8\u8BA4 27123\uFF0C\u4FEE\u6539\u540E\u670D\u52A1\u4F1A\u81EA\u52A8\u91CD\u542F\u3002")).addText((text) => {
+  new import_obsidian29.Setting(containerEl).setName(t("\u7AEF\u53E3")).setDesc(t("\u9ED8\u8BA4 27123\uFF0C\u4FEE\u6539\u540E\u670D\u52A1\u4F1A\u81EA\u52A8\u91CD\u542F\u3002")).addText((text) => {
     var _a2;
     const errorEl = (_a2 = text.inputEl.parentElement) == null ? void 0 : _a2.createDiv({ cls: "sd-field-error" });
     const setInvalid = (message) => {
@@ -10954,7 +11373,7 @@ function renderConnectionSection(ctx) {
     });
   });
   let tokenRevealed = false;
-  const tokenSetting = new import_obsidian28.Setting(containerEl).setName(t("\u8BBF\u95EE\u4EE4\u724C")).setDesc(t("HTTP \u8BF7\u6C42\u4E0E MCP \u6865\u63A5\u90FD\u5FC5\u987B\u643A\u5E26\u6B64\u4EE4\u724C\u3002\u4EE4\u724C\u7B49\u540C\u5BC6\u7801\uFF1A\u4E00\u952E\u914D\u7F6E\u4F1A\u660E\u6587\u5199\u5165\u5BA2\u6237\u7AEF\u914D\u7F6E\uFF08Windows \u65E0\u6CD5\u6536\u7D27\u6587\u4EF6\u6743\u9650\uFF09\uFF0C\u4F46\u4E00\u952E\u5907\u4EFD\u4E0E\u6062\u590D\u526F\u672C\u4E0D\u542B\u4EE4\u724C\u3002"));
+  const tokenSetting = new import_obsidian29.Setting(containerEl).setName(t("\u8BBF\u95EE\u4EE4\u724C")).setDesc(t("HTTP \u8BF7\u6C42\u4E0E MCP \u6865\u63A5\u90FD\u5FC5\u987B\u643A\u5E26\u6B64\u4EE4\u724C\u3002\u4EE4\u724C\u7B49\u540C\u5BC6\u7801\uFF1A\u4E00\u952E\u914D\u7F6E\u4F1A\u660E\u6587\u5199\u5165\u5BA2\u6237\u7AEF\u914D\u7F6E\uFF08Windows \u65E0\u6CD5\u6536\u7D27\u6587\u4EF6\u6743\u9650\uFF09\uFF0C\u4F46\u4E00\u952E\u5907\u4EFD\u4E0E\u6062\u590D\u526F\u672C\u4E0D\u542B\u4EE4\u724C\u3002"));
   tokenSetting.addText((text) => {
     text.inputEl.type = "password";
     text.setPlaceholder(t("\u70B9\u51FB\u53F3\u4FA7\u6309\u94AE\u751F\u6210")).setValue(settings.agentServerToken).onChange((value) => {
@@ -10984,7 +11403,7 @@ function renderConnectionSection(ctx) {
       })
     );
   });
-  new import_obsidian28.Setting(containerEl).setName(t("\u91CD\u65B0\u751F\u6210\u4EE4\u724C")).setDesc(t("\u6CC4\u9732\u6216\u9057\u5FD8\u65F6\u70B9\u51FB\uFF0C\u65E7\u4EE4\u724C\u7ACB\u5373\u5931\u6548\uFF0C\u5DF2\u914D\u7F6E\u7684\u5BA2\u6237\u7AEF\u9700\u8981\u66F4\u65B0\u3002")).addButton(
+  new import_obsidian29.Setting(containerEl).setName(t("\u91CD\u65B0\u751F\u6210\u4EE4\u724C")).setDesc(t("\u6CC4\u9732\u6216\u9057\u5FD8\u65F6\u70B9\u51FB\uFF0C\u65E7\u4EE4\u724C\u7ACB\u5373\u5931\u6548\uFF0C\u5DF2\u914D\u7F6E\u7684\u5BA2\u6237\u7AEF\u9700\u8981\u66F4\u65B0\u3002")).addButton(
     (button) => button.setButtonText(t("\u751F\u6210\u65B0\u4EE4\u724C")).onClick(async () => {
       const ok = await confirmAction(
         ctx.app,
@@ -10997,15 +11416,15 @@ function renderConnectionSection(ctx) {
       ctx.rerender();
     })
   );
-  const agentsGuideSetting = new import_obsidian28.Setting(containerEl).setName(t("\u5B89\u88C5 AGENTS.md \u89C4\u5219")).setDesc(t("\u5728\u5E93\u6839\u5199\u5165 AGENTS.md\uFF0C\u544A\u8BC9\u7F16\u7801\u667A\u80FD\u4F53\u4E00\u5F8B\u8D70 MCP \u5199\u5165\u3002"));
+  const agentsGuideSetting = new import_obsidian29.Setting(containerEl).setName(t("\u5B89\u88C5 AGENTS.md \u89C4\u5219")).setDesc(t("\u5728\u5E93\u6839\u5199\u5165 AGENTS.md\uFF0C\u544A\u8BC9\u7F16\u7801\u667A\u80FD\u4F53\u4E00\u5F8B\u8D70 MCP \u5199\u5165\u3002"));
   agentsGuideSetting.addButton(
     (button) => button.setButtonText(t("\u4E00\u952E\u5B89\u88C5")).setDisabled(hasAgentsGuide(ctx.app.vault)).onClick(async () => {
       try {
         const result = await installAgentsGuide(ctx.app.vault);
-        new import_obsidian28.Notice(result.status === "created" ? t("\u5DF2\u5728\u5E93\u6839\u521B\u5EFA AGENTS.md") : t("\u5E93\u6839\u5DF2\u6709 AGENTS.md\uFF0C\u672A\u8986\u76D6"));
+        new import_obsidian29.Notice(result.status === "created" ? t("\u5DF2\u5728\u5E93\u6839\u521B\u5EFA AGENTS.md") : t("\u5E93\u6839\u5DF2\u6709 AGENTS.md\uFF0C\u672A\u8986\u76D6"));
         ctx.rerender();
       } catch (error) {
-        new import_obsidian28.Notice(`${t("AGENTS.md \u5B89\u88C5\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
+        new import_obsidian29.Notice(`${t("AGENTS.md \u5B89\u88C5\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
       }
     })
   );
@@ -11014,16 +11433,16 @@ function renderConnectionSection(ctx) {
       (button) => button.setButtonText(t("\u66F4\u65B0\u89C4\u5219")).setCta().onClick(async () => {
         try {
           const result = await installAgentsGuide(ctx.app.vault, true);
-          new import_obsidian28.Notice(
+          new import_obsidian29.Notice(
             result.backupPath ? tf("AGENTS.md \u5DF2\u66F4\u65B0\uFF0C\u539F\u6587\u4EF6\u5DF2\u5907\u4EFD\u4E3A {name}", { name: result.backupPath }) : t("AGENTS.md \u66F4\u65B0\u5931\u8D25")
           );
         } catch (error) {
-          new import_obsidian28.Notice(`${t("AGENTS.md \u66F4\u65B0\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
+          new import_obsidian29.Notice(`${t("AGENTS.md \u66F4\u65B0\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
         }
       })
     );
   }
-  new import_obsidian28.Setting(containerEl).setName(t("\u542F\u7528\u6587\u4EF6\u6865\uFF08\u5B9E\u9A8C\uFF09")).setDesc(
+  new import_obsidian29.Setting(containerEl).setName(t("\u542F\u7528\u6587\u4EF6\u6865\uFF08\u5B9E\u9A8C\uFF09")).setDesc(
     t(
       "\u975E MCP \u667A\u80FD\u4F53\u53EF\u628A write_note / patch_note / add_knowledge \u63D0\u6848\u653E\u8FDB\u63D2\u4EF6\u76EE\u5F55 bridge/proposals/\uFF0C\u5728\u300C\u5BA1\u6838\u300D\u9875\u9884\u89C8\u540E\u91C7\u7EB3\u6216\u9A73\u56DE\uFF1B\u7ED3\u679C\u5199\u5230 bridge/decisions/\u3002\u9ED8\u8BA4\u5173\u95ED\uFF0C\u63D0\u6848\u4E0D\u4F1A\u81EA\u52A8\u843D\u76D8\u3002"
     )
@@ -11033,7 +11452,7 @@ function renderConnectionSection(ctx) {
       save();
     })
   );
-  if (enabled(settings, "memo")) new import_obsidian28.Setting(containerEl).setName(t("\u5141\u8BB8\u5916\u90E8\u534F\u8BAE\u5199\u5165\u901F\u8BB0")).setDesc(t("\u5141\u8BB8\u7F51\u9875\u901A\u8FC7 obsidian://sediment?action=memo&text= \u5199\u5165\uFF0C\u9ED8\u8BA4\u5173\u95ED\uFF1B\u5F00\u542F\u540E\u5355\u6761\u6700\u591A 2000 \u5B57\u3002")).addToggle(
+  if (enabled(settings, "memo")) new import_obsidian29.Setting(containerEl).setName(t("\u5141\u8BB8\u5916\u90E8\u534F\u8BAE\u5199\u5165\u901F\u8BB0")).setDesc(t("\u5141\u8BB8\u7F51\u9875\u901A\u8FC7 obsidian://sediment?action=memo&text= \u5199\u5165\uFF0C\u9ED8\u8BA4\u5173\u95ED\uFF1B\u5F00\u542F\u540E\u5355\u6761\u6700\u591A 2000 \u5B57\u3002")).addToggle(
     (toggle) => toggle.setValue(settings.enableProtocolMemo).onChange((value) => {
       settings.enableProtocolMemo = value;
       save();
@@ -11042,7 +11461,7 @@ function renderConnectionSection(ctx) {
 }
 
 // src/ui/settings-clients.ts
-var import_obsidian29 = require("obsidian");
+var import_obsidian30 = require("obsidian");
 function agentConfiguredMessage(name) {
   return `${name} ${t("\u914D\u7F6E\u5DF2\u5199\u5165\uFF0C\u91CD\u542F\u5BA2\u6237\u7AEF\u540E\u751F\u6548")}`;
 }
@@ -11057,24 +11476,24 @@ function renderClientsSection(ctx) {
   const all = allAgentCandidates();
   const renderAgentRow = (host, agent) => {
     const configured = isAgentConfigured(agent);
-    new import_obsidian29.Setting(host).setName(`${agent.name}${configured ? ` \xB7 ${t("\u5DF2\u914D\u7F6E")}` : ""}`).setDesc(agent.configPath).addButton(
+    new import_obsidian30.Setting(host).setName(`${agent.name}${configured ? ` \xB7 ${t("\u5DF2\u914D\u7F6E")}` : ""}`).setDesc(agent.configPath).addButton(
       (button) => button.setButtonText(configured ? t("\u91CD\u65B0\u5199\u5165") : t("\u4E00\u952E\u914D\u7F6E")).onClick(async () => {
         try {
           configureAgent(ctx.plugin, agent);
-          new import_obsidian29.Notice(agentConfiguredMessage(agent.name));
+          new import_obsidian30.Notice(agentConfiguredMessage(agent.name));
           if (!ctx.plugin.store.settings.agentServerEnabled) {
             ctx.plugin.store.settings.agentServerEnabled = true;
             try {
               await ctx.plugin.saveSettings();
-              new import_obsidian29.Notice(t("\u5DF2\u81EA\u52A8\u542F\u7528\u672C\u5730 API\uFF0CMCP \u5BA2\u6237\u7AEF\u73B0\u5728\u53EF\u4EE5\u8FDE\u63A5"));
+              new import_obsidian30.Notice(t("\u5DF2\u81EA\u52A8\u542F\u7528\u672C\u5730 API\uFF0CMCP \u5BA2\u6237\u7AEF\u73B0\u5728\u53EF\u4EE5\u8FDE\u63A5"));
             } catch (error) {
               ctx.plugin.store.settings.agentServerEnabled = false;
-              new import_obsidian29.Notice(`${t("\u4FDD\u5B58\u8BBE\u7F6E\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
+              new import_obsidian30.Notice(`${t("\u4FDD\u5B58\u8BBE\u7F6E\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
             }
           }
           ctx.rerender();
         } catch (error) {
-          new import_obsidian29.Notice(`${t("\u914D\u7F6E\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
+          new import_obsidian30.Notice(`${t("\u914D\u7F6E\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
         }
       })
     ).addButton((button) => {
@@ -11088,7 +11507,7 @@ function renderClientsSection(ctx) {
         );
         if (!ok) return;
         const result = uninstallMcp(ctx.plugin, [agent.id], false);
-        new import_obsidian29.Notice(
+        new import_obsidian30.Notice(
           result.failures.length > 0 ? `${t("\u5378\u8F7D\u5931\u8D25")}: ${result.failures.join("\uFF1B")}` : `${agent.name} ${t("MCP \u914D\u7F6E\u5DF2\u79FB\u9664\uFF0C\u91CD\u542F\u5BA2\u6237\u7AEF\u540E\u751F\u6548")}`
         );
         ctx.rerender();
@@ -11108,10 +11527,10 @@ function renderClientsSection(ctx) {
       row.createSpan({ cls: "sd-agent-undetected-hint", text: agent.configPath });
     }
   }
-  new import_obsidian29.Setting(containerEl).setName(t("\u4E00\u952E\u5378\u8F7D MCP \u63A5\u5165")).setDesc(t("\u9009\u62E9\u8981\u79FB\u9664\u7684\u5BA2\u6237\u7AEF\u914D\u7F6E\u548C\u6865\u63A5\u811A\u672C\uFF1B\u4E0D\u4F1A\u5220\u9664\u7B14\u8BB0\u6216\u7EDF\u8BA1\u6570\u636E\u3002")).addButton(
+  new import_obsidian30.Setting(containerEl).setName(t("\u4E00\u952E\u5378\u8F7D MCP \u63A5\u5165")).setDesc(t("\u9009\u62E9\u8981\u79FB\u9664\u7684\u5BA2\u6237\u7AEF\u914D\u7F6E\u548C\u6865\u63A5\u811A\u672C\uFF1B\u4E0D\u4F1A\u5220\u9664\u7B14\u8BB0\u6216\u7EDF\u8BA1\u6570\u636E\u3002")).addButton(
     (button) => button.setButtonText(t("\u6253\u5F00\u5378\u8F7D\u5411\u5BFC")).onClick(() => new McpUninstallModal(ctx.plugin).open())
   );
-  new import_obsidian29.Setting(containerEl).setName(t("\u590D\u5236\u914D\u7F6E JSON")).setDesc(t("\u6309\u5BA2\u6237\u7AEF\u8F93\u51FA\u5BF9\u5E94\u683C\u5F0F\uFF08OpenCode \u4E3A mcp \u5E03\u5C40\uFF0CCodex/Hermes \u4E3A TOML/YAML\uFF09\u3002")).addDropdown((dropdown) => {
+  new import_obsidian30.Setting(containerEl).setName(t("\u590D\u5236\u914D\u7F6E JSON")).setDesc(t("\u6309\u5BA2\u6237\u7AEF\u8F93\u51FA\u5BF9\u5E94\u683C\u5F0F\uFF08OpenCode \u4E3A mcp \u5E03\u5C40\uFF0CCodex/Hermes \u4E3A TOML/YAML\uFF09\u3002")).addDropdown((dropdown) => {
     for (const agent of all) dropdown.addOption(agent.id, agent.name);
     dropdown.setValue("opencode");
     dropdown.onChange((value) => {
@@ -11120,9 +11539,9 @@ function renderClientsSection(ctx) {
   }).addButton(
     (button) => button.setButtonText(t("\u590D\u5236")).onClick(() => {
       try {
-        void navigator.clipboard.writeText(configSnippet(ctx.plugin, selectedSnippetId)).then(() => new import_obsidian29.Notice(t("\u914D\u7F6E\u5DF2\u590D\u5236"))).catch(() => new import_obsidian29.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C")));
+        void navigator.clipboard.writeText(configSnippet(ctx.plugin, selectedSnippetId)).then(() => new import_obsidian30.Notice(t("\u914D\u7F6E\u5DF2\u590D\u5236"))).catch(() => new import_obsidian30.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C")));
       } catch (e) {
-        new import_obsidian29.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C"));
+        new import_obsidian30.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C"));
       }
     })
   );
@@ -11195,7 +11614,7 @@ function renderOnboardingCards(deps) {
 }
 function renderDiagnosticsSettings(deps) {
   var _a2;
-  const create = (_a2 = deps.createSetting) != null ? _a2 : (el) => new import_obsidian30.Setting(el);
+  const create = (_a2 = deps.createSetting) != null ? _a2 : (el) => new import_obsidian31.Setting(el);
   create(deps.containerEl).setName(t("\u8BB0\u5F55\u8BCA\u65AD\u65E5\u5FD7")).setDesc(t("\u5173\u95ED\u540E\u4E0D\u518D\u65B0\u589E\u8BCA\u65AD\u4E8B\u4EF6\uFF1B\u5DF2\u8BB0\u5F55\u7684\u65E5\u5FD7\u4ECD\u53EF\u968F\u65F6\u67E5\u770B\u3002")).addToggle(
     (toggle) => toggle.setValue(deps.settings.diagnosticsEnabled).onChange((value) => {
       deps.settings.diagnosticsEnabled = value;
@@ -11208,7 +11627,7 @@ function renderDiagnosticsSettings(deps) {
     })
   );
 }
-var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
+var SedimentSettingTab = class extends import_obsidian31.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -11241,7 +11660,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
     const { containerEl } = this;
     const scrollTop = containerEl.scrollTop;
     containerEl.empty();
-    new import_obsidian30.Setting(containerEl).setName(t("Sediment \u8BBE\u7F6E")).setHeading();
+    new import_obsidian31.Setting(containerEl).setName(t("Sediment \u8BBE\u7F6E")).setHeading();
     const settings = this.plugin.store.settings;
     const save = () => void this.plugin.saveSettings();
     renderDataCorruptionCard(this.settingsContext(containerEl, settings, save));
@@ -11259,7 +11678,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
       refreshViews: () => this.plugin.refreshViews(),
       rerender: () => this.renderSettings()
     });
-    const search = new import_obsidian30.Setting(containerEl).setName(t("\u641C\u7D22\u8BBE\u7F6E")).setDesc(t("\u6309\u540D\u79F0\u6216\u8BF4\u660E\u8FC7\u6EE4\uFF0C\u8F93\u5165\u5373\u751F\u6548\u3002")).addText(
+    const search = new import_obsidian31.Setting(containerEl).setName(t("\u641C\u7D22\u8BBE\u7F6E")).setDesc(t("\u6309\u540D\u79F0\u6216\u8BF4\u660E\u8FC7\u6EE4\uFF0C\u8F93\u5165\u5373\u751F\u6548\u3002")).addText(
       (text) => text.setPlaceholder(t("\u4F8B\u5982\uFF1A\u7AEF\u53E3\u3001\u5907\u4EFD\u3001\u6743\u91CD")).setValue(this.settingsQuery).onChange((value) => {
         this.settingsQuery = value;
         this.applySettingsFilter(containerEl);
@@ -11269,7 +11688,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
     const simple = settings.settingsDetail !== "all";
     containerEl.addClass("sd-settings-container");
     containerEl.toggleClass("is-simple", simple);
-    new import_obsidian30.Setting(containerEl).setName(t("\u8BBE\u7F6E\u8BE6\u7565")).setDesc(t("\u7B80\u6D01\u6A21\u5F0F\u53EA\u663E\u793A\u5BA1\u8BA1\u6838\u5FC3\u8BBE\u7F6E\uFF1B\u5176\u4F59\u5916\u89C2\u4E0E\u5B9E\u9A8C\u3001\u7EDF\u8BA1\u6743\u91CD\u4E0E\u68C0\u7D22\u589E\u5F3A\u5728\u300C\u5168\u90E8\u300D\u4E2D\u3002")).addDropdown(
+    new import_obsidian31.Setting(containerEl).setName(t("\u8BBE\u7F6E\u8BE6\u7565")).setDesc(t("\u7B80\u6D01\u6A21\u5F0F\u53EA\u663E\u793A\u5BA1\u8BA1\u6838\u5FC3\u8BBE\u7F6E\uFF1B\u5176\u4F59\u5916\u89C2\u4E0E\u5B9E\u9A8C\u3001\u7EDF\u8BA1\u6743\u91CD\u4E0E\u68C0\u7D22\u589E\u5F3A\u5728\u300C\u5168\u90E8\u300D\u4E2D\u3002")).addDropdown(
       (dropdown) => dropdown.addOption("simple", t("\u7B80\u6D01\uFF08\u63A8\u8350\uFF09")).addOption("all", t("\u5168\u90E8\u8BBE\u7F6E")).setValue(simple ? "simple" : "all").onChange((value) => {
         settings.settingsDetail = value;
         save();
@@ -11296,7 +11715,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
           cls: "sd-settings-section" + (SIMPLE_SECTION_IDS.has(section.id) ? " is-simple" : "")
         });
         sectionEl.setAttribute("data-section", section.id);
-        new import_obsidian30.Setting(sectionEl).setName(t(section.title)).setHeading();
+        new import_obsidian31.Setting(sectionEl).setName(t(section.title)).setHeading();
         if (section.id === "basics") this.renderBasics(sectionEl, settings, save);
         else if (section.id === "appearance") this.renderAppearanceSettings(sectionEl, settings, save);
         else if (section.id === "agent") renderAgentSections(this.settingsContext(sectionEl, settings, save));
@@ -11357,7 +11776,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
   }
   renderBasics(containerEl, settings, save) {
     var _a2;
-    new import_obsidian30.Setting(containerEl).setName(t("\u754C\u9762\u8BED\u8A00")).setDesc(t("\u8DDF\u968F Obsidian\uFF08auto\uFF09\uFF0C\u6216\u5F3A\u5236\u4E2D\u6587 / \u82F1\u6587\u3002")).addDropdown(
+    new import_obsidian31.Setting(containerEl).setName(t("\u754C\u9762\u8BED\u8A00")).setDesc(t("\u8DDF\u968F Obsidian\uFF08auto\uFF09\uFF0C\u6216\u5F3A\u5236\u4E2D\u6587 / \u82F1\u6587\u3002")).addDropdown(
       (dropdown) => dropdown.addOption("auto", t("\u8DDF\u968F\u7CFB\u7EDF")).addOption("zh", t("\u4E2D\u6587")).addOption("en", t("\u82F1\u6587")).setValue(settings.language).onChange((value) => {
         settings.language = value;
         setLocale(resolveLocale(settings.language));
@@ -11366,12 +11785,12 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
         this.renderSettings();
       })
     );
-    if (enabled(settings, "memo") || enabled(settings, "tasks")) new import_obsidian30.Setting(containerEl).setName(t("\u65E5\u8BB0\u6587\u4EF6\u5939")).setDesc(t("\u901F\u8BB0\u5199\u5165\u7684\u76EE\u5F55\uFF0C\u7559\u7A7A\u8868\u793A\u5E93\u6839\u76EE\u5F55\u3002")).addText(
+    if (enabled(settings, "memo") || enabled(settings, "tasks")) new import_obsidian31.Setting(containerEl).setName(t("\u65E5\u8BB0\u6587\u4EF6\u5939")).setDesc(t("\u901F\u8BB0\u5199\u5165\u7684\u76EE\u5F55\uFF0C\u7559\u7A7A\u8868\u793A\u5E93\u6839\u76EE\u5F55\u3002")).addText(
       (text) => text.setPlaceholder("Sediment/daily").setValue(settings.dailyNoteFolder).onChange((value) => {
         var _a3;
         const result = validateFolderInput(value, false);
         if (!result.ok) {
-          new import_obsidian30.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a3 = result.invalid) != null ? _a3 : value }));
+          new import_obsidian31.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a3 = result.invalid) != null ? _a3 : value }));
           text.setValue(settings.dailyNoteFolder);
           return;
         }
@@ -11379,31 +11798,31 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
         save();
       })
     );
-    if (enabled(settings, "memo") || enabled(settings, "tasks")) new import_obsidian30.Setting(containerEl).setName(t("\u65E5\u8BB0\u6587\u4EF6\u540D\u683C\u5F0F")).setDesc(t("\u652F\u6301 YYYY / MM / DD \u5360\u4F4D\u7B26\u3002")).addText(
+    if (enabled(settings, "memo") || enabled(settings, "tasks")) new import_obsidian31.Setting(containerEl).setName(t("\u65E5\u8BB0\u6587\u4EF6\u540D\u683C\u5F0F")).setDesc(t("\u652F\u6301 YYYY / MM / DD \u5360\u4F4D\u7B26\u3002")).addText(
       (text) => text.setPlaceholder("YYYY-MM-DD").setValue(settings.dailyNoteFormat).onChange((value) => {
         const { format, unsupported } = parseDailyNoteFormat(value);
         if (unsupported.length > 0) {
-          new import_obsidian30.Notice(tf("\u4E0D\u652F\u6301\u7684\u65E5\u671F\u5360\u4F4D\u7B26\uFF1A{tokens}", { tokens: unsupported.join(", ") }));
+          new import_obsidian31.Notice(tf("\u4E0D\u652F\u6301\u7684\u65E5\u671F\u5360\u4F4D\u7B26\uFF1A{tokens}", { tokens: unsupported.join(", ") }));
           return;
         }
         settings.dailyNoteFormat = format;
         save();
       })
     );
-    if (enabled(settings, "memo")) new import_obsidian30.Setting(containerEl).setName(t("\u901F\u8BB0\u6BB5\u843D\u6807\u9898")).addText(
+    if (enabled(settings, "memo")) new import_obsidian31.Setting(containerEl).setName(t("\u901F\u8BB0\u6BB5\u843D\u6807\u9898")).addText(
       (text) => text.setPlaceholder(t("\u4F8B\u5982\uFF1A## \u901F\u8BB0")).setValue(settings.memoHeading).onChange((value) => {
         settings.memoHeading = value || "## \u901F\u8BB0";
         save();
       })
     );
-    if (enabled(settings, "stats") || enabled(settings, "logs")) new import_obsidian30.Setting(containerEl).setName(t("\u6BCF\u5468\u8D77\u59CB\u65E5")).addDropdown(
+    if (enabled(settings, "stats") || enabled(settings, "logs")) new import_obsidian31.Setting(containerEl).setName(t("\u6BCF\u5468\u8D77\u59CB\u65E5")).addDropdown(
       (dropdown) => dropdown.addOption("1", t("\u5468\u4E00")).addOption("0", t("\u5468\u65E5")).setValue(String(settings.weekStart)).onChange((value) => {
         settings.weekStart = value === "0" ? 0 : 1;
         save();
         this.plugin.refreshViews();
       })
     );
-    if (enabled(settings, "stats")) new import_obsidian30.Setting(containerEl).setName(t("\u70ED\u529B\u56FE\u9ED8\u8BA4\u6307\u6807")).addDropdown((dropdown) => {
+    if (enabled(settings, "stats")) new import_obsidian31.Setting(containerEl).setName(t("\u70ED\u529B\u56FE\u9ED8\u8BA4\u6307\u6807")).addDropdown((dropdown) => {
       for (const metric of METRICS) dropdown.addOption(metric.key, t(metric.label));
       dropdown.setValue(settings.heatmapMetric).onChange((value) => {
         settings.heatmapMetric = value;
@@ -11411,18 +11830,18 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
         this.plugin.refreshViews();
       });
     });
-    if (enabled(settings, "stats")) new import_obsidian30.Setting(containerEl).setName(t("\u7EDF\u8BA1\u6709\u6548\u7F16\u8F91\u4F1A\u8BDD")).setDesc(t("\u540C\u4E00\u6587\u4EF6\u540C\u4E00\u5929\u6700\u591A\u8BB0\u4E00\u6B21\uFF0C\u907F\u514D\u8FDE\u7EED\u952E\u5165\u5237\u5206\u3002")).addToggle(
+    if (enabled(settings, "stats")) new import_obsidian31.Setting(containerEl).setName(t("\u7EDF\u8BA1\u6709\u6548\u7F16\u8F91\u4F1A\u8BDD")).setDesc(t("\u540C\u4E00\u6587\u4EF6\u540C\u4E00\u5929\u6700\u591A\u8BB0\u4E00\u6B21\uFF0C\u907F\u514D\u8FDE\u7EED\u952E\u5165\u5237\u5206\u3002")).addToggle(
       (toggle) => toggle.setValue(settings.trackEdits).onChange((value) => {
         settings.trackEdits = value;
         save();
       })
     );
-    if (enabled(settings, "logs")) new import_obsidian30.Setting(containerEl).setName(t("\u590D\u76D8\u5F52\u6863\u6587\u4EF6\u5939")).addText(
+    if (enabled(settings, "logs")) new import_obsidian31.Setting(containerEl).setName(t("\u590D\u76D8\u5F52\u6863\u6587\u4EF6\u5939")).addText(
       (text) => text.setPlaceholder("Sediment/reviews").setValue(settings.reviewFolder).onChange((value) => {
         var _a3;
         const result = validateFolderInput(value, false);
         if (!result.ok) {
-          new import_obsidian30.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a3 = result.invalid) != null ? _a3 : value }));
+          new import_obsidian31.Notice(tf("\u6587\u4EF6\u5939\u540D\u4E0D\u5408\u6CD5\uFF1A{name}", { name: (_a3 = result.invalid) != null ? _a3 : value }));
           text.setValue(settings.reviewFolder);
           return;
         }
@@ -11430,7 +11849,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
         save();
       })
     );
-    const migrationSetting = new import_obsidian30.Setting(containerEl).setName(t("\u65E7\u7248\u76EE\u5F55\u8FC1\u79FB")).setDesc(
+    const migrationSetting = new import_obsidian31.Setting(containerEl).setName(t("\u65E7\u7248\u76EE\u5F55\u8FC1\u79FB")).setDesc(
       t("\u628A\u65E7\u9ED8\u8BA4\u76EE\u5F55\uFF08daily\u3001reviews\u3001agent-logs\u3001knowledge\u3001sediment-backup\uFF09\u6574\u4F53\u79FB\u5165 Sediment/\uFF0C\u907F\u514D\u4E0E\u5E93\u5185\u5DF2\u6709\u76EE\u5F55\u649E\u540D\u3002\u4EC5\u8FC1\u79FB\u4ECD\u662F\u65E7\u9ED8\u8BA4\u503C\u7684\u76EE\u5F55\uFF0C\u81EA\u5B9A\u4E49\u8DEF\u5F84\u4E0D\u53D7\u5F71\u54CD\u3002")
     ).addButton(
       (button) => button.setButtonText(t("\u4E00\u952E\u8FC1\u79FB")).onClick(() => void this.runLegacyFolderMigration())
@@ -11450,7 +11869,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
   }
   /** 外观、写作偏好与实验性开关：不属于审计核心，简洁模式下整区收起。 */
   renderAppearanceSettings(containerEl, settings, save) {
-    if (enabled(settings, "stats")) new import_obsidian30.Setting(containerEl).setName(t("\u6BCF\u65E5\u5199\u4F5C\u76EE\u6807")).setDesc(t("\u770B\u677F\u4ECA\u5929\u5361\u7247\u663E\u793A\u8FDB\u5EA6\uFF0C0 \u8868\u793A\u5173\u95ED\u3002")).addText(
+    if (enabled(settings, "stats")) new import_obsidian31.Setting(containerEl).setName(t("\u6BCF\u65E5\u5199\u4F5C\u76EE\u6807")).setDesc(t("\u770B\u677F\u4ECA\u5929\u5361\u7247\u663E\u793A\u8FDB\u5EA6\uFF0C0 \u8868\u793A\u5173\u95ED\u3002")).addText(
       (text) => text.setPlaceholder("1000").setValue(String(settings.dailyWordGoal)).onChange((value) => {
         const goal = Number(value);
         settings.dailyWordGoal = Number.isFinite(goal) && goal >= 0 ? goal : 1e3;
@@ -11458,21 +11877,21 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
         this.plugin.refreshViews();
       })
     );
-    new import_obsidian30.Setting(containerEl).setName(t("\u754C\u9762\u5BC6\u5EA6")).setDesc(t("\u7CBE\u7B80\u6A21\u5F0F\u4F18\u5148\u663E\u793A\u6355\u83B7\u3001\u4EFB\u52A1\u548C\u6458\u8981\u3002")).addDropdown(
+    new import_obsidian31.Setting(containerEl).setName(t("\u754C\u9762\u5BC6\u5EA6")).setDesc(t("\u7CBE\u7B80\u6A21\u5F0F\u4F18\u5148\u663E\u793A\u6355\u83B7\u3001\u4EFB\u52A1\u548C\u6458\u8981\u3002")).addDropdown(
       (dropdown) => dropdown.addOption("compact", t("\u7CBE\u7B80")).addOption("standard", t("\u6807\u51C6")).addOption("full", t("\u5B8C\u6574")).setValue(settings.layoutDensity).onChange((value) => {
         settings.layoutDensity = value;
         save();
         this.plugin.refreshViews();
       })
     );
-    if (enabled(settings, "focus")) new import_obsidian30.Setting(containerEl).setName(t("\u542F\u7528\u4E13\u6CE8\u65F6\u957F\u91C7\u96C6")).setDesc(t("\u5728\u300C\u77E5\u8BC6\u5730\u5C42\u300D\u663E\u793A\u4E13\u6CE8\u6309\u94AE\uFF1B\u5B8C\u6210\u540E\u8BA1\u5165\u5F53\u65E5\u4E13\u6CE8\u5206\u949F\u4E0E\u5730\u5C42\u4E13\u6CE8\u5C42\u3002\u5173\u95ED\u540E\u4E13\u6CE8\u5C42\u4E3A 0\u3002")).addToggle(
+    if (enabled(settings, "focus")) new import_obsidian31.Setting(containerEl).setName(t("\u542F\u7528\u4E13\u6CE8\u65F6\u957F\u91C7\u96C6")).setDesc(t("\u5728\u300C\u77E5\u8BC6\u5730\u5C42\u300D\u663E\u793A\u4E13\u6CE8\u6309\u94AE\uFF1B\u5B8C\u6210\u540E\u8BA1\u5165\u5F53\u65E5\u4E13\u6CE8\u5206\u949F\u4E0E\u5730\u5C42\u4E13\u6CE8\u5C42\u3002\u5173\u95ED\u540E\u4E13\u6CE8\u5C42\u4E3A 0\u3002")).addToggle(
       (toggle) => toggle.setValue(settings.focusTrackingEnabled).onChange((value) => {
         settings.focusTrackingEnabled = value;
         save();
         this.plugin.refreshViews();
       })
     );
-    new import_obsidian30.Setting(containerEl).setName(t("\u51CF\u5C11\u52A8\u6001\u6548\u679C")).setDesc(t("\u5173\u95ED\u6A2A\u5E45\u548C\u5361\u7247\u52A8\u753B\uFF0C\u4FDD\u7559\u5FC5\u8981\u72B6\u6001\u53CD\u9988\u3002")).addToggle(
+    new import_obsidian31.Setting(containerEl).setName(t("\u51CF\u5C11\u52A8\u6001\u6548\u679C")).setDesc(t("\u5173\u95ED\u6A2A\u5E45\u548C\u5361\u7247\u52A8\u753B\uFF0C\u4FDD\u7559\u5FC5\u8981\u72B6\u6001\u53CD\u9988\u3002")).addToggle(
       (toggle) => toggle.setValue(settings.reducedMotion).onChange((value) => {
         settings.reducedMotion = value;
         save();
@@ -11480,7 +11899,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
       })
     );
     if (!enabled(settings, "decor") && !enabled(settings, "memo")) return;
-    new import_obsidian30.Setting(containerEl).setName(t("\u5B9E\u9A8C\u6027\u529F\u80FD")).setHeading();
+    new import_obsidian31.Setting(containerEl).setName(t("\u5B9E\u9A8C\u6027\u529F\u80FD")).setHeading();
     const experimental = [
       ["showMoonPhase", t("\u6708\u76F8\u65E5\u5386"), t("\u5E74\u5EA6\u753B\u50CF\u4E2D\u663E\u793A\u6708\u76F8\u9875\u7B7E\uFF08\u88C5\u9970\u6027\uFF0C\u9ED8\u8BA4\u5173\u95ED\uFF09\u3002")],
       ["showMemoWander", t("\u901F\u8BB0\u6F2B\u6B65"), t("\u6309\u5171\u540C\u8BCD\u63A8\u8350\u4E00\u6761\u65E7\u901F\u8BB0\uFF08\u9ED8\u8BA4\u5173\u95ED\uFF09\u3002")],
@@ -11491,7 +11910,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
       if (!enabled(settings, key === "showMemoWander" ? "memo" : "decor")) continue;
       if (key === "showMoonPhase" && !enabled(settings, "yearly")) continue;
       if (key === "showPoster" && !enabled(settings, "insights")) continue;
-      new import_obsidian30.Setting(containerEl).setName(name).setDesc(desc).addToggle(
+      new import_obsidian31.Setting(containerEl).setName(name).setDesc(desc).addToggle(
         (toggle) => toggle.setValue(Boolean(settings[key])).onChange((value) => {
           settings[key] = value;
           save();
@@ -11499,7 +11918,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
         })
       );
     }
-    if (enabled(settings, "decor") && settings.multiArtStyle) new import_obsidian30.Setting(containerEl).setName(t("\u770B\u677F\u753B\u98CE")).setDesc(t("\u50CF\u7D20\u6E56\u9762 / \u6C34\u58A8\u5C71\u6C34 / \u50CF\u7D20\u57CE\u5E02\uFF0C\u4E5F\u53EF\u5728\u770B\u677F\u9875\u811A\u70B9\u300C\u6362\u753B\u98CE\u300D\u3002")).addDropdown(
+    if (enabled(settings, "decor") && settings.multiArtStyle) new import_obsidian31.Setting(containerEl).setName(t("\u770B\u677F\u753B\u98CE")).setDesc(t("\u50CF\u7D20\u6E56\u9762 / \u6C34\u58A8\u5C71\u6C34 / \u50CF\u7D20\u57CE\u5E02\uFF0C\u4E5F\u53EF\u5728\u770B\u677F\u9875\u811A\u70B9\u300C\u6362\u753B\u98CE\u300D\u3002")).addDropdown(
       (dropdown) => dropdown.addOption("lake", t("\u50CF\u7D20\u6E56\u9762")).addOption("ink", t("\u6C34\u58A8\u5C71\u6C34")).addOption("city", t("\u50CF\u7D20\u57CE\u5E02")).setValue(settings.artStyle).onChange((value) => {
         settings.artStyle = value;
         save();
@@ -11513,7 +11932,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
     const settings = this.plugin.store.settings;
     const plan = planFolderMigrations(settings);
     if (plan.length === 0) {
-      new import_obsidian30.Notice(t("\u6CA1\u6709\u9700\u8981\u8FC1\u79FB\u7684\u65E7\u9ED8\u8BA4\u76EE\u5F55\u3002"));
+      new import_obsidian31.Notice(t("\u6CA1\u6709\u9700\u8981\u8FC1\u79FB\u7684\u65E7\u9ED8\u8BA4\u76EE\u5F55\u3002"));
       return;
     }
     const list = plan.map((item) => `  ${item.from} \u2192 ${item.to}`).join("\n");
@@ -11533,7 +11952,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
         fileManager: this.app.fileManager
       });
     } catch (error) {
-      new import_obsidian30.Notice(
+      new import_obsidian31.Notice(
         tf("\u76EE\u5F55\u8FC1\u79FB\u5931\u8D25\uFF1A{error}", { error: error instanceof Error ? error.message : String(error) }),
         1e4
       );
@@ -11574,14 +11993,14 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
     for (const item of outcome.failed) {
       parts.push(tf("\u5931\u8D25 {from}\uFF08{reason}\uFF09", { from: item.from, reason: item.reason }));
     }
-    new import_obsidian30.Notice(parts.join("\uFF1B"), outcome.failed.length > 0 ? 15e3 : 6e3);
+    new import_obsidian31.Notice(parts.join("\uFF1B"), outcome.failed.length > 0 ? 15e3 : 6e3);
     if (outcome.migrated.length > 0) this.renderSettings();
   }
   /** 撤销上一次目录迁移：确认 → 反向搬回 → 还原日记插件 → 清记录。 */
   async undoLegacyFolderMigration() {
     const record = this.plugin.store.data.folderMigration;
     if (!record) {
-      new import_obsidian30.Notice(t("\u6CA1\u6709\u53EF\u64A4\u9500\u7684\u76EE\u5F55\u8FC1\u79FB\u3002"));
+      new import_obsidian31.Notice(t("\u6CA1\u6709\u53EF\u64A4\u9500\u7684\u76EE\u5F55\u8FC1\u79FB\u3002"));
       return;
     }
     const confirmed = await confirmAction(
@@ -11600,7 +12019,7 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
         record
       );
     } catch (error) {
-      new import_obsidian30.Notice(
+      new import_obsidian31.Notice(
         tf("\u64A4\u9500\u8FC1\u79FB\u5931\u8D25\uFF1A{error}", { error: error instanceof Error ? error.message : String(error) }),
         1e4
       );
@@ -11631,22 +12050,22 @@ var SedimentSettingTab = class extends import_obsidian30.PluginSettingTab {
     await this.plugin.saveSettings();
     this.plugin.semantic.invalidate();
     this.plugin.refreshViews();
-    new import_obsidian30.Notice(parts.join("\uFF1B") || t("\u6CA1\u6709\u9700\u8981\u64A4\u9500\u7684\u76EE\u5F55\u3002"), outcome.failed.length > 0 ? 15e3 : 6e3);
+    new import_obsidian31.Notice(parts.join("\uFF1B") || t("\u6CA1\u6709\u9700\u8981\u64A4\u9500\u7684\u76EE\u5F55\u3002"), outcome.failed.length > 0 ? 15e3 : 6e3);
     this.renderSettings();
   }
 };
 
 // src/ui/changelog-modal.ts
-var import_obsidian31 = require("obsidian");
+var import_obsidian32 = require("obsidian");
 
 // src/changelog.ts
-var CHANGELOG = '# \u66F4\u65B0\u8BB0\u5F55 / Changelog\n\n[English release notes](#english) \xB7 [\u4E2D\u6587\u8BF4\u660E](README.zh-CN.md) \xB7 [English guide](README.md)\n\n## [2.0.1] - 2026-12-24\n\n### \u4FEE\u590D\u4E0E\u4F18\u5316\n\n- \u7EDF\u4E00\u8BFB\u53D6\u8DEF\u5F84\u3001\u6807\u7B7E\u53CA\u901F\u8BB0/\u65E5\u5FD7\u7684\u6743\u9650\u8FC7\u6EE4\uFF1B\u5FEB\u7167\u5931\u8D25\u65F6\u963B\u6B62\u542F\u7528\u5FEB\u7167\u7684\u5DF2\u6709\u7B14\u8BB0\u5199\u5165\u3002\n- \u4FEE\u590D\u8FDB\u884C\u4E2D\u7684\u5E42\u7B49\u8BF7\u6C42\u88AB\u7F13\u5B58\u6DD8\u6C70\u3001\u91CD\u590D\u952E\u4E0D\u540C\u8BF7\u6C42\u4EE5\u53CA\u63D0\u4EA4\u65F6\u7248\u672C\u51B2\u7A81\u3002\n- \u5F85\u5BA1\u6279\u5199\u5165\u5728\u6267\u884C\u524D\u6301\u4E45\u5316 applying \u72B6\u6001\uFF0C\u91CD\u542F\u540E\u6309\u5185\u5BB9\u54C8\u5E0C\u6062\u590D\u53EF\u786E\u8BA4\u7ED3\u679C\uFF0C\u65E0\u6CD5\u786E\u8BA4\u7684\u4E8B\u52A1\u4FDD\u7559\u4E3A\u5931\u8D25\uFF0C\u7981\u6B62\u76F2\u76EE\u91CD\u653E\u3002\n- \u4FDD\u5B58 HTTP \u8BF7\u6C42\u6536\u636E\uFF0C\u5E76\u5728\u5BA1\u8BA1\u6301\u4E45\u5316\u5931\u8D25\u65F6\u8FD4\u56DE\u660E\u786E\u9519\u8BEF\u3002\n- \u9650\u5236\u5927\u6587\u4EF6\u5DEE\u5F02\u6E32\u67D3\u884C\u6570\u3001\u4FDD\u7559\u53D8\u66F4\u8BA1\u6570\uFF1B\u622A\u65AD\u63D0\u6848\u9010\u9879\u5BA1\u6838\uFF0C\u6279\u91CF\u64CD\u4F5C\u6838\u5BF9\u6700\u65B0\u9884\u89C8\uFF1B\u641C\u7D22\u4F7F\u7528\u6709\u754C\u5E76\u884C\u8BFB\u53D6\u3002\n\n### English\n\n- Unified access checks and made enabled rollback snapshots fail closed.\n- Fixed in-flight idempotency eviction, conflicting retries, and commit-time version checks.\n- Persisted approval checkpoints and request receipts; recover hash-verified writes and block uncertain replays after restart.\n- Bounded large diff rendering, improved batch review and accelerated text search with bounded parallel reads.\n\n## [2.0.0] - 2026-12-23\n\n### \u4E2D\u6587\n\n\u4ECE 1.6.5 \u5347\u7EA7\u540E\uFF0C\u770B\u677F\u9ED8\u8BA4\u6253\u5F00\u5BA1\u8BA1\u4E2D\u5FC3\u3002\u5DF2\u6709\u7248\u672C\u8BB0\u5F55\u7684\u65E7\u5E93\u9996\u6B21\u5347\u7EA7\u65F6\u4F1A\u8FDB\u5165\u81EA\u5B9A\u4E49\u6A21\u5F0F\uFF0C\u4FDD\u7559\u539F\u6709\u529F\u80FD\u5165\u53E3\u3002\u65B0\u5E93\u9ED8\u8BA4\u4F7F\u7528\u7CBE\u7B80\u6A21\u5F0F\u3002\u6700\u4F4E\u652F\u6301 Obsidian 1.8.7\u3002\n\n#### Agent \u5199\u5165\u4E0E\u5BA1\u6279\n\n- \u5BA1\u8BA1\u4E2D\u5FC3\u63D0\u4F9B\u5F85\u5BA1\u961F\u5217\u3001\u53D8\u66F4\u5386\u53F2\u548C\u7248\u672C\u6062\u590D\u3002\u53EF\u4ECE\u547D\u4EE4\u9762\u677F\u6253\u5F00\uFF0C\u6309\u8DEF\u5F84\u3001\u65E5\u671F\u3001Agent \u6216\u53D8\u66F4\u96C6\u68C0\u7D22\u3002\u70B9\u51FB\u300C\u4ECA\u65E5\u91C7\u7EB3\u300D\u53EA\u663E\u793A\u672C\u5730\u5F53\u5929\u7684\u91C7\u7EB3\u8BB0\u5F55\u3002\n- \u5F85\u5BA1\u961F\u5217\u652F\u6301\u5DE6\u53F3\u5BF9\u6BD4\u3001\u7EDF\u4E00\u5DEE\u5F02\u3001\u5B8C\u6574\u9884\u89C8\u3001\u65B9\u5411\u952E\u5207\u6362\u548C\u591A\u9009\u3002\u6279\u91CF\u91C7\u7EB3\u6216\u9A73\u56DE\u524D\u5217\u51FA\u6D89\u53CA\u7684\u6587\u4EF6\u3002\u9884\u89C8\u622A\u65AD\u3001\u5185\u5BB9\u8FC7\u671F\u3001\u8986\u76D6\u548C\u56DE\u6EDA\u7B49\u60C5\u51B5\u4F1A\u63D0\u793A\u98CE\u9669\u3002\n- \u540C\u4E00 Agent \u53EF\u7528 `changeSetId` \u5C06\u591A\u4E2A\u6587\u4EF6\u5F52\u5165\u4E00\u6B21\u4EFB\u52A1\u3002MCP \u548C HTTP \u8BF7\u6C42\u53EF\u9644\u52A0 `rationale`\uFF0C\u6587\u4EF6\u6865\u63D0\u6848\u4F7F\u7528 `note`\u3002\u53D8\u66F4\u96C6\u59CB\u7EC8\u8FDB\u5165\u5BA1\u6279\uFF0C\u6BCF\u6761\u8BF7\u6C42\u4ECD\u9700\u72EC\u7ACB\u7684\u5E42\u7B49\u952E\u3002\u6279\u91CF\u64CD\u4F5C\u6309\u6587\u4EF6\u6267\u884C\uFF0C\u53EF\u80FD\u90E8\u5206\u6210\u529F\u3002\n- \u652F\u6301\u6307\u5B9A\u5F3A\u5236\u5BA1\u6279\u76EE\u5F55\uFF0C\u4EE5\u53CA\u8981\u6C42\u8986\u76D6\u548C\u6062\u590D\u64CD\u4F5C\u5BA1\u6279\u3002\u786E\u8BA4\u6A21\u5F0F\u53EF\u4E3A\u6307\u5B9A\u76EE\u5F55\u4E2D\u7684 `write_note` \u65B0\u5EFA\u64CD\u4F5C\u914D\u7F6E\u4F8B\u5916\u3002\u5F3A\u5236\u5BA1\u6279\u4F18\u5148\uFF0C\u98CE\u9669\u6807\u7B7E\u4E0D\u4F1A\u6388\u4E88\u6743\u9650\u3002\n- \u53EF\u6BD4\u8F83\u5386\u53F2\u5FEB\u7167\u3001\u68C0\u67E5\u91C7\u7EB3\u540E\u7684\u4FEE\u6539\uFF0C\u5E76\u6309\u53D8\u66F4\u96C6\u6062\u590D\u5230\u9996\u6B21\u4FEE\u6539\u524D\u3002\u6062\u590D\u4F1A\u8DF3\u8FC7\u51B2\u7A81\u3001\u7F3A\u5C11\u5FEB\u7167\u6216\u6CA1\u6709\u65E7\u7248\u672C\u7684\u65B0\u5EFA\u6587\u4EF6\u3002\u56DE\u6EDA\u8BF7\u6C42\u6CBF\u7528\u539F\u5F85\u5BA1\u7F16\u53F7\uFF0C\u53EF\u901A\u8FC7 `get_pending_status` \u8DDF\u8E2A\u7ED3\u679C\u3002\n- \u4FDD\u62A4\u8303\u56F4\u4EC5\u5305\u62EC\u7ECF Sediment \u63A5\u53E3\u63D0\u4EA4\u7684\u64CD\u4F5C\u3002\u76F4\u63A5\u6539\u5199\u6587\u4EF6\u7684\u5176\u4ED6\u63D2\u4EF6\u3001\u7EC8\u7AEF\u548C\u540C\u6B65\u7A0B\u5E8F\u4E0D\u4F1A\u7ECF\u8FC7\u6B64\u5BA1\u6279\u6D41\u7A0B\u3002\n\n#### \u6A21\u5F0F\u4E0E\u5DE5\u4F5C\u7A7A\u95F4\n\n- \u7CBE\u7B80\u6A21\u5F0F\u4FDD\u7559\u5BA1\u8BA1\u3001\u63A5\u5165\u53CA\u57FA\u7840\u7B14\u8BB0\u5DE5\u5177\u3002\u589E\u5F3A\u6A21\u5F0F\u589E\u52A0\u901F\u8BB0\u3001\u65E5\u5FD7\u3001\u5F85\u529E\u3001Agent \u4EFB\u52A1\u3001\u5199\u4F5C\u7EDF\u8BA1\u3001\u77E5\u8BC6\u5730\u5C42\u548C\u8BED\u4E49\u68C0\u7D22\u3002\u81EA\u5B9A\u4E49\u6A21\u5F0F\u53EF\u5206\u522B\u63A7\u5236\u5341\u4E2A\u6A21\u5757\uFF0C\u5305\u62EC\u5E74\u5EA6\u753B\u50CF\u3001\u756A\u8304\u949F\u548C\u88C5\u9970\u3002\n- \u5207\u6362\u6A21\u5F0F\u540C\u6B65\u8C03\u6574\u5BFC\u822A\u3001\u547D\u4EE4\u3001\u8BBE\u7F6E\u548C\u672C\u5730 API\u3002\u5173\u95ED\u6A21\u5757\u4FDD\u7559\u5386\u53F2\u6570\u636E\u548C\u5F85\u5BA1\u8BF7\u6C42\u3002\u8BF7\u5237\u65B0 MCP \u5DE5\u5177\u5217\u8868\u6216\u91CD\u542F\u5BA2\u6237\u7AEF\u3002\u79BB\u7EBF\u65F6\u5BA2\u6237\u7AEF\u53EF\u80FD\u4ECD\u663E\u793A\u5B8C\u6574\u6E05\u5355\u3002\n- Agent \u7BA1\u7406\u663E\u793A\u672C\u5730 API \u72B6\u6001\u3001\u8C03\u7528\u7EDF\u8BA1\u548C\u5404\u5BA2\u6237\u7AEF\u6700\u8FD1\u8C03\u7528\u3002\u4ECA\u65E5\u9875\u5206\u680F\u5C55\u793A\u8BB0\u5F55\u3001\u5F85\u529E\u3001\u65E5\u5FD7\u4E0E Agent \u52A8\u6001\u3002\u542F\u7528\u88C5\u9970\u540E\uFF0C\u5404\u9875\u7B7E\u4FDD\u6301\u76F8\u540C\u7684\u6A2A\u5E45\u9AD8\u5EA6\u3002\n- \u4FA7\u680F\u5206\u4E3A\u901F\u8BB0\u3001\u5F85\u529E\u548C\u77E5\u8BC6\uFF0C\u5207\u6362\u9875\u7B7E\u4FDD\u7559\u672A\u63D0\u4EA4\u7684\u901F\u8BB0\u548C\u6807\u7B7E\u3002\u8BBE\u7F6E\u6309\u57FA\u7840\u3001Agent\u3001\u6570\u636E\u3001\u5916\u89C2\u548C\u9AD8\u7EA7\u8BBE\u7F6E\u5206\u7EC4\uFF0C\u5F39\u7A97\u7EDF\u4E00\u6807\u9898\u4E0E\u786E\u8BA4\u64CD\u4F5C\u3002\n\n#### \u77E5\u8BC6\u5BFC\u822A\u4E0E\u6570\u636E\u53EF\u9760\u6027\n\n- \u4FA7\u680F\u6309\u77E5\u8BC6\u76EE\u5F55\u9012\u5F52\u5206\u7EC4\uFF0C\u4E0D\u518D\u6DF7\u5165\u72EC\u7ACB\u5DE5\u4F5C\u65E5\u5FD7\u76EE\u5F55\u3002\u5148\u7EDF\u8BA1\u5168\u90E8\u5339\u914D\u7B14\u8BB0\uFF0C\u518D\u5206\u6279\u663E\u793A\uFF0C\u4FEE\u590D\u4EC5\u53D6\u6700\u8FD1 80 \u7BC7\u5BFC\u81F4\u65E7\u5206\u7C7B\u7F3A\u5931\u7684\u95EE\u9898\u3002\n- \u77E5\u8BC6\u5730\u5C42\u652F\u6301\u5206\u7C7B\u548C\u8DEF\u5F84\u7B5B\u9009\uFF0C\u6309\u4FEE\u6539\u65F6\u95F4\u6392\u5217\u3002\u6253\u5F00\u7B14\u8BB0\u540E\u4F1A\u5C1D\u8BD5\u5728\u6587\u4EF6\u5217\u8868\u4E2D\u5B9A\u4F4D\u539F\u6587\u4EF6\u3002\u672A\u542F\u7528\u6587\u4EF6\u5217\u8868\u65F6\u4ECD\u53EF\u6253\u5F00\u7B14\u8BB0\u3002\n- \u540C\u9875\u590D\u7528\u77E5\u8BC6\u5206\u7C7B\u4E0E\u6392\u5E8F\uFF0C\u6587\u4EF6\u3001\u5143\u6570\u636E\u6216\u76EE\u5F55\u53D8\u66F4\u540E\u5237\u65B0\u3002\u5173\u95ED\u7EDF\u8BA1\u3001\u756A\u8304\u949F\u6216\u8BED\u4E49\u589E\u5F3A\u540E\uFF0C\u76F8\u5E94\u7684\u7F16\u8F91\u8BA1\u6570\u3001\u8BA1\u65F6\u6216\u589E\u91CF\u7D22\u5F15\u968F\u4E4B\u505C\u6B62\u6216\u6682\u505C\u3002\n- \u4FEE\u590D\u91CD\u590D\u8FFD\u52A0\u3001\u901F\u8BB0\u5931\u8D25\u8BEF\u62A5\u548C\u5F85\u5BA1\u671F\u95F4\u76EE\u6807\u65E5\u671F\u53D8\u5316\u7684\u95EE\u9898\u3002Agent \u901F\u8BB0\u4FDD\u7559 `#todo` \u539F\u6587\uFF0C\u907F\u514D\u989D\u5916\u5199\u5165\u5176\u4ED6\u65E5\u8BB0\u3002\n- \u6708\u5EA6 JSONL \u5F52\u6863\u4E32\u884C\u5199\u5165\uFF0C\u4FDD\u5B58\u524D\u7B49\u5F85\u5F52\u6863\u5B8C\u6210\u3002\u8BFB\u53D6\u5931\u8D25\u65F6\u4FDD\u7559\u8BB0\u5F55\uFF0C\u907F\u514D\u8986\u76D6\u65E7\u5F52\u6863\u3002\u4FEE\u590D\u901F\u8BB0\u4E0E\u5FEB\u7167\u8FBE\u5230\u4FDD\u7559\u4E0A\u9650\u65F6\u53EF\u80FD\u6F0F\u5B58\u7684\u95EE\u9898\uFF0C\u5E76\u62D2\u7EDD\u96F6\u503C\u4FDD\u7559\u6761\u6570\u3002\n\n### English\n\nSediment 2.0 opens in the Audit Center. Vaults upgrading from 1.6.5 with a saved version start in Custom mode to preserve existing features. New vaults start in Simple mode. Requires Obsidian 1.8.7 or later.\n\n#### Agent writes and approvals\n\n- Open the review queue, change history and version recovery from the dashboard or command palette. Search by path, date, agent or change set. Approved Today uses the local calendar date.\n- Review changes side by side or as a unified diff. Use arrow keys to navigate, open a full preview or select multiple requests. Batch confirmations list the affected files. Risk indicators flag stale or truncated previews, overwrites and restores.\n- Group related writes from one agent with `changeSetId`. Supply `rationale` over MCP or HTTP, or `note` in a file bridge proposal. Change sets always require review. Use a separate idempotency key per request. Batch operations run per file and can partially succeed.\n- Require approval for selected folders, overwrites and restores. In confirmation mode, optionally allow `write_note` to create files in one designated folder. Mandatory review takes priority. Risk labels never grant permissions.\n- Compare snapshots, check for edits made after approval and restore a change set to the state before its first edit. Recovery skips conflicts, missing snapshots and newly created files with no earlier version. Track a restore with its original request ID via `get_pending_status`.\n- Review covers operations submitted through Sediment. Other plugins, shell commands and sync clients can write files directly outside this workflow.\n\n#### Profiles and workspace\n\n- Simple keeps auditing, connections and core note tools. Enhanced adds memos, logs, tasks, agent tasks, writing statistics, knowledge insights and semantic search. Custom lets you choose among ten modules, including yearly views, a focus timer and artwork.\n- Profile changes update navigation, commands, settings and local API access. Disabling a module preserves its history and pending requests. Refresh the MCP tool list or restart the client after switching. Offline discovery may still show the full catalog.\n- Agent Management shows local API status, usage totals and recent calls per client. Today groups notes and tasks alongside logs and agent activity. When artwork is enabled, the banner keeps the same height across tabs.\n- Switch between memos, tasks and knowledge without losing unsaved memo text or tags. Settings are grouped into Basics, Agent, Data, Appearance and Advanced. Dialogs share consistent titles and confirmation controls.\n\n#### Knowledge navigation and reliability\n\n- The sidebar follows nested knowledge folders and excludes the separate work-log folder. Counts cover all matching notes before pagination, so older categories no longer disappear beyond the first 80 notes.\n- Filter knowledge by category or path and browse by modification time. Opening a note also attempts to reveal it in File Explorer. Notes still open when File Explorer is disabled.\n- Reuse category totals and sorted results within a tab. File, metadata and folder changes invalidate the cache. Disabling statistics, focus or semantic search stops edit tracking, pauses the timer or stops incremental indexing respectively.\n- Fixed duplicate appends, incorrect memo success reports and date changes while requests awaited approval. Agent memos keep literal `#todo` text to avoid writing into another daily note.\n- Monthly JSONL archive writes run in sequence and finish before saving. Failed reads preserve records instead of overwriting existing archives. Fixed missed saves at memo and snapshot retention limits and rejected zero retention counts.\n\n## [1.6.5] - 2026-12-22\n\n### \u4FEE\u590D\n- README \u4E0E\u754C\u9762\u6587\u6848\u5BF9\u9F50\u771F\u5B9E\u884C\u4E3A\uFF1A\u9A73\u56DE\u6302\u8D77\u8BF7\u6C42\u4E0D\u843D\u76D8\u4F46\u4F1A\u8BB0\u5F55 `rejected` \u51B3\u5B9A\uFF1B\u4EC5\u4FEE\u6539\u5DF2\u6709\u7B14\u8BB0\u53EF\u56DE\u6EDA\uFF0C\u65B0\u5EFA\u5199\u5165\u6CA1\u6709\u65E7\u7248\u672C\u3001\u4EC5\u53EF\u5BA1\u67E5\u7ED3\u6848\n- \u300C\u5141\u8BB8\u5168\u91CF\u8986\u76D6\u300D\u4E0D\u518D\u968F\u5DE5\u4F5C\u6A21\u5F0F\u5207\u6362\u88AB\u6539\u5199\uFF1A\u9ED8\u8BA4\u5173\u95ED\uFF0C\u987B\u663E\u5F0F\u5F00\u542F\uFF1B\u5207\u6362\u6863\u4F4D\u53EA\u91CD\u7F6E\u8BFB\u53D6 / \u65B0\u5EFA / \u5C40\u90E8\u4FEE\u6539\u4E09\u4E2A\u5F00\u5173\n- \u5BFC\u51FA\u5F39\u7A97\u5F00\u542F\u5BA1\u8BA1\u5305\u65F6 CSV \u9009\u9879\u6807\u7B7E\u540C\u6B65\u663E\u793A\u300CCSV\uFF08\u4E8B\u4EF6\u6D41\uFF09\u300D\uFF0C\u683C\u5F0F\u8BF4\u660E\u4E0D\u518D\u81EA\u76F8\u77DB\u76FE\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u5934\u90E8\u7684\u5BA1\u6279\u51B3\u5B9A\u4E0A\u9650\u6539\u4E3A\u8BFB\u53D6\u5171\u4EAB\u5E38\u91CF `DECISIONS_CAP`\uFF0CREADME \u5DF2\u77E5\u9650\u5236\u8865\u5145\u5BA1\u6279\u51B3\u5B9A\u56FA\u5B9A\u4FDD\u7559 500 \u6761\n- \u79FB\u9664 `Platform.isMobile` \u6B7B\u5206\u652F\uFF0C\u4E0E `manifest.json` \u7684 `isDesktopOnly: true` \u4FDD\u6301\u4E00\u81F4\n\n### \u6539\u8FDB\n- \u8BBE\u7F6E\u9875\u65B0\u589E\u300C\u5916\u89C2\u4E0E\u5B9E\u9A8C\u300D\u5206\u533A\u5E76\u6536\u8FDB\u300C\u5168\u90E8\u8BBE\u7F6E\u300D\uFF1A\u753B\u98CE\u3001\u6D77\u62A5\u3001\u6708\u76F8\u3001\u901F\u8BB0\u6F2B\u6B65\u3001\u4E13\u6CE8\u91C7\u96C6\u3001\u5199\u4F5C\u76EE\u6807\u3001\u754C\u9762\u5BC6\u5EA6\u3001\u51CF\u5C11\u52A8\u6001\u6548\u679C\u4E0D\u518D\u6324\u5360\u7B80\u6D01\u6A21\u5F0F\u7684\u5BA1\u8BA1\u9996\u5C4F\uFF1B\u539F\u5148\u88AB\u6536\u8D77\u7684\u5DE5\u4F5C\u65E5\u5FD7\u76EE\u5F55\u3001\u77E5\u8BC6\u5E93\u5206\u7C7B\u3001\u7981\u8BBF\u6807\u7B7E\u4E0E\u5F52\u6863\u76EE\u5F55\u6062\u590D\u663E\u793A\n- \u672F\u8BED\u7EDF\u4E00\uFF1A\u5BA1\u6838\u9875\u5217\u8868\u5361\u4E3A\u300C\u5199\u5165\u5BA1\u67E5\u300D\uFF0C\u4E8B\u4EF6\u6D41\u5361\u4E3A\u300C\u53D8\u66F4\u65F6\u95F4\u7EBF\u300D\uFF1B`AGENTS.md`\u3001`examples/claude-code/SKILL.md` \u4E0E\u63D2\u4EF6\u5185\u5F15\u5BFC\u7EDF\u4E00\u6539\u7528\u300C\u5BA1\u6838\u300D\u9875\uFF0C\u5E76\u8865\u9F50 `list_notes` \u4E0E `get_pending_status` \u5FEB\u901F\u53C2\u8003\n- README \u660E\u786E\u914D\u5957\u89C6\u56FE\u662F\u5BA1\u8BA1\u5C42\u7684\u53EF\u9009\u6269\u5C55\uFF0C\u5B9E\u9A8C\u6027\u529F\u80FD\u9ED8\u8BA4\u5173\u95ED\u5E76\u6536\u5728\u300C\u5168\u90E8\u8BBE\u7F6E \u2192 \u5916\u89C2\u4E0E\u5B9E\u9A8C\u300D\u4E2D\n- \u6E05\u7406\u82F1\u6587\u8BCD\u5178\u4E2D\u5DF2\u5E9F\u5F03\u7684\u65E7\u672F\u8BED\u4E0E\u65E7\u5F15\u5BFC\u8BCD\u6761\uFF0C\u79FB\u9664 `Change log`\u3001`Agent Hub` \u7B49\u8FC7\u671F\u7FFB\u8BD1\u6B8B\u7559\n\n### \u6D4B\u8BD5\n- \u66F4\u65B0\u8BBE\u7F6E IA\u3001\u6743\u9650\u5F00\u5173\u6E05\u5355\u4E0E\u672F\u8BED\u65AD\u8A00\uFF0C\u8865\u5145\u5916\u89C2\u5206\u533A\u5F52\u5C5E\u4E0E\u65F6\u95F4\u7EBF\u4E0A\u9650\u5E38\u91CF\u6821\u9A8C\n\n### English\n\n#### Fixes\n- README and UI copy now match real behavior: rejecting a pending request writes nothing while still recording a `rejected` decision; only edits to existing notes can be rolled back \u2014 newly created notes have no prior version and can only be marked reviewed.\n- "Allow overwrite" is no longer rewritten when switching work modes: it stays off by default and must be enabled explicitly; switching modes only resets the read, create and patch switches.\n- The export modal\'s CSV option now shows "CSV (event stream)" when the audit bundle is enabled, and the format description no longer contradicts itself.\n- The change-timeline header now reads the shared `DECISIONS_CAP` constant; the README limitations note that approval decisions are capped at 500.\n- Removed dead `Platform.isMobile` branches to match `isDesktopOnly: true` in `manifest.json`.\n\n#### Improved\n- Settings gained an "Appearance & experiments" section kept under "All settings": art styles, poster, moon phase, memo wander, focus tracking, daily writing goal, layout density and reduced motion no longer crowd the audit-first Simple view; work-log folder, knowledge categories, denied tags and archive folder are visible again under Simple.\n- Terminology cleanup: the review list card is now "Write review" and the event-stream card is "Change timeline"; `AGENTS.md`, `examples/claude-code/SKILL.md` and the in-plugin guide now consistently point to the "Review" tab and list `list_notes` and `get_pending_status` in the quick reference.\n- README clarifies that supporting views are optional extensions to the audit layer, and experimental features are off by default under All settings \u2192 Appearance & experiments.\n- Removed obsolete terminology and onboarding entries (`Change log`, `Agent Hub`, and the old every-write-reversible promise) from the English dictionary.\n\n#### Tests\n- Updated settings IA, permission-toggle and terminology assertions; added checks for appearance-section ownership and the timeline decision-cap constant.\n\n## [1.6.4] - 2026-12-13\n\n### \u4FEE\u590D\n- \u4FEE\u590D\u4FDD\u7559\u4E0A\u9650\u4E0E\u5BA1\u8BA1\u5F52\u6863\u7684\u7ADE\u6001\uFF1A\u5728\u622A\u65AD data.json \u524D\u5148\u5F52\u6863\uFF0C\u5F52\u6863\u5931\u8D25\u81EA\u52A8\u6062\u590D\u8BB0\u5F55\uFF0C\u9632\u6B62\u5BA1\u8BA1\u94FE\u65AD\u88C2\n- \u4FEE\u590D\u5907\u4EFD\u540D\u79F0\u9A8C\u8BC1\u4E0D\u4E00\u81F4\uFF1A`listDataBackups()` \u6539\u7528\u7EDF\u4E00\u7684 `BACKUP_NAME` \u6B63\u5219\uFF0C\u800C\u975E\u5BBD\u677E\u7684 `startsWith("data-")` \u68C0\u67E5\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u60AC\u505C\u63D0\u793A\u663E\u793A\u5B8C\u6574\u8DEF\u5F84\uFF1A\u6B64\u524D `timelineCells()` \u7684\u60AC\u505C\u6587\u5B57\u8BEF\u7528\u6587\u4EF6\u540D\uFF0C\u73B0\u4E0E\u884C\u5185\u6587\u4EF6\u540D\u53E3\u5F84\u4E00\u81F4\u4F46\u4FDD\u7559\u5168\u8DEF\u5F84\u53EF\u67E5\n- \u4FEE\u590D CI \u6784\u5EFA\u5931\u8D25\uFF1A`archivePruned` \u6539\u4E3A\u8FD4\u56DE Promise \u4EE5\u4FBF\u8C03\u7528\u65B9\u5728\u5F52\u6863\u5931\u8D25\u65F6\u6062\u590D\u6570\u636E\u3001`logWarning` \u8865\u9F50\u5B9A\u4E49\u3001A4 \u6D4B\u8BD5\u6539\u7528\u9694\u79BB\u65AD\u8A00\u907F\u514D\u8DE8\u5B9E\u4F8B\u5F02\u6B65\u4FDD\u5B58\u6C61\u67D3\n\n### \u6587\u6863\n- \u5B8C\u5584\u8BBE\u7F6E\u8BF4\u660E\uFF1A\u660E\u786E retention \u4E0A\u9650\u4E0E `auditAutoArchive` \u7684\u5173\u7CFB\uFF0C\u5EFA\u8BAE\u59CB\u7EC8\u542F\u7528\u81EA\u52A8\u5F52\u6863\n\n## [1.6.3] - 2026-12-11\n\n### \u65B0\u589E\n- \u5BA1\u8BA1\u4FDD\u7559\u4E0A\u9650\u4EA7\u54C1\u5316\uFF1A\u8C03\u7528\u6D41\u6C34\u3001\u5FEB\u7167\u4E0E\u901F\u8BB0\u7684\u4FDD\u7559\u6761\u6570\u53EF\u5728\u8BBE\u7F6E\u4E2D\u8C03\u6574\uFF08\u9ED8\u8BA4 500 / 200 / 2000\uFF09\uFF1B\u88AB\u6E05\u7406\u7684\u8BB0\u5F55\u9ED8\u8BA4\u5148\u81EA\u52A8\u5F52\u6863\u5230\u5E93\u5185 `Sediment/archives/`\uFF08\u6309\u6708 JSONL\uFF0C\u8FFD\u52A0\u4E0D\u8986\u76D6\uFF09\uFF0C\u5BA1\u8BA1\u94FE\u4E0D\u518D\u56E0\u4FDD\u7559\u4E0A\u9650\u800C\u65AD\uFF1B\u5FEB\u7167\u5F52\u6863\u53EA\u8BB0\u7D22\u5F15\u5143\u6570\u636E\uFF0C\u4E0D\u542B\u7B14\u8BB0\u6B63\u6587\n- \u770B\u677F\u9ED8\u8BA4\u843D\u5728\u300C\u5BA1\u6838\u300D\u9875\u7B7E\uFF0C\u9875\u7B7E\u987A\u5E8F\u6539\u4E3A\u5BA1\u8BA1\u4F18\u5148\uFF08\u5BA1\u6838 \u2192 \u4ECA\u65E5 \u2192 \u77E5\u8BC6\u5730\u5C42\uFF09\uFF1B\u7A7A\u5E93\u5F15\u5BFC\uFF08\u542F\u7528 API \u2192 \u914D\u7F6E\u5BA2\u6237\u7AEF \u2192 \u5B89\u88C5\u89C4\u5219 \u2192 \u9996\u6B21\u5BA1\u6279\uFF09\u540C\u65F6\u663E\u793A\u5728\u5BA1\u6838\u9875\n\n### \u6539\u8FDB\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u884C\u5185\u7CBE\u7B80\u4E3A\u300C\u52A8\u4F5C \xB7 \u65F6\u95F4 \xB7 \u6587\u4EF6\u540D\u300D\uFF0C\u5168\u8DEF\u5F84\u3001Agent\u3001\u5DE5\u5177\u4E0E\u54C8\u5E0C\u79FB\u5165\u60AC\u505C\u63D0\u793A\uFF1B\u5199\u5165\u94FE\u7EC4\u5934\u540C\u6B65\u7CBE\u7B80\uFF0C\u957F\u8DEF\u5F84\u4E0D\u518D\u6491\u7206\u884C\u5BBD\uFF1B\u65F6\u95F4\u7EBF\u7684\u52A8\u4F5C\u8BCD\u4EE5\u7EAF\u51FD\u6570\u4E3A\u5355\u4E00\u4E8B\u5B9E\u6E90\n- \u65F6\u95F4\u7EBF\u5934\u90E8\u7684\u4FDD\u7559\u8BF4\u660E\u6539\u4E3A\u8BFB\u53D6\u771F\u5B9E\u8BBE\u7F6E\u503C\uFF0C\u4E0D\u518D\u786C\u7F16\u7801 500/200\n- \u300C\u5141\u8BB8\u5168\u91CF\u8986\u76D6\u300D\u9ED8\u8BA4\u503C\u6539\u4E3A\u5173\u95ED\uFF1A\u5168\u65B0\u5B89\u88C5\u7684 Agent \u4E0D\u80FD\u5168\u91CF\u8986\u76D6\u5DF2\u6709\u7B14\u8BB0\uFF0C\u987B\u6539\u7528 patch_note \u6216\u663E\u5F0F\u5F00\u542F\uFF08\u5207\u6362\u5DE5\u4F5C\u6A21\u5F0F\u4ECD\u4F1A\u6309\u6863\u4F4D\u8986\u5199\u8BE5\u5F00\u5173\uFF0C\u5207\u6362\u524D\u6709\u786E\u8BA4\u5F39\u7A97\u8BF4\u660E\uFF09\n- README \u622A\u56FE\u66F4\u65B0\u4E3A 2026-12-11 \u7684\u65B0\u754C\u9762\uFF08\u5BA1\u6838\u9875\u3001\u91C7\u7EB3\u524D diff \u5F39\u7A97\u3001\u4ECA\u65E5\u9875\uFF09\uFF0C\u66FF\u6362\u65E7\u622A\u56FE\uFF1B\u79FB\u9664\u65E7\u7684 today-connection-status \u56FE\u4E0E\u4EFB\u4F55\u542B\u6B7B\u6807\u7B7E\u7684\u56FE\u7247\n- \u300C\u6C89\u6DC0\u4FE1\u606F\u300D\u7684\u82F1\u6587\u6807\u7B7E\u7531 \u201CDeposition info\u201D \u6539\u4E3A \u201CProvenance\u201D\uFF0C\u907F\u514D\u4E0E deposition\uFF08\u6C89\u6DC0/\u6C89\u79EF\uFF09\u6DF7\u6DC6\n\n### English\n\n#### New\n- Audit retention is now configurable: tool-call, snapshot and memo caps are editable in settings (defaults 500 / 200 / 2000). Records pushed out are auto-archived into the vault under `Sediment/archives/` as monthly JSONL files (append-only) before removal, so the audit chain survives cleanup; snapshot archives store index metadata only.\n- The dashboard now opens on the Review tab and orders tabs audit-first (Review \u2192 Today \u2192 Knowledge Strata); the first-run onboarding (enable API \u2192 configure clients \u2192 install rules \u2192 first review) also appears on the Review tab.\n\n#### Improved\n- Timeline rows show only action, time and file name; full path, agent, tool and hash moved into hover tooltips, and write-chain group headers follow the same layout. The timeline header now reads real retention settings instead of hard-coded values.\n- "Allow overwrite" now defaults to off: fresh installs require patch_note for existing notes or an explicit opt-in (switching work modes still resets the toggles, with a confirmation dialog).\n- README screenshots refreshed to the 2026-12-11 UI (review tab, pre-approval diff modal, today view), replacing stale images; the old today/connection shot and any dead-label images were removed.\n- Renamed the Provenance label from "Deposition info" to "Provenance" to avoid the deposition/capture ambiguity.\n\n## [1.6.2] - 2026-12-09\n\n### \u4FEE\u590D\n- \u91C7\u7EB3\u5F85\u5BA1\u5199\u5165\u65F6\u628A\u91CD\u653E\u751F\u6210\u7684\u5FEB\u7167 id \u8BB0\u5165\u5BA1\u6279\u51B3\u5B9A\uFF0C\u65F6\u95F4\u7EBF\u53EF\u76F4\u63A5\u300C\u67E5\u770B\u5FEB\u7167\u300D\uFF1B\u672C\u6B21\u672A\u5EFA\u5FEB\u7167\u65F6\u4E0D\u6302\u5386\u53F2\u5FEB\u7167\n- \u53D1\u7248\u51C6\u5907\u6309\u811A\u672C\u81EA\u8EAB\u4F4D\u7F6E\u89E3\u6790\u4ED3\u5E93\u6839\uFF0C\u4ED3\u5E93\u5916\u8C03\u7528\u4E0D\u518D ENOENT\n- \u6E05\u7406\u4E24\u5904 lint \u8B66\u544A\uFF1A\u8BED\u4E49\u67E5\u8BE2\u671F\u95E8\u7981\u6539\u7528 instanceof TFile \u6536\u7A84\uFF0C\u8BA1\u65F6\u5668\u56DE\u9000\u4E0D\u518D\u4F9D\u8D56 globalThis\n- \u8BFB\u63A5\u53E3\u95E8\u7981\u7EDF\u4E00\u751F\u6548\uFF1A\u5173\u95ED\u300C\u5141\u8BB8\u8BFB\u53D6\u300D\u540E\u7EDF\u8BA1\u3001\u65F6\u95F4\u7EBF\u3001\u901F\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u3001\u5F85\u529E\u7B49\u8BFB\u63A5\u53E3\u4E00\u5F8B\u62D2\u7EDD\uFF0C\u5217\u8868\u7ED3\u679C\u4E0D\u518D\u5939\u5E26\u8D8A\u6743\u8DEF\u5F84\u7684\u6761\u76EE\uFF0C\u8D8A\u6743\u5355\u6761\u67E5\u8BE2\u8FD4\u56DE 403\n- MCP \u6865\u63A5\u628A\u63D2\u4EF6\u4FA7\u7684\u72B6\u6001\u7801\u4E0E\u4E1A\u52A1\u9519\u8BEF\u7801\u539F\u6837\u900F\u51FA\u7ED9 Agent\uFF0C\u4E0D\u518D\u53EA\u5269\u4E00\u53E5\u6587\u672C\n- \u8D85\u5927\u5F85\u5BA1\u5199\u5165\u7684\u9884\u89C8\u6309\u4E0A\u9650\u622A\u65AD\uFF1A\u5DEE\u5F02\u5F39\u7A97\u9876\u90E8\u660E\u793A\u672A\u9884\u89C8\u5230\u7684\u90E8\u5206\uFF0C\u91C7\u7EB3\u524D\u9700\u4E8C\u6B21\u786E\u8BA4\u624D\u843D\u76D8\u5B8C\u6574\u5185\u5BB9\uFF0C\u5BA1\u6279\u8BB0\u5F55\u6807\u8BB0\u9884\u89C8\u88AB\u622A\u65AD\n- \u5C40\u90E8\u4FEE\u6539\u4E0E\u5C5E\u6027\u66F4\u65B0\u4EE5\u843D\u76D8\u90A3\u4E00\u523B\u7684\u5F53\u524D\u5185\u5BB9\u4E3A\u57FA\u7EBF\u91CD\u7B97\uFF0C\u5E76\u53D1\u7F16\u8F91\u4E0D\u4F1A\u88AB\u65E7\u526F\u672C\u8986\u76D6\uFF0C\u56DE\u9000\u524D\u7684\u5FEB\u7167\u4E5F\u53D6\u5F53\u524D\u5185\u5BB9\n- \u5F85\u5BA1\u5199\u5165\u6302\u8D77\u65F6\u6309\u5E93\u5185\u5B9E\u9645\u72B6\u6001\u5224\u5B9A\u76EE\u6807\u662F\u5426\u5B58\u5728\uFF0C\u5DF2\u5B58\u5728\u7684\u7A7A\u6587\u4EF6\u4E0D\u518D\u88AB\u5F53\u6210\u300C\u5FC5\u987B\u4E0D\u5B58\u5728\u300D\u800C\u65E0\u6CD5\u91C7\u7EB3\n- \u6570\u636E\u6587\u4EF6\u635F\u574F\u65F6\u4E0D\u518D\u7528\u7A7A\u5E93\u8986\u76D6\uFF1A\u574F\u6587\u4EF6\u6539\u540D\u4FDD\u7559\u3001\u5199\u5165\u6682\u505C\u3001\u63D2\u4EF6\u7167\u5E38\u542F\u52A8\u5E76\u7ED9\u51FA\u300C\u91CD\u7F6E\u4E3A\u65B0\u5E93 / \u4ECE\u5907\u4EFD\u6062\u590D\u300D\u4E24\u4E2A\u51FA\u53E3\uFF1B\u6682\u505C\u671F\u95F4\u4E0D\u518D\u751F\u6210\u5907\u4EFD\uFF0C\u4E5F\u4E0D\u4F1A\u6E05\u6389\u78C1\u76D8\u4E0A\u53EF\u7528\u7684\u65E7\u5907\u4EFD\n- \u4ECE\u5907\u4EFD\u6062\u590D\u6570\u636E\u540E\u4E0D\u518D\u590D\u6D3B\u78C1\u76D8\u4E0A\u5DF2\u4E0D\u5B58\u5728\u7684\u5FEB\u7167\u4E0E\u65E9\u5DF2\u5904\u7406\u5B8C\u7684\u5F85\u5BA1\u5199\u5165\n- \u5BFC\u51FA\u4ECA\u65E5\u6218\u62A5\u4E0D\u518D\u53D7 Agent\u300C\u5141\u8BB8\u8BFB\u53D6\u300D\u5F00\u5173\u9650\u5236\n- \u70ED\u529B\u56FE\u5207\u6362\u6307\u6807\u4E0D\u518D\u6539\u5199\u8BBE\u7F6E\u91CC\u7684\u9ED8\u8BA4\u6307\u6807\n- \u901F\u8BB0\u6F2B\u6B65\u7684\u5173\u8054\u5EA6\u5206\u8BCD\u8986\u76D6\u6269\u5C55\u533A\u751F\u50FB\u5B57\uFF0C\u4E0E\u68C0\u7D22\u548C\u5B57\u6570\u7EDF\u8BA1\u540C\u53E3\u5F84\n- \u5386\u53F2\u91CD\u5EFA\u53EA\u8865\u9F50\u7A7A\u7684\u5206\u5E03\u5B57\u6BB5\u3001\u4E0D\u8986\u76D6\u5DF2\u6709\u8BA1\u6570\uFF0C\u5355\u6B21\u5199\u5165\u8BCD\u6570\u5C01\u9876\u4E0E\u5B9E\u65F6\u7EDF\u8BA1\u540C\u53E3\u5F84\n\n### \u65B0\u589E\n- \u65B0\u589E MCP \u5DE5\u5177 `get_pending_status`\uFF1AAgent \u53EF\u67E5\u81EA\u5DF1\u7684\u5F85\u5BA1\u5199\u5165\u73B0\u5728\u662F\u5F85\u5BA1\u3001\u5DF2\u91C7\u7EB3\u3001\u5DF2\u9A73\u56DE\u8FD8\u662F\u5DF2\u5931\u6548\uFF0C\u53EF\u6309 id \u67E5\u5355\u6761\u6216\u5217\u51FA\u6700\u8FD1\u6761\u76EE\n- \u5199\u5165\u63A5\u53E3\u652F\u6301\u5E42\u7B49\u952E\uFF0CAgent \u91CD\u8BD5\u6216\u91CD\u590D\u63D0\u4EA4\u540C\u4E00\u6761\u5199\u5165\u4E0D\u518D\u91CD\u590D\u843D\u76D8\uFF0C\u4E5F\u4E0D\u4F1A\u591A\u51FA\u4E00\u6761\u5F85\u5BA1\u5199\u5165\n- \u547D\u4EE4\u9762\u677F\u65B0\u589E\u300C\u590D\u5236\u5D4C\u5165\u4EE3\u7801\u300D\u5165\u53E3\uFF0C\u53EF\u76F4\u63A5\u590D\u5236\u70ED\u529B\u56FE\u4E0E\u4ECA\u65E5\u5FEB\u7167\u7684\u4EE3\u7801\u5757\n- \u8BBE\u7F6E\u9875\u65B0\u589E\u8BCA\u65AD\u65E5\u5FD7\u7684\u5F00\u5173\u4E0E\u67E5\u770B\u5165\u53E3\uFF0C\u4E0D\u518D\u53EA\u80FD\u4ECE\u547D\u4EE4\u9762\u677F\u6253\u5F00\n\n### \u6539\u8FDB\n- \u5DE5\u4F5C\u6A21\u5F0F\u300C\u8349\u7A3F\u300D\u6539\u540D\u4E3A\u300C\u4EC5\u65B0\u5EFA\u300D\uFF0C\u6743\u9650\u4E0E\u843D\u76D8\u884C\u4E3A\u4E0D\u53D8\uFF0C\u5404\u6863\u8BF4\u660E\u5199\u6E05\u80FD\u5426\u4FEE\u6539\u5DF2\u6709\u7B14\u8BB0\u3001\u662F\u5426\u76F4\u63A5\u843D\u76D8\n- \u5207\u6362\u5DE5\u4F5C\u6A21\u5F0F\u65F6\u7684\u786E\u8BA4\u6587\u6848\u6309\u5B9E\u9645\u4F1A\u88AB\u91CD\u7F6E\u7684\u6743\u9650\u5F00\u5173\u751F\u6210\uFF0C\u5E76\u8BF4\u660E\u8BE5\u6863\u7684\u771F\u5B9E\u884C\u4E3A\n- \u901F\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u3001\u5F85\u529E\u52FE\u9009/\u59D4\u6D3E/\u8BA4\u9886/\u5B8C\u6210\u4E0E\u9057\u7559\u5F85\u529E\u5FEB\u7167\u8FD9\u7C7B\u6761\u76EE\u5F0F\u5199\u5165\uFF0C\u843D\u76D8\u524D\u4E5F\u4F1A\u5B58\u5FEB\u7167\uFF0C\u73B0\u5728\u90FD\u80FD\u56DE\u9000\n- \u8DE8\u96F6\u70B9\u91C7\u7EB3\u5F85\u5BA1\u5199\u5165\u4ECD\u5199\u56DE\u6302\u8D77\u5F53\u5929\u7684\u65E5\u8BB0\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\uFF0C\u5E76\u6CBF\u7528\u6302\u8D77\u65F6\u7B97\u597D\u7684\u6587\u4EF6\u540D\n- \u91C7\u7EB3\u5F85\u5BA1\u5199\u5165\u540E\u7684\u63D0\u793A\u91CC\u76F4\u63A5\u7ED9\u51FA\u300C\u56DE\u9000\u300D\u5165\u53E3\uFF0C\u672C\u6B21\u6CA1\u5EFA\u5FEB\u7167\u6216\u5FEB\u7167\u5DF2\u88AB\u6E05\u7406\u65F6\u6539\u4E3A\u8BF4\u660E\u65E0\u6CD5\u76F4\u63A5\u56DE\u9000\n- \u53D8\u66F4\u5386\u53F2\u6309\u8BE5\u6B21\u53D8\u66F4\u81EA\u5DF1\u7684\u5FEB\u7167\u56DE\u9000\uFF1B\u5173\u95ED\u300C\u4FEE\u6539\u524D\u5B58\u5FEB\u7167\u300D\u65F6\u4E0D\u518D\u663E\u793A\u6CE8\u5B9A\u5931\u8D25\u7684\u56DE\u9000\u5165\u53E3\n- \u8FDE\u7EED\u5929\u6570\u5728\u770B\u677F\u3001\u6218\u62A5\u5BFC\u51FA\u4E0E Agent \u8BFB\u5230\u7684\u4ECA\u65E5\u72B6\u6001\u91CC\u53E3\u5F84\u4E00\u81F4\uFF0C\u590F\u4EE4\u65F6\u56DE\u62E8\u65E5\u4E0D\u518D\u628A\u540C\u4E00\u5929\u91CD\u590D\u8BA1\u5165\n- \u4E13\u6CE8\u91C7\u96C6\u5F00\u5173\u6210\u4E3A\u552F\u4E00\u603B\u95F8\uFF0C\u5173\u95ED\u540E\u7ACB\u5373\u505C\u6389\u8FDB\u884C\u4E2D\u7684\u4E13\u6CE8\u4E14\u4E0D\u8BB0\u8D26\uFF0C\u91CD\u542F\u4E5F\u4E0D\u4F1A\u628A\u65E7\u4F1A\u8BDD\u8865\u8BB0\u56DE\u6765\n- \u8BED\u4E49\u7D22\u5F15\u7684\u589E\u91CF\u66F4\u65B0\u6539\u4E3A\u6392\u961F\u4E32\u884C\uFF0C\u7B14\u8BB0\u8FDE\u7EED\u6539\u52A8\u65F6\u68C0\u7D22\u7ED3\u679C\u4E0D\u518D\u56E0\u8BCD\u9891\u88AB\u91CD\u590D\u7D2F\u52A0\u800C\u504F\u79BB\n- \u770B\u677F\u5F15\u5BFC\u4E0E\u8BBE\u7F6E\u9875\u5F15\u5BFC\u62C6\u6210\u4E24\u4E2A\u72EC\u7ACB\u5F00\u5173\uFF0C\u5173\u6389\u4E00\u5F20\u4E0D\u518D\u8FDE\u5E26\u53E6\u4E00\u5F20\n- \u753B\u98CE\u547D\u4EE4\u6539\u4E3A\u76F4\u9009\u83DC\u5355\uFF0C\u4E0E\u770B\u677F\u9875\u811A\u4E00\u81F4\uFF0C\u4E0D\u518D\u5FAA\u73AF\u5207\u6362\n- \u65E5\u660E\u7EC6\u8DDF\u968F\u70ED\u529B\u56FE\u6240\u9009\u6307\u6807\uFF0C\u9009\u4E2D\u300C\u4E13\u6CE8\u5206\u949F\u300D\u8FD9\u7C7B\u6307\u6807\u65F6\u4E5F\u80FD\u8BFB\u5230\u5F53\u5929\u6570\u503C\n- \u6D1E\u5BDF\u5361\u7247\u7684\u300C\u6295\u5165\u65F6\u95F4\u300D\u6539\u4E3A\u300C\u6D3B\u8DC3\u4E0E\u4E13\u6CE8\u5408\u8BA1\u300D\uFF0C\u5E76\u8BF4\u660E\u540C\u4E00\u6BB5\u4E13\u6CE8\u53EF\u80FD\u4E24\u8FB9\u90FD\u8BA1\u5165\u3001\u4E0D\u662F\u51C0\u65F6\u957F\n- \u300C\u5355\u6B21\u5199\u5165\u8BCD\u6570\u4E0A\u9650\u300D\u7684\u8BF4\u660E\u5199\u6E05\u53EA\u5F71\u54CD\u4E4B\u540E\u7684\u5199\u5165\uFF0C\u5386\u53F2\u8BB0\u5F55\u4E0D\u4F1A\u91CD\u7B97\n- \u5F85\u5BA1\u4E0E\u53D8\u66F4\u72B6\u6001\u6761\u7684\u7A7A\u72B6\u6001\u6309\u5F53\u524D\u5DE5\u4F5C\u6A21\u5F0F\u8BF4\u660E\u539F\u56E0\uFF0C\u81EA\u52A8\u6267\u884C\u4E0E\u53EA\u8BFB\u6863\u4E0D\u518D\u663E\u793A\u300C\u7B49\u5F85\u4F60\u7684\u5BA1\u67E5\u300D\n\n### \u53D8\u66F4\n- \u672F\u8BED\u7EDF\u4E00\uFF1A\u53D8\u66F4\u65F6\u95F4\u7EBF\u6539\u79F0\u300C\u53D8\u66F4\u8BB0\u5F55\u300D\uFF0C\u82F1\u6587\u754C\u9762\u7684\u91C7\u7EB3\u4E0E\u56DE\u9000\u7EDF\u4E00\u4E3A Approve \u4E0E Revert\n\n### \u6D4B\u8BD5\n- \u65B0\u589E\u5F85\u5BA1\u5355\u6761\u3001\u540C\u6E90\u6279\u91CF\u4E0E\u65F6\u95F4\u7EBF\u53EA\u8BFB\u9884\u89C8\u7684\u622A\u65AD\u6807\u6CE8\u65AD\u8A00\uFF0C\u6D4B\u8BD5\u6869\u8BB0\u5F55\u5DF2\u6784\u9020\u7684\u5F39\u7A97\u4EE5\u4FBF\u6838\u5BF9\u8C03\u7528\u70B9\u4F20\u53C2\n\n### \u5DE5\u7A0B\n- \u5220\u9664\u65E0\u8C03\u7528\u7684 `pendingPreviewAfter`\uFF0Cappend \u6A21\u5F0F\u7684\u6700\u7EC8\u6587\u672C\u4ECD\u7531\u5199\u5165\u5C42\u8FD8\u539F\n\n## [1.6.1] - 2026-12-08\n\n### \u4FEE\u590D\n- \u7A7A\u5185\u5BB9\u7B14\u8BB0\u7684\u56DE\u9000\u526F\u672C\u6309\u5FEB\u7167\u7D22\u5F15\u6807\u8BB0\u53EF\u518D\u6062\u590D\uFF0C\u6062\u590D\u4E0D\u518D\u4E0D\u53EF\u9006\uFF1B\u672A\u767B\u8BB0\u7684\u7A7A\u6587\u4EF6\u4ECD\u6309\u635F\u574F\u4E2D\u6B62\uFF0C\u4E0D\u4F1A\u6E05\u7A7A\u6B63\u6587\n- \u4EFB\u52A1\u7ED3\u679C\u5F15\u7528\u652F\u6301\u975E .md \u8DEF\u5F84\uFF08\u5982 .json \u62A5\u544A\uFF09\uFF0C\u4E0D\u518D\u56E0\u5F3A\u5236 .md \u6269\u5C55\u540D\u5BFC\u81F4\u4EFB\u52A1\u5361\u5728 in-progress\uFF1B\u8D8A\u754C\u4E0E\u7CFB\u7EDF\u76EE\u5F55\u4ECD\u88AB\u62D2\u7EDD\n- \u77E5\u8BC6\u6C89\u6DC0\u7684 folder \u663E\u5F0F\u62D2\u7EDD\u7EDD\u5BF9\u8DEF\u5F84\u4E0E\u76D8\u7B26\uFF0C\u4E0D\u518D\u88AB normalizeFolder \u9759\u9ED8\u6539\u5199\u6210\u5E93\u5185\u76EE\u5F55\n- \u53D1\u7248\u51C6\u5907\u7F3A\u5C11 [Unreleased] \u65F6\u660E\u786E\u5931\u8D25\u5E76\u63D0\u793A\u5148\u8BB0\u5F55\u53D8\u66F4\uFF0C\u4E0D\u518D\u81EA\u52A8\u63D2\u5165\u7A7A\u6BB5\u540E\u88AB verify-release \u4EE5\u7A7A Release Notes \u62E6\u4E0B\n- \u672F\u8BED\u7EDF\u4E00\uFF1A\u5F85\u5BA1\u961F\u5217\u7EDF\u4E00\u4E3A\u300C\u5F85\u5BA1\u5199\u5165\u300D\uFF1B\u5DF2\u843D\u76D8\u4FEE\u6539\u6539\u4E3A\u300C\u4FDD\u7559\u5F53\u524D\u7248\u672C / \u56DE\u9000\u5230\u5199\u5165\u524D\u300D\uFF1B\u7B14\u8BB0\u5FEB\u7167\u7528\u300C\u56DE\u9000\u300D\uFF0Cdata.json \u5386\u53F2\u526F\u672C\u7528\u300C\u5907\u4EFD / \u6062\u590D\u300D\n- \u8BFB\u53D6/\u5199\u5165\u63A5\u53E3\u7684\u9519\u8BEF\u8BED\u4E49\u5BF9\u9F50 HTTP\uFF1A\u7B14\u8BB0\u4E0D\u5B58\u5728\u8FD4\u56DE 404\u3001\u7981\u8BBF\u6807\u7B7E 403\u3001create \u547D\u4E2D\u5DF2\u5B58\u5728 409\uFF0C\u4E0D\u518D\u7EDF\u4E00 500\n- \u8BCA\u65AD\u300C\u590D\u5236\u65E5\u5FD7\u300D\u53EA\u5BFC\u51FA\u5F53\u524D\u5C55\u793A\u7684\u6761\u76EE\u5E76\u6807\u6CE8\u603B\u6570\uFF0C\u672A\u5C55\u793A\u8BB0\u5F55\u4E0D\u518D\u88AB\u9759\u9ED8\u5E26\u8D70\n- \u7B80\u6D01\u6A21\u5F0F\u6536\u8D77\u7684\u9AD8\u7EA7\u8BBE\u7F6E\u9879\u6539\u7528\u7A33\u5B9A\u7684 data-setting-key \u6807\u8BB0\uFF0C\u5207\u6362\u8BED\u8A00\u6216\u6539\u6587\u6848\u540E\u4ECD\u7136\u751F\u6548\n- \u5DE5\u4F5C\u6A21\u5F0F\u4E0E\u6743\u9650\u5F00\u5173\u53D6\u4EA4\u96C6\uFF1A\u672A\u77E5\u6216\u624B\u6539\u7684\u5DE5\u4F5C\u6A21\u5F0F\u5373\u4F7F\u5199\u5165\u5F00\u5173\u4E3A\u5F00\u4E5F\u53EA\u8BFB\u6267\u884C\uFF1B\u52A0\u8F7D\u65F6\u975E\u6CD5\u6863\u4F4D\u56DE\u843D\u53EA\u8BFB\n- \u56DE\u6EDA\u7A7A\u7B14\u8BB0\u7684\u5F85\u5BA1\u9879\u4E0D\u518D\u88AB\u8BEF\u5224\u4E3A\u300C\u76EE\u6807\u5E94\u4E0D\u5B58\u5728\u300D\u800C\u65E0\u6CD5\u91C7\u7EB3\n- `writeDecisions` \u7ED3\u6784\u635F\u574F\u73B0\u5728\u4F1A\u88AB\u8BC6\u522B\uFF0C\u5199\u5165\u6682\u505C\u5E76\u4FDD\u7559\u6062\u590D\u526F\u672C\n- \u8BED\u4E49\u68C0\u7D22\u5728\u6536\u7D27\u7981\u6B62\u6807\u7B7E\u540E\u7ACB\u5373\u6392\u9664\u76F8\u5173\u7B14\u8BB0\uFF1B\u4FEE\u6539\u6807\u7B7E\u8BBE\u7F6E\u65F6\u91CD\u5EFA\u7D22\u5F15\n- Agent \u5199\u5165\u672A\u6536\u5230\u6587\u4EF6\u53D8\u66F4\u4E8B\u4EF6\u65F6\uFF0C\u7A97\u53E3\u7ED3\u7B97\u4E0D\u518D\u628A Agent \u7684\u5185\u5BB9\u8BA1\u6210\u4EBA\u7684\u5199\u4F5C\n- \u7B80\u6D01\u6A21\u5F0F\u9996\u5C4F\u6062\u590D\u663E\u793A\u57FA\u7840\u4E0E\u5907\u4EFD\u5206\u533A\uFF0C\u4E0E\u5F15\u5BFC\u6587\u6848\u4E00\u81F4\uFF1B\u641C\u7D22\u65F6\u4E34\u65F6\u5C55\u5F00\u5168\u90E8\u5206\u533A\u3001\u9690\u85CF\u96F6\u547D\u4E2D\u5206\u533A\u5E76\u63D0\u793A\u65E0\u7ED3\u679C\n- Diff \u4EC5\u5728\u8D85\u5927\u5DEE\u5F02\u964D\u7EA7\u65F6\u63D0\u793A\u300C\u6309\u6574\u6BB5\u53D8\u66F4\u5C55\u793A\u300D\uFF0C\u666E\u901A\u7701\u7565\u672A\u53D8\u66F4\u884C\u4E0D\u518D\u8BEF\u62A5\n- \u5907\u4EFD\u5FEB\u7167\u65F6\u95F4\u5BF9\u635F\u574F\u7684 mtime \u5BB9\u9519\uFF0C\u4E0D\u518D\u629B RangeError\n- \u901F\u8BB0\u9875\u7B7E\u8865\u9F50 tablist/tabpanel\u3001\u65B9\u5411\u952E\u4E0E\u7126\u70B9\u56DE\u5F52\uFF1B\u65F6\u95F4\u7EBF\u5C55\u5F00\u72B6\u6001\u8DE8\u91CD\u7ED8\u4FDD\u7559\n- \u5378\u8F7D\u5411\u5BFC\u7A7A\u72B6\u6001\u6539\u7528\u6B63\u786E\u6837\u5F0F\u7C7B\uFF1B\u590D\u5236\u914D\u7F6E JSON \u751F\u6210\u5931\u8D25\u65F6\u7ED9\u51FA\u63D0\u793A\n- \u5FEB\u7167\u6062\u590D\u5BF9\u7A7A/\u635F\u574F\u5185\u5BB9\u9ED8\u8BA4\u4E2D\u6B62\uFF0C\u7B14\u8BB0\u7EDD\u4E0D\u88AB\u6E05\u7A7A\uFF1B\u521B\u5EFA\u65F6\u767B\u8BB0\u4E3A\u7A7A\u5185\u5BB9\u7684\u5FEB\u7167\uFF08\u5982\u7A7A\u7B14\u8BB0\u7684\u56DE\u9000\u526F\u672C\uFF09\u53EF\u6B63\u5E38\u6062\u590D\uFF1B\u56DE\u9000\u526F\u672C\u521B\u5EFA\u5931\u8D25\u65F6\u4E2D\u6B62\u6062\u590D\uFF0C\u5F53\u524D\u6570\u636E\u4FDD\u6301\u4E0D\u53D8\n- \u786E\u8BA4\u6863\u4E0B\u7684\u5FEB\u7167\u64A4\u9500\u6062\u590D\u54C8\u5E0C\u590D\u9A8C\uFF0C\u91C7\u7EB3\u524D\u7528\u6237\u7F16\u8F91\u4E86\u76EE\u6807\u7B14\u8BB0\u4E5F\u80FD\u88AB\u68C0\u6D4B\uFF0C\u4E0D\u4F1A\u88AB\u65E7\u5FEB\u7167\u8986\u76D6\n- MCP \u8DEF\u5F84\u5B88\u536B\u6309\u540E\u7AEF\u540C\u53E3\u5F84\u5F52\u4E00\u5316\u540E\u518D\u6821\u9A8C\uFF0C\u5408\u6CD5\u7684\u524D\u5BFC\u659C\u6760\u8DEF\u5F84\u4E0D\u518D\u88AB\u8BEF\u6740\uFF1Bget_change_timeline \u7684 path \u8FC7\u6EE4\u4E32\u653E\u884C\n- \u5BA1\u6279\u5F39\u7A97\u5728\u6E32\u67D3\u5C42\u88C1\u526A\u516C\u5171\u524D\u540E\u7F00\uFF0C\u8D85\u957F\u6587\u4EF6\u53EA\u5C55\u793A\u53D8\u66F4\u70B9\u524D\u540E\u5404 40 \u884C\uFF0C\u907F\u514D\u9010\u884C\u521B\u5EFA DOM \u51BB\u7ED3\n- \u6240\u6709\u76EE\u5F55\u8F93\u5165\u7EDF\u4E00\u8D70 validateFolderInput\uFF0C\u62D2\u7EDD\u7EDD\u5BF9\u8DEF\u5F84\u3001\u53CD\u659C\u6760\u3001`.`/`..` \u4E0E\u5C3E\u90E8\u70B9\n- \u4E00\u952E\u914D\u7F6E\u4FDD\u5B58\u5931\u8D25\u65F6\u4E0D\u518D\u8BEF\u62A5\u300C\u5DF2\u81EA\u52A8\u542F\u7528\u672C\u5730 API\u300D\uFF0C\u5E76\u628A\u5185\u5B58\u5F00\u5173\u56DE\u9000\n- `list("today")`/`list("overdue")` \u4E0E `listGrouped` \u540C\u53E3\u5F84\u6392\u9664\u65E0\u65E5\u671F\u7B14\u8BB0\uFF0C\u4E0D\u518D\u4EA7\u751F\u5047\u903E\u671F\n- CJK \u5B57\u6570\u6539\u7528 Unicode \u811A\u672C\u5C5E\u6027\u8986\u76D6\u5168\u90E8\u6269\u5C55\u533A\uFF1B\u589E\u91CF\u7D22\u5F15\u8BFB\u5931\u8D25\u56DE\u9000\u6587\u6863\u6570\uFF1BCSV \u8F6C\u4E49\u8986\u76D6\u524D\u5BFC\u7A7A\u767D\n- \u7248\u672C\u540C\u6B65\u3001MCP \u5192\u70DF\u3001\u6253\u5305\u811A\u672C\u6539\u4E3A\u76F8\u5BF9\u811A\u672C\u81EA\u8EAB\u89E3\u6790\uFF0C\u4ED3\u5E93\u5916\u8C03\u7528\u4E5F\u53EF\u6B63\u5E38\u5DE5\u4F5C\uFF1B\u6253\u5305\u5148\u6821\u9A8C\u518D\u6E05\u7406\n- \u4E25\u683C\u7AEF\u53E3\u89E3\u6790\uFF08\u62D2\u7EDD 0x/1e \u7B49\u5199\u6CD5\uFF09\uFF1B\u679A\u4E3E\u53C2\u6570\u663E\u5F0F\u4F20 null \u62A5\u9519\uFF0C\u9690\u5F0F\u5FC5\u586B\u4E32\u62D2\u7EDD\u7A7A\u4E32\n- MCP \u6865\u63A5\u5BF9\u58F0\u660E\u4E2D\u7684\u679A\u4E3E\u4E0E\u9690\u5F0F\u5FC5\u586B\u53C2\u6570\u505A\u8FD0\u884C\u65F6\u6821\u9A8C\uFF08search_notes.mode\u3001write_note.action\u3001patch_note.mode/operation\u3001manage_tasks\u3001manage_changes\uFF09\uFF0C\u975E\u6CD5\u503C\u660E\u786E\u62A5\u9519\uFF0C\u4E0D\u518D\u9759\u9ED8\u56DE\u9000\n- MCP \u6865\u63A5\u62E6\u622A path/folder/snapshotId \u7B49\u53C2\u6570\u4E2D\u7684 `..`\u3001\u7EDD\u5BF9\u8DEF\u5F84\u3001\u76D8\u7B26\u4E0E NUL\uFF1Bget_workspace_state \u5355\u6BB5\u5931\u8D25\u53EA\u6807\u8BB0\u8BE5\u6BB5\uFF0C\u5176\u4F59\u72B6\u6001\u7167\u5E38\u8FD4\u56DE\n- \u5FEB\u7167\u6062\u590D\u6309\u5B9E\u9645\u8BFB\u53D6\u7ED3\u679C\u5224\u5B9A\uFF0C\u5FEB\u7167\u7F3A\u5931\u6216\u8BFB\u53D6\u5931\u8D25\u4E00\u5F8B\u4E2D\u6B62\uFF0C\u7EDD\u4E0D\u6E05\u7A7A\u7B14\u8BB0\uFF1B\u6062\u590D\u526F\u672C\u521B\u5EFA\u5931\u8D25\u65F6\u4E2D\u6B62\u6062\u590D\u5E76\u4FDD\u7559\u5F53\u524D\u6570\u636E\uFF0C\u4E0D\u518D\u5728\u6CA1\u6709\u56DE\u9000\u4FDD\u9669\u65F6\u8986\u76D6\n- \u6062\u590D\u64CD\u4F5C\u5FC5\u987B\u5199\u5165\u5BA1\u6279\u51B3\u7B56\uFF0C\u4E0D\u518D\u56E0\u53EF\u9009\u8C03\u7528\u800C\u9759\u9ED8\u7F3A\u5931\u5BA1\u8BA1\u8BB0\u5F55\n- \u91C7\u7EB3\u5199\u5165\u540E\u540C\u6B65\u540C\u6E90\u5F85\u5BA1\u9879\u5931\u8D25\u65F6\u8BB0\u5F55\u8BCA\u65AD\uFF0C\u4E0D\u518D\u4E2D\u65AD\u5BA1\u6279\u51B3\u5B9A\u4E0E\u8C03\u7528\u7ED3\u6848\n- \u8BED\u4E49\u7D22\u5F15\u8DF3\u8FC7\u5355\u7BC7\u8BFB\u53D6\u5931\u8D25\u7684\u7B14\u8BB0\u5E76\u8BB0\u5F55\u8BCA\u65AD\uFF0CIDF \u53EA\u6309\u6210\u529F\u7D22\u5F15\u7684\u7B14\u8BB0\u8BA1\u7B97\n- \u4E00\u952E\u914D\u7F6E\u652F\u6301\u5BA2\u6237\u7AEF\u914D\u7F6E\u6587\u4EF6\u5C1A\u4E0D\u5B58\u5728\u7684\u60C5\u51B5\uFF1B\u56DE\u8BFB\u5185\u5BB9\u65E0\u6CD5\u89E3\u6790\u65F6\u7ED9\u51FA\u660E\u786E\u9519\u8BEF\n- \u77E5\u8BC6\u5206\u7C7B\u6309\u76F8\u5BF9\u77E5\u8BC6\u76EE\u5F55\u7684\u9996\u5C42\u5B50\u76EE\u5F55\u7EDF\u8BA1\uFF1B\u4EFB\u52A1\u903E\u671F\u4E0E\u5199\u4F5C\u70ED\u5EA6\u53EA\u8BA4\u6587\u4EF6\u540D\u4E2D\u7684\u65E5\u671F\uFF0C\u65E5\u671F\u76EE\u5F55\u4E0D\u518D\u9020\u6210\u8BEF\u5224\n- \u5F85\u529E\u5199\u5165\u3001\u8349\u7A3F\u5408\u5E76\u540E\u79FB\u5165\u56DE\u6536\u7AD9\u3001\u590D\u76D8\u6E32\u67D3\u3001\u4EFB\u52A1\u52A0\u8F7D\u3001\u6218\u62A5\u5BFC\u51FA\u5931\u8D25\u5747\u7ED9\u51FA\u53EF\u89C1\u63D0\u793A\uFF0C\u4E0D\u518D\u9759\u9ED8\u5931\u8D25\u6216\u505C\u5728\u52A0\u8F7D\u4E2D\n- \u8BBE\u7F6E\u9875\u76EE\u5F55\u8F93\u5165\u7EDF\u4E00\u6821\u9A8C\uFF08\u62D2\u7EDD\u7EDD\u5BF9\u8DEF\u5F84\u3001\u53CD\u659C\u6760\u3001`.`/`..` \u6BB5\u4E0E\u63A7\u5236\u5B57\u7B26\uFF09\uFF0C\u975E\u6CD5\u7AEF\u53E3\u5728\u5931\u7126\u65F6\u6062\u590D\u4E3A\u5F53\u524D\u503C\n- \u8D21\u732E\u5206\u8BA1\u7B97\u5FC5\u987B\u663E\u5F0F\u4F20\u5165\u8BBE\u7F6E\uFF1BCJK \u5B57\u6570\u7EDF\u8BA1\u8986\u76D6\u6269\u5C55\u533A\u4E0E\u517C\u5BB9\u533A\uFF1BDiff \u589E\u52A0\u5355\u8FB9\u884C\u6570\u4E0A\u9650\uFF0C\u907F\u514D\u8D85\u957F\u6587\u4EF6\u51BB\u7ED3\u5BA1\u6279\u5F39\u7A97\n- \u5BFC\u51FA\u76D0\u6539\u7528 CSPRNG\uFF0C\u4E14\u4E0D\u518D\u968F\u5BA1\u8BA1\u5305\u5BFC\u51FA\uFF1BAgent \u7528\u91CF\u6DD8\u6C70\u6309\u952E\u540D\u5220\u9664\uFF0C\u4E0D\u518D\u8BEF\u5220\u6700\u65B0\u952E\n- MCP \u5192\u70DF\u65B0\u589E\u975E\u6CD5\u679A\u4E3E\u3001\u9690\u5F0F\u5FC5\u586B\u4E0E\u8DEF\u5F84\u7A7F\u8D8A\u65AD\u8A00\n- \u5F85\u5BA1\u5199\u5165\u91C7\u7EB3\u540E\uFF0C\u5BA1\u6279\u51B3\u5B9A\u7684 afterHash \u53D6\u5B9E\u9645\u843D\u76D8\u5185\u5BB9\uFF0C\u9884\u89C8\u622A\u65AD\u4E0D\u518D\u6C61\u67D3\u5BA1\u8BA1\u8BB0\u5F55\n- frontmatter \u66F4\u65B0\u8DF3\u8FC7 undefined \u5B57\u6BB5\uFF0C\u4E0D\u518D\u5199\u51FA `key: undefined` \u7684\u975E\u6CD5\u5C5E\u6027\n- \u8BA4\u9886/\u5B8C\u6210\u901F\u8BB0\u65F6\uFF0C\u901F\u8BB0\u4E0D\u5B58\u5728\u8FD4\u56DE 404\u3001\u975E\u4EFB\u52A1\u901F\u8BB0\u8FD4\u56DE 400\uFF0C\u4E0D\u518D\u4EE5 500 \u8FD4\u56DE\n- \u8BED\u4E49\u7D22\u5F15\u7684\u5411\u91CF\u5316\u9636\u6BB5\u5355\u7BC7\u8BFB\u53D6\u5931\u8D25\u53EA\u8DF3\u8FC7\u8BE5\u6587\u4EF6\uFF0C\u5176\u4F59\u7B14\u8BB0\u4ECD\u8D70 embedding \u7ED3\u679C\n- \u4E00\u952E\u914D\u7F6E\u79FB\u9664 YAML \u6761\u76EE\u9650\u5B9A\u5728 mcp_servers \u6BB5\u5185\uFF0C\u5176\u4ED6\u6BB5\u540C\u540D\u952E\u4E0D\u518D\u8BEF\u5220\uFF1B\u670D\u52A1\u5668 id \u6309\u5B57\u9762\u91CF\u5339\u914D\n- \u5BA2\u6237\u7AEF\u914D\u7F6E\u5907\u4EFD\u8131\u654F\u8986\u76D6\u672A\u52A0\u5F15\u53F7\u7684 `SEDIMENT_TOKEN = value` \u5199\u6CD5\n- \u914D\u7F6E\u5199\u5165\u6309\u4E0B\u6807\u7F29\u8FDB\u5224\u5B9A mcp_servers \u6BB5\u7ED3\u675F\uFF0C\u5D4C\u5957\u7ED3\u6784\u4E0B\u4E0D\u518D\u628A\u5144\u5F1F\u952E\u5E76\u5165\u6216\u541E\u6389\n- \u8BCA\u65AD\u65E5\u5FD7\u901A\u9053\u81EA\u8EAB\u629B\u9519\u4E0D\u518D\u5192\u6CE1\uFF0C\u539F\u59CB\u9519\u8BEF\u7167\u5E38\u5904\u7406\n- \u4E00\u952E\u5B89\u88C5/\u66F4\u65B0 AGENTS.md \u5931\u8D25\u7ED9\u51FA\u63D0\u793A\uFF1B\u5E93\u6839\u540C\u540D\u8DEF\u5F84\u662F\u6587\u4EF6\u5939\u65F6\u7ED9\u51FA\u660E\u786E\u9519\u8BEF\n- frontmatter \u66F4\u65B0\u4EE5 ApiError \u8FD4\u56DE 404/409\uFF0C\u670D\u52A1\u7AEF\u80FD\u6620\u5C04\u4E3A\u6B63\u786E\u72B6\u6001\u7801\n- \u7B14\u8BB0\u8BFB\u53D6\u5931\u8D25\u4E0D\u518D\u628A\u5B57\u6570\u57FA\u7EBF\u6E05\u96F6\uFF0C\u6062\u590D\u540E\u53EA\u7EDF\u8BA1\u771F\u5B9E\u65B0\u589E\n- \u751F\u6210\u5468\u590D\u76D8\u5931\u8D25\u7ED9\u51FA\u63D0\u793A\uFF1B\u5378\u8F7D\u65F6\u505C\u670D\u52A1\u5931\u8D25\u4ECD\u4F1A\u4FDD\u5B58\u6570\u636E\n- \u5378\u8F7D\u5BA2\u6237\u7AEF\u65F6\u7F3A\u5C11\u8DEF\u5F84\u5206\u9694\u7B26\u4E0D\u518D\u8BEF\u5220\u7236\u76EE\u5F55\n- \u5DE5\u4F5C\u6A21\u5F0F\u672A\u77E5\u503C\u65F6\u6309\u6700\u5C0F\u6743\u9650\u5904\u7406\uFF0C\u4E0D\u518D\u9ED8\u8BA4\u5F00\u653E\u5199\u5165\n- \u76EE\u5F55\u5F52\u4E00\u5316\u7EDF\u4E00\u53CD\u659C\u6760\u5E76\u89E3\u6790 `.`/`..` \u6BB5\uFF0C\u8BBE\u7F6E\u503C\u65E0\u6CD5\u8D8A\u51FA\u5E93\u6839\uFF1BaddKnowledge \u4ECD\u663E\u5F0F\u62D2\u7EDD\u8D8A\u754C\u5199\u6CD5\n- \u5B8C\u6210 Agent \u4EFB\u52A1\u65F6\u6821\u9A8C\u5E76\u5F52\u4E00\u5316 resultPath\uFF0C\u8D8A\u754C\u8DEF\u5F84\u4E0E\u7CFB\u7EDF\u76EE\u5F55\u88AB\u62D2\n- \u5BA2\u6237\u7AEF\u914D\u7F6E\u4E0D\u662F\u5408\u6CD5 JSON \u65F6\u7ED9\u51FA\u53EF\u64CD\u4F5C\u7684\u4FEE\u590D\u63D0\u793A\uFF0C\u4E0D\u518D\u629B\u88F8\u89E3\u6790\u9519\u8BEF\n\n### \u5DE5\u7A0B\n- \u7248\u672C\u540C\u6B65\u53EA\u66FF\u6362 package-lock \u6839\u5305\u7248\u672C\uFF0C\u4E0D\u518D\u6309\u7F29\u8FDB\u8BEF\u6539\u4F9D\u8D56\u7248\u672C\uFF1B\u540C\u6B65\u811A\u672C\u8DEF\u5F84\u6539\u4E3A\u76F8\u5BF9\u811A\u672C\u81EA\u8EAB\u89E3\u6790\n- \u5355\u6D4B\u675F\u52A0\u8F7D\u5931\u8D25\u7ED9\u51FA\u660E\u786E\u8BCA\u65AD\u5E76\u8FD8\u539F\u6A21\u5757\u52A0\u8F7D\u5668\uFF1B\u6253\u5305\u811A\u672C\u7F3A\u5C11 main.js \u65F6\u63D0\u793A\u5148\u6784\u5EFA\uFF1Bbenchmark \u542F\u7528 `--expose-gc`\n- CI \u4E0E\u53D1\u5E03\u5DE5\u4F5C\u6D41\u589E\u52A0\u5E76\u53D1\u63A7\u5236\u4E0E\u4F5C\u4E1A\u8D85\u65F6\uFF0C\u53D1\u5E03 tag \u7ECF\u73AF\u5883\u53D8\u91CF\u4F20\u9012\u800C\u4E0D\u662F\u76F4\u63A5\u62FC\u5165\u547D\u4EE4\n\n### English\n\n#### Fixes\n- The MCP bridge now validates declared enums and implicit required arguments at runtime (search_notes.mode, write_note.action, patch_note.mode/operation, manage_tasks, manage_changes) and reports invalid values instead of silently falling back.\n- The MCP bridge rejects `..`, absolute paths, drive letters, and NUL bytes in path-like arguments; a failing get_workspace_state section is marked individually while other sections still return.\n- Snapshot restore now aborts when the snapshot is missing or unreadable, never clearing the note; restore also aborts if the recovery copy cannot be written, leaving current data untouched.\n- Restores always record an approval decision instead of silently skipping the audit entry.\n- A failed post-accept sync of related pending writes is logged as a diagnostic without interrupting the decision record or call settlement.\n- The semantic index skips unreadable notes with a diagnostic and computes IDF only from successfully indexed notes.\n- One-click setup now works when the client config file does not exist yet; an unparsable read-back produces a clear error.\n- Knowledge categories are derived from the first subfolder below the knowledge folder; task overdue and writing-heat detection only use the filename date.\n- Todo writes, trashing a merged draft, review rendering, task loading, and report export all surface visible errors instead of failing silently or hanging on "loading".\n- Folder inputs in settings share one validator (absolute paths, backslashes, `.`/`..` segments, and control characters are rejected); an invalid port is restored to the current value on blur.\n- Contribution scoring now requires explicit settings; CJK counting covers extension blocks; diff gains a per-side line cap to avoid freezing the approval dialog.\n- Export salts use a CSPRNG and are no longer shipped inside audit bundles; agent-usage pruning removes the evicted key by name.\n- The MCP smoke test adds assertions for invalid enums, implicit required arguments, and path traversal.\n- Approval decisions now hash the actually landed content, so a truncated preview no longer pollutes the audit record.\n- Frontmatter updates skip `undefined` fields instead of writing an invalid `key: undefined` property.\n- Claiming or completing a missing memo returns 404, and a non-task memo returns 400, instead of 500.\n- A per-file read failure during embedding build skips only that file; the remaining notes still use embedding results.\n- Removing a YAML entry during one-click setup is scoped to the `mcp_servers` section, and server ids are matched literally.\n- Config backup redaction also covers the unquoted `SEDIMENT_TOKEN = value` form.\n- Config writes detect the end of the `mcp_servers` block by indentation, so nested structures no longer swallow sibling keys.\n- A failure inside the diagnostic sink no longer masks the error the caller was handling.\n- Installing or updating AGENTS.md surfaces failures; a folder at that path produces a clear error.\n- Frontmatter updates raise ApiError with 404/409 so the server maps them to the right status codes.\n- A failed note read no longer resets the word-count baseline; later edits count only real additions.\n- Weekly review generation failures are surfaced; a shutdown that fails to stop the server still saves data.\n- Uninstalling the client no longer removes a parent directory when the path has no separator.\n- An unknown work mode falls back to least privilege instead of granting write access.\n- Folder normalization unifies backslashes and resolves `.`/`..` segments so settings cannot escape the vault root; addKnowledge still rejects out-of-bounds inputs explicitly.\n- Completing an agent task validates and normalizes resultPath, rejecting traversal paths and system folders.\n- A client config that is not valid JSON produces an actionable fix hint instead of a raw parse error.\n\n#### Engineering\n- Version sync only rewrites the root package version in package-lock instead of matching by indentation; sync scripts resolve paths relative to themselves.\n- Unit-bundle load failures produce a clear diagnostic and restore the module loader; packaging hints to build first when main.js is missing; benchmark enables `--expose-gc`.\n- CI and release workflows gain concurrency control and job timeouts; the release tag is passed through an environment variable.\n\n## [1.6.0] - 2026-12-04\n\n### \u4FEE\u590D\n- \u5BA1\u8BA1\u4E0E\u56DE\u6EDA\u53EF\u4FE1\uFF1A\u5FEB\u7167\u6309\u7CBE\u786E\u8DEF\u5F84\u5173\u8054\uFF0C\u6062\u590D\u524D\u5148\u4FDD\u5B58\u5F53\u524D\u5185\u5BB9\u5E76\u5199\u5165\u5BA1\u6279\u51B3\u7B56\uFF0C\u6062\u590D\u52A8\u4F5C\u672C\u8EAB\u53EF\u518D\u64A4\u9500\uFF0C\u907F\u514D\u628A\u53E6\u4E00\u7BC7\u7B14\u8BB0\u7684\u5185\u5BB9\u5199\u8FDB\u76EE\u6807\u6587\u4EF6\n- \u5F85\u5BA1\u5199\u5165\u961F\u5217\u6EE1\u65F6\u8FD4\u56DE\u660E\u786E\u7684\u961F\u5217\u5DF2\u6EE1\u9519\u8BEF\uFF0C\u4E0D\u518D\u9759\u9ED8\u4E22\u5F03\u6700\u65E7\u8BB0\u5F55\u3001\u7559\u4E0B\u65E0\u6CD5\u5904\u7406\u7684\u6302\u8D77\u8C03\u7528\n- \u5BA1\u6279\u5F39\u7A97\u53EA\u8BA1\u7B97\u4E00\u6B21\u5DEE\u5F02\u5E76\u5148\u88C1\u526A\u516C\u5171\u524D\u540E\u7F00\uFF0C\u8D85\u5927\u6587\u4EF6\u964D\u7EA7\u4E3A\u6309\u5757\u5C55\u793A\uFF0C\u5927\u7B14\u8BB0\u4E0D\u518D\u5361\u6B7B\n- \u5BA1\u6279\u5F39\u7A97\u4E0E\u51B3\u7B56\u8BB0\u5F55\u8865\u9F50\u54C8\u5E0C\u3001Agent\u3001\u5DE5\u5177\u3001\u65F6\u95F4\u4E0E\u5FEB\u7167\u4FE1\u606F\uFF1B\u5FEB\u7167\u88AB\u4FDD\u7559\u7B56\u7565\u6E05\u7406\u65F6\u7ED9\u51FA\u53EF\u8BFB\u63D0\u793A\n- \u7A7A\u6587\u4EF6\u4E0D\u518D\u88AB\u8BEF\u5224\u4E3A\u65B0\u5EFA\u5BFC\u81F4\u5BA1\u6279\u5FC5\u7136\u5931\u8D25\uFF1B\u6761\u76EE\u5F0F\u5199\u5165\u51BB\u7ED3\u771F\u5B9E\u9884\u89C8\u5185\u5BB9\uFF0C\u4E0D\u518D\u5C55\u793A\u672A\u53C2\u4E0E\u6821\u9A8C\u7684\u54C8\u5E0C\n- \u52A0\u8F7D\u65F6\u88AB\u4E22\u5F03\u7684\u574F\u5BA1\u8BA1\u8BB0\u5F55\u6309\u96C6\u5408\u6C47\u603B\u5199\u8BCA\u65AD\uFF0C\u4E0D\u518D\u9759\u9ED8\u6D88\u5931\n- \u6062\u590D data \u5907\u4EFD\u671F\u95F4\u6682\u505C\u4FDD\u5B58\uFF0C\u907F\u514D\u65E7\u6570\u636E\u8986\u76D6\u521A\u6062\u590D\u7684\u7ED3\u679C\n- \u65F6\u95F4\u7EBF\u6BCF\u6B21\u5BA1\u6279\u53EA\u8BB0\u4E00\u6761\u51B3\u5B9A\u5E76\u7ED1\u5B9A\u672C\u6B21\u5FEB\u7167\uFF0C\u4E0D\u518D\u91CD\u590D\u8BA1\u6570\u6216\u9519\u914D\n- \u5BFC\u51FA\u652F\u6301 workLog \u663E\u5F0F\u5F00\u5173\u3001\u8DEF\u5F84\u54C8\u5E0C\u52A0\u76D0\uFF0C\u5E76\u5BF9 CSV \u56DE\u8F66\u4E0E\u516C\u5F0F\u524D\u7F00\u505A\u8F6C\u4E49\n- \u5173\u95ED\u300C\u5141\u8BB8\u8BFB\u53D6\u300D\u540E\uFF0C\u641C\u7D22\u3001\u5217\u8868\u3001\u6D3B\u52A8\u4E0A\u4E0B\u6587\u7EDF\u4E00\u62D2\u7EDD\uFF1B\u5173\u95ED\u300C\u5141\u8BB8\u65B0\u5EFA\u300D\u540E\uFF0C\u5BF9\u4E0D\u5B58\u5728\u8DEF\u5F84\u7684\u8FFD\u52A0\u4E0E\u8986\u76D6\u9700\u8981\u65B0\u5EFA\u6743\u9650\n- \u76EE\u5F55\u9ED1\u540D\u5355\u62D2\u7EDD\u5C3E\u968F\u70B9/\u7A7A\u683C\u53CA\u63A7\u5236\u4E0E\u53CC\u5411\u5B57\u7B26\uFF1B\u66F4\u65B0 AGENTS.md \u6539\u7528\u65F6\u95F4\u6233\u5907\u4EFD\uFF0C\u5907\u4EFD\u5931\u8D25\u4E0D\u518D\u63D0\u793A\u6210\u529F\n- \u4EE4\u724C\u91CD\u751F\u6210\u589E\u52A0\u786E\u8BA4\uFF0C\u7981\u6B62\u4FDD\u5B58\u7A7A\u4EE4\u724C\uFF0C\u975E\u6CD5\u7AEF\u53E3\u5C31\u5730\u62A5\u9519\uFF1B\u5BA2\u6237\u7AEF\u5378\u8F7D\u589E\u52A0\u786E\u8BA4\uFF0C\u590D\u5236\u914D\u7F6E\u6309\u5BA2\u6237\u7AEF\u751F\u6210\n- Agent \u53EF\u63A7\u5B57\u6BB5\u589E\u52A0\u957F\u5EA6\u9884\u7B97\uFF1B\u53D1\u5E03\u5DE5\u4F5C\u6D41\u56FA\u5B9A action SHA\u3001\u6309\u4F5C\u4E1A\u6700\u5C0F\u6388\u6743\uFF0C\u5E76\u5728\u53D1\u5E03\u524D\u590D\u7528 lint\u3001\u7C7B\u578B\u68C0\u67E5\u3001\u6D4B\u8BD5\u4E0E\u6821\u9A8C\n- \u53D1\u5E03\u6821\u9A8C\u8981\u6C42 changelog \u7AE0\u8282\u81F3\u5C11\u4E00\u6761\u5185\u5BB9\uFF0C\u5E76\u628A MCP \u6865\u63A5\u7EB3\u5165 dist \u5B57\u8282\u6BD4\u5BF9\uFF1BESLint \u8986\u76D6 scripts\u3001tests \u4E0E mcp-server\n- \u5BA1\u6279\u3001\u6062\u590D\u3001\u901F\u8BB0\u7B49\u5F02\u6B65\u64CD\u4F5C\u6210\u529F\u540E\u624D\u5173\u95ED\u5F39\u7A97\uFF0C\u5931\u8D25\u7ED9\u51FA\u63D0\u793A\uFF1B\u5207\u6362\u7B14\u8BB0\u4E0D\u518D\u541E\u6389\u6B63\u5728\u7F16\u8F91\u7684\u901F\u8BB0\n- \u4ECA\u65E5\u5361\u7684\u5F85\u5BA1\u3001\u91C7\u7EB3\u3001\u9A73\u56DE\u4F7F\u7528\u5404\u81EA\u8BA1\u6570\uFF1BDiff \u53CC\u680F\u6539\u4E3A\u9010\u884C\u5BF9\u9F50\uFF0C\u5E76\u8865\u9F50\u6765\u6E90\u4FE1\u606F\u4E0E\u53EF\u8BBF\u95EE\u72B6\u6001\n- \u4E0A\u624B\u5F15\u5BFC\u5728\u5C1A\u65E0 Agent \u8C03\u7528\u65F6\u663E\u793A\uFF1B\u5065\u5EB7\u68C0\u67E5\u5FBD\u7AE0\u8865\u9F50\u80CC\u666F\u4E0E\u590D\u9009\u6846\u6807\u7B7E\n- \u91CD\u5EFA\u5386\u53F2\u4E0D\u518D\u628A\u53EA\u6709 Agent \u5199\u5165\u7684\u65E5\u5B50\u4F2A\u9020\u6210\u4EBA\u5DE5\u5199\u4F5C\uFF1BAI \u5199\u5165\u6309\u771F\u5B9E\u589E\u91CF\u7EDF\u8BA1\n- `reviewedChanges` \u6539\u7528\u6BCF\u6B21\u8C03\u7528\u7684 `reviewKey`\uFF0C\u540C\u6BEB\u79D2\u540C\u8DEF\u5F84\u7684\u8C03\u7528\u4E0D\u518D\u5171\u7528\u7ED3\u6848\u72B6\u6001\uFF0C\u65E7\u6570\u636E\u52A0\u8F7D\u65F6\u81EA\u52A8\u8865\u5199\n- \u8DE8\u5348\u591C\u52FE\u9009\u65E5\u8BB0\u5F85\u529E\u8BA1\u5165\u65E5\u8BB0\u6240\u5C5E\u65E5\u671F\uFF1B\u901F\u8BB0\u5148\u5199\u65E5\u8BB0\u6210\u529F\u518D\u5165\u5E93\uFF1B\u6279\u91CF\u9A73\u56DE\u5206\u522B\u7EDF\u8BA1\u6210\u529F\u4E0E\u5931\u8D25\n- streak \u6539\u7528\u6D3B\u8DC3\u5929\u5224\u5B9A\uFF1B\u65E5\u671F\u683C\u5F0F\u5316\u652F\u6301\u4E0D\u8865\u96F6 `M/D`\uFF1B\u8BBF\u95EE\u63A7\u5236\u8DEF\u5F84\u7EDF\u4E00\u5927\u5C0F\u5199\uFF1B\u8BCA\u65AD\u6309\u5206\u7C7B\u4FDD\u5E95\u4FDD\u7559\n\n### \u65B0\u589E\u4E0E\u6539\u8FDB\n- \u5BA1\u6838\u9875\u7B7E\u4E0E\u961F\u5217\u7EDF\u4E00\u547D\u540D\uFF08\u5BA1\u6838 / \u6C89\u6DC0\u8349\u7A3F / \u5F85\u5BA1\u6279\u5199\u5165 / \u53D8\u66F4\u8BB0\u5F55\uFF09\uFF0C\u672F\u8BED\u8868\u4E0E AGENTS.md \u540C\u6B65\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u652F\u6301\u6309\u5199\u5165\u94FE\u5206\u7EC4\u3001\u6309\u65E5\u671F\u5206\u7EC4\u4E0E\u65F6\u95F4\u8303\u56F4\u7B5B\u9009\uFF0C\u53EF\u5C55\u5F00\u5DEE\u5F02\u4E0E\u5FEB\u7167\u5BF9\u6BD4\n- \u8BBE\u7F6E\u9875\u65B0\u589E\u641C\u7D22\uFF1B\u7B80\u5355/\u5168\u90E8\u5207\u6362\u53EA\u5207\u6362\u6837\u5F0F\uFF0C\u4E0D\u518D\u6574\u9875\u91CD\u5EFA\uFF0C\u6EDA\u52A8\u4F4D\u7F6E\u4FDD\u7559\n- \u6709\u5F85\u5BA1\u5199\u5165\u65F6\u770B\u677F\u76F4\u8FBE\u5BA1\u6838\u9875\uFF1B\u9875\u7B7E\u8865\u5145 roving tabindex \u4E0E aria \u5C5E\u6027\n- \u901F\u8BB0\u7B5B\u9009\u8F93\u5165\u9632\u6296\uFF1B\u626B\u63CF\u7F13\u5B58\u7CBE\u786E\u5931\u6548\uFF1B\u65F6\u95F4\u7EBF\u4E00\u6B21\u6784\u5EFA\u4E8B\u4EF6\u96C6\u5E76\u6309\u8DEF\u5F84\u7D22\u5F15\u5FEB\u7167\uFF1B\u4EFB\u52A1\u626B\u63CF\u5E76\u53D1\u4E0A\u9650\n\n### \u6D4B\u8BD5\n- \u65B0\u589E\u65F6\u95F4\u7EBF\u5206\u7EC4\u4E0E\u65F6\u95F4\u8303\u56F4\u3001\u65E5\u671F\u89E3\u6790\u3001\u8DE8\u5348\u591C\u4EFB\u52A1\u3001\u5BA1\u67E5\u952E\u8FC1\u79FB\u7B49\u5355\u6D4B\n- \u786E\u8BA4\u6A21\u5F0F\u6D4B\u8BD5\u6539\u7528\u771F\u5B9E Store\uFF1BModal stub \u8865\u9F50 `containerEl`\uFF1BMCP smoke \u589E\u52A0\u771F\u5B9E `tools/call`\n- verify-release \u6821\u9A8C MCP \u6865\u63A5\u6E90\u7801\u9010\u5B57\u8282\u4E00\u81F4\n\n### English\n\n#### Fixes\n- Trustworthy audit and rollback: snapshots are matched by exact path, the current content is saved before a restore, every restore is recorded as an approval decision, and the restore itself can be undone\u2014no more writing another note\'s content into the target file.\n- When the pending-write queue is full, return an explicit queue-full error instead of silently dropping the oldest entry and leaving an unhandleable held call.\n- The approval dialog computes the diff once, trims common prefixes/suffixes first, and falls back to block-level rendering for very large files, so reviewing large notes no longer hangs.\n- The approval dialog and decision records now show hash, agent, tool, time, and snapshot; missing snapshots due to retention produce a readable notice.\n- Empty existing files are no longer mistaken for new files (which made approval always fail); entry-based writes freeze real preview content and stop showing a hash that was never verified.\n- Malformed audit records dropped at load are summarized into one diagnostic instead of silently disappearing.\n- Saving is paused while a data backup is being restored, so stale in-memory data cannot overwrite the restored result.\n- Each approval produces exactly one timeline decision bound to its own snapshot, with no duplicates or mismatches.\n- Exports support an explicit work-log switch, salted path hashes, and CSV escaping for carriage returns and formula prefixes.\n- Disabling "allow read" now blocks search, listing, and active-context too; disabling "allow create" requires create permission for appends/overwrites of non-existent paths.\n- The folder denylist rejects trailing dots/spaces and control/bidi characters; updating AGENTS.md uses timestamped backups and no longer reports success when the backup fails.\n- Token regeneration asks for confirmation, empty tokens are rejected, and invalid ports are reported inline; client uninstall asks for confirmation and copied config matches the selected client.\n- Agent-controlled fields now have length budgets; the release workflow pins action SHAs, uses least-privilege jobs, and reuses lint, typecheck, tests, and verification before publishing.\n- Release verification requires a non-empty changelog section and byte-compares the MCP bridge in dist; ESLint now covers scripts, tests, and mcp-server.\n- Approval, restore, and quick-memo dialogs close only after success and report failures; switching notes no longer discards a memo being edited.\n- The today card shows separate pending/approved/rejected counts; the diff view aligns rows line by line and includes source info and accessible states.\n- The onboarding guide appears when no agent calls exist yet; health-check badges have backgrounds and checkbox labels.\n- Rebuilding history no longer fabricates human writing for agent-only days; AI writing is counted by real increments.\n- `reviewedChanges` now uses a per-call `reviewKey`; calls with the same millisecond and path no longer share one review state, and legacy data is backfilled on load.\n- Checking off a task in a past daily note credits that note\'s date; memos are saved to the daily note before being stored; batch rejection reports success and failure counts separately.\n- Streaks use the active-day rule; date formats support unpadded `M/D`; access-control paths compare case-insensitively; diagnostics keep a per-category floor.\n\n#### Added and improved\n- Unified naming for the review tab and queues (Review / Drafts / Pending writes / Change log), with the glossary and AGENTS.md synced.\n- The change timeline groups by write chain and date, supports time-range filtering, and expands diffs and snapshot comparisons.\n- Settings search; the simple/all switch only toggles styles instead of rebuilding the page, preserving scroll position.\n- The dashboard opens the review tab when pending writes exist; tabs gained roving tabindex and ARIA attributes.\n- Debounced memo filtering, precise scan-cache invalidation, a single timeline event build with path-indexed snapshots, and a concurrency cap for task scanning.\n\n#### Tests\n- Added tests for timeline grouping and time ranges, date parsing, cross-midnight tasks, and review-key migration.\n- Confirm-mode tests now use the real Store; the Modal stub provides `containerEl`; MCP smoke performs a real `tools/call`.\n- verify-release checks that the MCP bridge source matches byte for byte.\n\n## [1.5.4] - 2026-12-04\n\n### \u91CD\u6784\n- \u6309\u300C\u7EAF\u51FD\u6570\u4F18\u5148\u300D\u62C6\u5206\u4E94\u4E2A\u8D85\u957F\u6587\u4EF6\uFF0C\u539F\u6709\u5BFC\u5165\u8DEF\u5F84\u4E0E\u516C\u5171\u5BFC\u51FA\u4FDD\u6301\u517C\u5BB9\uFF1A\n  - `i18n.ts` \u7684\u82F1\u6587\u8BCD\u5178\u79FB\u5165 `i18n/dict-en.ts`\uFF0C`t()` / `tf()` \u5B9E\u73B0\u4E0D\u53D8\n  - `store.ts` \u7684\u6570\u636E\u6821\u9A8C\u4E0E\u6E05\u6D17\u79FB\u5165 `data/store-sanitize.ts`\n  - `insights.ts` \u62C6\u51FA\u56FE\u8868\u3001\u6458\u8981\u3001\u5E74\u5EA6\u753B\u50CF\u4E09\u4E2A\u5B50\u6A21\u5757\n  - `agent.ts` \u62C6\u51FA\u516C\u5171\u6587\u6848\u3001\u5F85\u5BA1\u5199\u5165\u3001\u8349\u7A3F\u4E0E\u65F6\u95F4\u7EBF\u56DB\u4E2A\u5B50\u6A21\u5757\n  - `settings-tab.ts` \u62C6\u51FA\u7EAF\u51FD\u6570\u3001\u5206\u533A\u4E0A\u4E0B\u6587\u4E0E\u516D\u4E2A\u5206\u533A\u6A21\u5757\uFF0C\u8BBE\u7F6E\u9879\u4E0E\u6E32\u67D3\u987A\u5E8F\u4E0D\u53D8\n- \u8BBE\u7F6E\u9875\u7EDF\u4E00\u8D70\u7EAF\u51FD\u6570\uFF1A\u5DE5\u4F5C\u6A21\u5F0F\u5207\u6362\u91CD\u7F6E\u6743\u9650\u3001\u65E5\u671F\u683C\u5F0F\u3001\u5907\u4EFD\u4EFD\u6570\u4E0E\u7AEF\u53E3\u6821\u9A8C\u4E0D\u518D\u5404\u5199\u4E00\u4EFD\u5206\u53C9\u903B\u8F91\n- \u5F85\u5BA1\u5199\u5165\u7684\u5931\u6548\u9879\u4E0E\u540C\u6E90\u5B50\u884C\u5408\u5E76\u4E3A\u540C\u4E00\u5957\u6E32\u67D3\uFF0C\u72EC\u7ACB\u9879\u4E0E\u5B50\u884C\u7684\u6837\u5F0F\u5DEE\u5F02\u4FDD\u6301\u539F\u6837\n\n### \u6D4B\u8BD5\n- \u65B0\u589E\u8BBE\u7F6E\u9875\u7EAF\u51FD\u6570\u5355\u6D4B\uFF1A\u4E09\u6863\u5DE5\u4F5C\u6A21\u5F0F \xD7 \u4E94\u4E2A\u6743\u9650\u5F00\u5173\uFF08\u5220\u9664\u59CB\u7EC8\u5173\u95ED\uFF09\u3001\u65E5\u671F\u5360\u4F4D\u7B26\u3001\u5907\u4EFD\u4EFD\u6570\u4E0E\u7AEF\u53E3\u89E3\u6790\u7684\u8FB9\u754C\u8F93\u5165\n- \u65B0\u589E\u4E0A\u624B\u5F15\u5BFC\u53EF\u89C1\u6027\u5355\u6D4B\uFF1A\u53EA\u6709\u7A7A\u5E93\u4E14\u672A\u5173\u95ED\u65F6\u663E\u793A\uFF0C\u5173\u95ED\u540E\u7A7A\u5E93\u4E5F\u4E0D\u518D\u663E\u793A\n\n### \u4FEE\u590D\n- \u62C6\u5206\u540E\u8865\u9F50 `insights` / `agent` \u7684\u539F\u6709\u516C\u5171\u5BFC\u51FA\uFF0C\u65E2\u6709\u5F15\u7528\u4E0D\u53D7\u5F71\u54CD\uFF1B\u7AEF\u53E3\u8BBE\u7F6E\u590D\u7528\u7EDF\u4E00\u6821\u9A8C\u51FD\u6570\n- \u4E0A\u624B\u5F15\u5BFC\u53EF\u5173\u95ED\uFF1A\u7A7A\u5E93\u770B\u677F\u7684\u300C\u5F00\u59CB\u4F7F\u7528 Sediment\u300D\u4E0E\u8BBE\u7F6E\u9875\u7684\u300C\u9996\u6B21\u4F7F\u7528\u68C0\u67E5\u300D\u5171\u7528\u5173\u95ED\u72B6\u6001\u5E76\u6301\u4E45\u5316\uFF0C\u8BBE\u7F6E\u9875\u4FDD\u7559\u300C\u91CD\u65B0\u663E\u793A\u4E0A\u624B\u5F15\u5BFC\u300D\u5165\u53E3\n\n### \u6587\u6863\n- `lint-i18n` \u7684\u63D0\u793A\u4E0E\u6CE8\u91CA\u6539\u4E3A\u6307\u5411 `src/i18n/dict-en.ts`\uFF0C\u5E76\u66F4\u65B0\u62C6\u5206\u540E\u8FC7\u65F6\u7684\u6587\u4EF6\u8DEF\u5F84\u8BF4\u660E\n- \u65B0\u589E\u793E\u533A\u534F\u4F5C\u6587\u4EF6\uFF1A\u53CC\u8BED issue \u6A21\u677F\uFF08\u7F3A\u9677 / \u529F\u80FD\u5EFA\u8BAE / \u8054\u7CFB\u5165\u53E3\uFF09\u3001PR \u6A21\u677F\u3001`SECURITY.md` \u4E0E `CONTRIBUTING.md`\uFF1BREADME \u589E\u52A0 Star / Discussions \u53CD\u9988\u5165\u53E3\n\n### English\n\n#### Refactor\n- Split five oversized files with a pure-function-first approach; existing import paths and public exports remain compatible:\n  - Moved the English dictionary from `i18n.ts` to `i18n/dict-en.ts`; `t()` / `tf()` behavior is unchanged.\n  - Moved data validation and sanitization from `store.ts` to `data/store-sanitize.ts`.\n  - Split `insights.ts` into chart, summary, and yearly-profile modules.\n  - Split `agent.ts` into shared copy, pending writes, drafts, and timeline modules.\n  - Split `settings-tab.ts` into pure helpers, section context, and six section modules; settings and render order are unchanged.\n- Unified settings rendering through pure functions: work-mode permission resets, date formats, backup counts, and port validation no longer have separate branching logic.\n- Pending writes now render stale entries and same-source child rows through one path; standalone and child-row styling is unchanged.\n\n#### Tests\n- Added unit tests for settings pure functions: three work modes \xD7 five permission toggles (delete always off), date placeholders, and boundary inputs for backup counts and port parsing.\n- Added a visibility test for the onboarding guide: shown only for an empty vault when not dismissed; stays hidden for an empty vault after dismissal.\n\n#### Fixes\n- Restored the original public exports from `insights` / `agent` after the split so existing imports are unaffected; port settings now reuse the shared validator.\n- The onboarding guide can be dismissed: the empty-vault dashboard "Start with Sediment" card and the Settings "First-use check" banner share a persisted dismissed state, and Settings keeps a "Show getting-started guide" entry.\n\n#### Docs\n- Updated `lint-i18n` messages and comments to point at `src/i18n/dict-en.ts`, and refreshed outdated file paths after the split.\n- Added community collaboration files: bilingual issue templates (bug / feature / contact links), a PR template, `SECURITY.md`, and `CONTRIBUTING.md`; README now includes a Star / Discussions feedback entry.\n\n## [1.5.3] - 2026-12-02\n\n### \u4FEE\u590D\n- \u6982\u89C8\u5361\u59CB\u7EC8\u6309\u8D21\u732E\u5206\u805A\u5408\u3001\u53D6\u533A\u95F4\u952E\uFF0C\u6807\u7B7E\u4E0E\u6570\u5B57\u4E00\u81F4\uFF08\u6B64\u524D\u8BEF\u6309\u70ED\u529B\u56FE\u6307\u6807\u6C42\u548C\uFF09\n- \u6D3B\u8DC3\u65E5\u4E0D\u8DB3\u65F6\u56FE\u8868\u7F29\u5230\u6700\u8FD1 14 \u5929\uFF0C\u526F\u6807\u9898\u8FFD\u52A0\u300C\u805A\u7126\u6700\u8FD1 N \u5929\u300D\uFF0C\u4E0D\u518D\u4E0E\u300C\u8FD1\u4E00\u5E74\u300D\u77DB\u76FE\n- Agent \u5F85\u529E\u53E3\u5F84\u7EDF\u4E00\uFF1A\u5FBD\u7AE0\u3001\u6458\u8981\u3001\u4EFB\u52A1\u5217\u8868\u5171\u7528 `isAgentTodoMemo`\uFF0C\u6392\u9664\u5DF2\u5F52\u6863\u9879\n- \u77E5\u8BC6\u5E93\u73B0\u72B6\u5361\u8865\u300C\u672A\u6807\u72B6\u6001\u300D\u8BA1\u6570\u4E0E\u8BF4\u660E\uFF0C\u4E0D\u518D\u9759\u9ED8\u541E\u6389\u65E2\u975E\u8349\u7A3F\u4E5F\u975E\u5DF2\u91C7\u7EB3\u7684\u7B14\u8BB0\n- \u76EE\u5F55\u7EDF\u8BA1\u91CC\u642C\u8FC1\u524D\u7684\u65E7\u8DEF\u5F84\u6807\u6CE8\u300C\uFF08\u5DF2\u79FB\u8D70\uFF09\u300D\uFF0C\u4E0D\u5192\u9669\u91CD\u6620\u5C04\u5386\u53F2\u6570\u636E\n- \u6458\u8981\u4E0E\u5730\u5C42\u8865\u53E3\u5F84\u8BF4\u660E\uFF1A\u65B0\u589E\u8BCD/\u8D21\u732E\u5206\u53EA\u542B\u4EBA\u5DE5\u5199\u4F5C\uFF0CAI \u5199\u53E6\u5217\u5730\u5C42\uFF1BAI \u5199\u6309\u63D0\u4EA4\u7D2F\u8BA1\uFF0C\u8986\u76D6\u5F0F\u91CD\u5199\u4F1A\u91CD\u590D\u8BA1\n- \u5927\u6BB5\u6355\u83B7\u53E3\u5F84\u7EDF\u4E00\uFF1A\u65B0\u5EFA\u4E0E\u7F16\u8F91\u8DEF\u5F84\u5747\u6309 \u2265200 \u8BCD\u624D\u8BA1\u4E3A\u300C\u6355\u83B7\u300D\n- \u5468\u590D\u76D8\u5728\u8C03\u7528/\u5BA1\u6279\u6D41\u6C34\u8FBE\u5230 500 \u6761\u4E0A\u9650\u65F6\u63D0\u793A\u300C\u66F4\u65E9\u8BB0\u5F55\u53EF\u80FD\u672A\u8BA1\u5165\u300D\n- \u4FEE\u6B63\u8DE8\u5E74\u671F\u95F4 `#todo 12-01` \u6D4B\u8BD5\u7684\u65F6\u95F4\u70B8\u5F39\uFF08\u6309\u987A\u5EF6\u8BED\u4E49\u8BA1\u7B97\u671F\u671B\uFF09\n\n### English\n\n#### Fixes\n- Overview cards now always aggregate by contribution score and use interval keys, so labels and numbers match (previously they summed heatmap metrics by mistake).\n- When there are too few active days, charts shrink to the latest 14 days and the subtitle adds "Focused on the last N days", no longer contradicting "Last year".\n- Unified the Agent-todo definition: badges, summaries, and task lists share `isAgentTodoMemo` and exclude archived items.\n- Added an "unmarked status" count and explanation to the knowledge-base status card; notes that are neither drafts nor accepted are no longer silently dropped.\n- In folder statistics, legacy paths from before migration are marked "(moved)" instead of being remapped onto historical data.\n- Clarified the scope of summaries and strata: new words / contribution scores include human writing only; AI writing is listed separately in strata. AI writing is counted per commit, so overwrite-style rewrites are counted repeatedly.\n- Unified the long-capture definition: both new-note and edit paths count as a "capture" only at \u2265200 words.\n- Weekly reviews now warn that "earlier records may not be included" when the call/approval log reaches the 500-entry cap.\n- Fixed the date-dependent `#todo 12-01` test around the new year (expectations now follow rollover semantics).\n\n## [1.5.2] - 2026-12-01\n\n### \u4FEE\u590D\n- \u6D45\u8272\u4E3B\u9898\u4E0B\u9875\u7B7E\u6587\u5B57\u6539\u7528\u6B63\u6587\u8272\uFF0C\u9009\u4E2D\u6001\u6539\u4E3A\u6D45\u7D2B\u67D4\u5E95 + \u6DF1\u7D2B\u8FB9\u6846\uFF0C\u5F85\u5BA1\u5FBD\u7AE0\u6539\u4E3A\u6DF1\u8272\u6587\u5B57 + \u4E3B\u8272\u6D45\u5E95\uFF0C\u5BF9\u6BD4\u5EA6\u8FBE\u6807\n\n## [1.5.1] - 2026-12-01\n\n### \u5B89\u5168\n- \u672C\u5730 API \u9274\u6743\u5931\u8D25\u8FDE\u7EED 5 \u6B21\u540E\u4E34\u65F6\u9501\u5B9A 60 \u79D2\uFF1B\u8BCA\u65AD\u65E5\u5FD7\u4E0D\u518D\u8BB0\u5F55\u6765\u6E90\u5730\u5740\uFF0C\u8BF7\u6C42\u5904\u7406\u5931\u8D25\u53EA\u8BB0\u9519\u8BEF\u6D88\u606F\n- \u5907\u4EFD\u76EE\u5F55\u62D2\u7EDD `.` / `..` \u8DEF\u5F84\u6BB5\uFF1B\u6062\u590D\u5907\u4EFD\u65F6\u6821\u9A8C\u8F6F\u94FE\u771F\u5B9E\u8DEF\u5F84\uFF0C\u7981\u6B62\u8BFB\u53D6\u5E93\u5916\u6587\u4EF6\n- \u654F\u611F\u4E32\u8131\u654F\u4E0D\u518D\u8DF3\u8FC7 4 \u4E2A\u5B57\u7B26\u4EE5\u4E0B\u7684\u77ED\u5BC6\u94A5\n\n### \u6539\u8FDB\n- \u77E5\u8BC6\u6C89\u6DC0\u5217\u8868\u626B\u63CF\u52A0 5 \u79D2\u7F13\u5B58\uFF1B\u901F\u8BB0\u5199\u5165\u540E\u53EA\u5237\u65B0\u5217\u8868\u5E76\u56DE\u5230\u8F93\u5165\u6846\n- Agent \u5F85\u529E\u8BA4\u9886 / \u5B8C\u6210\u6539\u4E3A\u5C31\u5730\u66F4\u65B0\uFF0C\u4E0D\u518D\u6574\u9875\u91CD\u5EFA\n- \u7F16\u8F91\u4F1A\u8BDD\u8BB0\u5F55\u6539\u4E3A\u4E0D\u53EF\u53D8\u66F4\u65B0\uFF0C\u907F\u514D\u5E76\u53D1\u7F16\u8F91\u7ADE\u4E89\n\n### \u4FEE\u590D\n- \u81EA\u52A8\u5907\u4EFD\u6539\u4E3A\u7B49\u5F85\u843D\u76D8\u5B8C\u6210\u518D\u7EE7\u7EED\uFF0C\u4E0D\u518D\u4E0E\u4E0B\u4E00\u6B21\u4FDD\u5B58\u5E76\u53D1\n- \u540C\u6E90\u6279\u91CF\u91C7\u7EB3\uFF1Astale \u8C41\u514D\u6E05\u7406\u79FB\u5165 `finally`\uFF0Crebase \u5931\u8D25\u4E5F\u4E0D\u4F1A\u8BA9\u5144\u5F1F\u9879\u6C38\u4E45\u7ED5\u8FC7\u68C0\u6D4B\n- \u5F85\u5BA1\u5199\u5165 id \u6539\u7528\u52A0\u5BC6\u968F\u673A\u6570\uFF0C\u907F\u514D\u78B0\u649E\u4E0E\u53EF\u9884\u6D4B\n- \u901F\u8BB0\u5199\u65E5\u8BB0\u6539\u7528 `vault.process`\uFF0C\u8FDE\u7EED\u5199\u5165\u4E0D\u518D\u4E92\u76F8\u8986\u76D6\uFF1B\u65E0\u951A\u70B9\u56DE\u9000\u5339\u914D\u6BD4\u5BF9\u6574\u4E2A Callout\uFF0C\u907F\u514D\u540C\u4E00\u5206\u949F\u9996\u884C\u76F8\u540C\u7684\u6761\u76EE\u88AB\u8BEF\u6539\n- \u5F85\u529E\u626B\u63CF\u7F13\u5B58\u628A\u6587\u4EF6\u5927\u5C0F\u7EB3\u5165 key\uFF1B\u300C\u4ECA\u65E5\u300D\u4F5C\u7528\u57DF\u5728\u6570\u636E\u5C42\u8FC7\u6EE4\u5DF2\u5B8C\u6210\u9879\uFF1B\u5F85\u5BA1\u5206\u9875\u56DE\u9000\u4E0D\u518D\u88AB\u5F3A\u5236\u4FDD\u7559 20 \u6761\n- \u77E5\u8BC6\u6C89\u6DC0\u91CD\u590D\u6E32\u67D3\uFF1Arender \u524D\u79FB\u9664\u65E7\u5361\u7247\n- \u6279\u91CF\u91C7\u7EB3\u9884\u68C0\u79FB\u9664\uFF1A\u6BCF\u6761\u91C7\u7EB3\u7531 `approvePendingWrite` \u72EC\u7ACB\u590D\u9A8C\u951A\u70B9\u4E0E\u5185\u5BB9\u54C8\u5E0C\uFF0C\u5355\u6761\u951A\u70B9\u5931\u6548\u4E0D\u518D\u5BFC\u81F4\u6574\u6279\u62D2\u7EDD\uFF0C\u5931\u8D25\u9879\u72EC\u7ACB\u5199\u5165 failed \u5217\u8868\u4F9B\u9010\u6761\u5904\u7406\n\n## [1.5.0] - 2026-12-01\n\n### \u5B89\u5168\n- \u5143\u6570\u636E\u4E0E\u56FE\u8C31\u53EA\u8BFB\u63A5\u53E3\u8865\u7981\u6B62\u6807\u7B7E\u95E8\u7981\uFF0C\u56FE\u8C31\u90BB\u5C45\u4E5F\u6309\u6807\u7B7E\u4E0E\u8BBF\u95EE\u6A21\u5F0F\u8FC7\u6EE4\uFF0C\u9632\u6B62\u88AB\u7981\u7B14\u8BB0\u6CC4\u9732\u7ED3\u6784\u4FE1\u606F\n- JSON \u5BA2\u6237\u7AEF `.bak` \u5907\u4EFD\u540C\u6837\u8131\u654F\uFF1B\u4FDD\u5B58\u70B9\u5FEB\u7167\u7ACB\u5373\u6DF1\u62F7\u8D1D\uFF1B`agent` / `tool` / \u5BA1\u6279\u8BB0\u5F55\u4E0E\u5907\u4EFD\u5168\u6587\u515C\u5E95\u8131\u654F\n- \u9ED8\u8BA4\u7EDF\u8BA1\u5BFC\u51FA\u5BF9 `folderWords` \u76EE\u5F55\u540D\u505A\u77ED\u54C8\u5E0C\uFF0C\u5151\u73B0\u300C\u8DEF\u5F84\u5DF2\u79FB\u9664\u300D\u58F0\u660E\n- \u786E\u8BA4\u6863\u4E0B\u7684\u64A4\u9500\u5199\u5165\u6539\u4E3A\u6302\u8D77\u5BA1\u6279\uFF1B\u5907\u4EFD\u6E05\u7406\u53EA\u8BA4\u63D2\u4EF6\u751F\u6210\u7684\u4E25\u683C\u547D\u540D\uFF0C\u4E0D\u518D\u8BEF\u5220\u7528\u6237\u81EA\u6709 `data-*.json`\n\n### \u4FEE\u590D\n- \u540C\u6E90\u6279\u91CF\uFF1A\u628A\u8981\u6C42\u76EE\u6807\u4E0D\u5B58\u5728\u7684\u5199\u5165\u62C6\u51FA\u6279\u91CF\uFF1B\u91C7\u7EB3\u524D\u5168\u91CF\u9884\u68C0\u951A\u70B9\uFF0C\u5931\u8D25\u6574\u4F53\u62D2\u7EDD\uFF0C\u4E0D\u7559\u4E2D\u95F4\u6001\n- \u9A73\u56DE\u4E0E\u5728\u9014\u91C7\u7EB3\u7684\u7ADE\u6001\uFF1A\u91C7\u7EB3\u8FC7\u7A0B\u4E2D\u62D2\u7EDD\u9A73\u56DE\uFF0C\u907F\u514D\u5DF2\u9A73\u56DE\u5185\u5BB9\u4ECD\u843D\u76D8\n- \u591A\u5F85\u529E\u81EA\u52A8\u5B8C\u6210\u6539\u4E3A\u9010\u7EA7\u5411\u4E0A\u56DE\u6EAF\uFF0C\u4E09\u7EA7\u6E05\u5355\u4E5F\u80FD\u5168\u94FE\u8DEF\u52FE\u9009\n- \u6821\u9A8C\u65F6\u95F4\u8F93\u5165\uFF08`25:99` \u88AB\u5FFD\u7565\uFF09\uFF0C\u300C\u665A\u4E0A12\u70B9\u300D\u4FEE\u6B63\u4E3A 00:00\uFF1BURL \u5192\u53F7\u4E0D\u518D\u8BEF\u5224\u4E3A\u7236\u5B50\u5206\u9694\u7B26\n- \u540C\u6587\u4EF6\u88AB\u91CD\u590D\u5217\u4E3E\u6216\u6E32\u67D3\u65F6\u53BB\u91CD\uFF1B\u5F85\u5BA1\u7EC4\u5934\u6279\u91CF\u64CD\u4F5C\u9650\u5236\u5728\u5F53\u524D\u5206\u9875\u53EF\u89C1\u9879\n- \u77E5\u8BC6\u6C89\u6DC0\u5206\u7C7B\u6309\u76F8\u5BF9\u76EE\u5F55\u53D6\u7B2C\u4E00\u6BB5\uFF0C\u4E0D\u518D\u6052\u4E3A `knowledge`\n- \u7F29\u8FDB\u5C42\u7EA7\u53EA\u7B97\u5217\u8868\u7B26\u53F7\u4E4B\u524D\u7684\u7A7A\u767D\uFF1B`snapshot(opts.date)` \u7684\u7B5B\u9009\u4E0E\u843D\u76D8\u4F7F\u7528\u540C\u4E00\u65E5\u671F\n- \u756A\u8304\u949F\u810F\u65F6\u95F4\u6233\u4E0D\u518D\u8865\u8BB0\u5230 1970 \u5E74\uFF1B\u6D45\u8272\u4E3B\u9898 active \u80F6\u56CA\u6539\u7528\u6DF1\u5B57 + \u67D4\u5E95\uFF0C\u70ED\u529B\u683C\u70B9\u51FB\u6709\u660E\u786E\u9009\u4E2D\u6001\n- `setPlaceholder` \u4E2D\u6587\u7EB3\u5165\u7FFB\u8BD1\u4E0E lint \u8986\u76D6\uFF1B\u901F\u8BB0\u64CD\u4F5C\u6309\u94AE\u952E\u76D8\u805A\u7126\u65F6\u53EF\u89C1\n\n## [1.4.6] - 2026-12-01\n\n### \u5B89\u5168\n- \u5E93\u5185\u5907\u4EFD\u4E0E\u6062\u590D\u526F\u672C\u4E0D\u518D\u5199\u5165\u8BBF\u95EE\u4EE4\u724C\uFF1B\u6062\u590D\u6570\u636E\u65F6\u56DE\u586B\u5F53\u524D\u4EE4\u724C\uFF0C\u4E14\u53EA\u8986\u76D6\u6570\u636E\u57DF\u3001\u4E0D\u56DE\u6EDA\u5F53\u524D\u8BBE\u7F6E\n- \u79FB\u9664 `window.Sediment` \u5168\u5C40\u5199\u5165\u9762\uFF1B\u5BA2\u6237\u7AEF `.bak` \u5907\u4EFD\u8131\u654F\uFF0C\u5E76\u5728\u8BBE\u7F6E\u9875\u63D0\u793A\u4EE4\u724C\u7B49\u540C\u5BC6\u7801\n- `obsidian://sediment` \u5199\u5165\u9ED8\u8BA4\u5173\u95ED\uFF0C\u9650\u5236\u5355\u6761 2000 \u5B57\uFF0C\u4EC5 `open=1` \u624D\u6253\u5F00\u9762\u677F\n- \u7B26\u53F7\u94FE\u63A5\u68C0\u67E5\u8986\u76D6\u65B0\u5EFA\u6587\u4EF6\u573A\u666F\uFF1A\u7236\u76EE\u5F55\u8F6F\u94FE\u6307\u5411\u5E93\u5916\u540C\u6837\u62D2\u7EDD\n\n### \u6539\u8FDB\n- \u5F85\u529E\u626B\u63CF\u6309\u8DEF\u5F84\u4E0E mtime \u7F13\u5B58\uFF0C\u8BED\u4E49\u7D22\u5F15\u6539\u4E3A\u5355\u6587\u4EF6\u589E\u91CF\u66F4\u65B0\uFF0C\u5927\u5E93\u4EA4\u4E92\u66F4\u6D41\u7545\n- \u770B\u677F\u5F85\u529E\u6309\u65E5\u671F\u56FA\u5B9A\u6392\u5E8F\uFF0C\u8D85 30 \u6761\u53EF\u5C55\u5F00\uFF1B\u5F85\u5BA1\u6570\u7EDF\u4E00\u4E3A 20 \u6761\u5206\u9875\uFF1B\u5F85\u5BA1\u9A73\u56DE\u589E\u52A0\u4E8C\u6B21\u786E\u8BA4\n- \u9875\u7B7E / \u65F6\u95F4\u8303\u56F4 / \u6307\u6807\u9009\u4E2D\u6001\u6539\u4E3A\u6DF1\u8272\u6587\u5B57 + \u67D4\u5E95\uFF0C\u4E3B\u6309\u94AE\u767D\u5B57\u5BF9\u6BD4\u5EA6\u8FC7 AA\n- \u901F\u8BB0 `#todo` \u652F\u6301\u7236\u9879\u72EC\u5360\u4E00\u884C + \u9879\u76EE\u7B26\u53F7\u5B50\u9879\u7684\u591A\u884C\u5199\u6CD5\uFF0C\u5FEB\u6377\u6309\u94AE\u63D2\u5165\u53EF\u76F4\u63A5\u6539\u5199\u7684\u6837\u4F8B\n- \u591A\u5F85\u529E\u7684\u6700\u540E\u4E00\u4E2A\u5B50\u9879\u5B8C\u6210\u65F6\u81EA\u52A8\u52FE\u9009\u7236\u9879\uFF0C\u65E0\u9700\u518D\u70B9\u4E00\u6B21\n- \u540C\u6E90\u6279\u91CF\u9884\u89C8\u6309\u771F\u5B9E\u91C7\u7EB3\u987A\u5E8F\u53E0\u52A0\u6DF7\u5408\u5199\u5165\uFF0C\u4E0D\u518D\u53EA\u663E\u793A\u5355\u6761\u5DEE\u5F02\n\n### \u4FEE\u590D\n- \u975E\u6CD5\u65E5\u671F\u56DE\u9000\u4ECA\u5929\uFF1B`3.5 \u5C0F\u65F6` \u4E0D\u518D\u88AB\u8BEF\u62C6\u6210\u7F16\u53F7\u9879\uFF1B\u6807\u9898\u5339\u914D\u4E0D\u518D\u547D\u4E2D `###` \u5B50\u6807\u9898\n- \u52FE\u9009\u5F85\u529E\u524D\u590D\u9A8C\u884C\u6587\u672C\uFF0C\u907F\u514D\u884C\u53F7\u6F02\u79FB\u52FE\u9519\u884C\uFF1B\u975E\u65E5\u8BB0\u7B14\u8BB0\u7684 `#task` \u8FDB\u5165\u300C\u672A\u5B89\u6392\u300D\u800C\u975E\u5047\u903E\u671F\n- \u901F\u8BB0\u63D0\u4EA4 / \u8D34\u56FE\u8865\u9519\u8BEF\u5904\u7406\u4E0E\u56FE\u7247\u767D\u540D\u5355\uFF1B\u65E5\u8BB0\u683C\u5F0F\u542B `/` \u65F6\u9010\u7EA7\u5EFA\u76EE\u5F55\n- \u884C\u53F7\u975E\u6CD5\u8FD4\u56DE 400 \u800C\u975E 500\uFF1B\u8865\u9F50\u82F1\u6587\u6F0F\u8BD1\u5E76\u6269\u5C55 i18n lint \u8986\u76D6\u9762\n- \u5F85\u529E\u5B57\u53F7\u3001\u7126\u70B9\u6001\u3001\u903E\u671F\u6807\u8BB0\u4E0E CSS \u6B7B\u89C4\u5219\u6E05\u7406\uFF0C\u53BB\u6389\u5168\u5361\u78E8\u7802\u4EE5\u63D0\u5347\u6027\u80FD\n\n## [1.4.5] - 2026-11-30\n\n### \u4FEE\u590D\n- \u6279\u91CF\u91C7\u7EB3\u540C\u6E90 patch \u65F6\u8C41\u514D\u843D\u76D8\u89E6\u53D1\u7684 stale \u6807\u8BB0\uFF0C\u6D88\u9664\u91C7\u7EB3\u540E\u6B8B\u7559\u7684\u300C\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8\u300D\u5E7D\u7075\u9879\n\n## [1.4.4] - 2026-11-30\n\n### \u6539\u8FDB\n- \u4ECA\u65E5\u9875\u9996\u5C4F\u6307\u6807\u6539\u4E3A Agent \u89C6\u89D2\uFF1A\u8C03\u7528\u6B21\u6570\u3001\u5F85\u5BA1/\u91C7\u7EB3/\u9A73\u56DE\u3001AI \u5199\u5165\u5B57\u6570\u4E0E\u5BA1\u6279\u5B8C\u6210\u7387\uFF0C\u4E0D\u518D\u4EE5\u4EBA\u7C7B\u5199\u4F5C\u5B57\u6570\u4E3A\u4E3B\u6307\u6807\n- \u672C\u5468\u590D\u76D8\u6539\u4E3A Agent \u590D\u76D8\uFF1A\u6309 agent \u805A\u5408\u8C03\u7528\u3001AI \u5B57\u6570\u3001\u91C7\u7EB3/\u9A73\u56DE\u4E0E\u5F85\u5BA1\u79EF\u538B\uFF1B\u4FDD\u7559\u300C\u6211\u7684\u8BA4\u8BC6/\u4E0B\u4E00\u6B65\u884C\u52A8\u300D\u624B\u5199\u533A\n\n## [1.4.3] - 2026-11-27\n\n### \u6539\u8FDB\n- \u5F85\u5BA1\u5199\u5165\u7684\u300C\u9884\u89C8\u5E76\u5BA1\u6279\u300D\u5F39\u7A97\u653E\u5927\uFF0C\u4E24\u680F\u66F4\u5BBD\u3001\u53EF\u89C6\u533A\u57DF\u66F4\u9AD8\n- \u9884\u89C8\u652F\u6301\u300C\u5DEE\u5F02 / \u6E32\u67D3\u9884\u89C8\u300D\u5207\u6362\uFF1A\u5DEE\u5F02\u4FDD\u7559\u9010\u884C\u9AD8\u4EAE\u4E0E\u884C\u53F7\uFF0C\u6E32\u67D3\u9884\u89C8\u5C55\u793A Markdown \u6700\u7EC8\u6392\u7248\u6548\u679C\n\n## [1.4.2] - 2026-11-26\n\n### \u6539\u8FDB\n- \u300CAgent \u53D8\u66F4\u5BA1\u67E5\u300D\u5361\u7247\u660E\u786E\u63D0\u793A\u5DF2\u5BA1\u67E5\u9879\u4EC5\u4E3A\u53D8\u66F4\u8BB0\u5F55\u3001\u65E0\u9700\u5904\u7406\uFF0C\u5FBD\u7AE0\u60AC\u505C\u4E5F\u7ED9\u51FA\u8BF4\u660E\uFF0C\u907F\u514D\u8BEF\u89E3\u4E3A\u5F85\u529E\n\n## [1.4.1] - 2026-11-26\n\n### \u4FEE\u590D\n- \u300CAgent \u53D8\u66F4\u5BA1\u67E5\u300D\u6539\u4E3A\u6700\u8FD1\u53D8\u66F4\u5217\u8868\uFF1A\u5DF2\u91C7\u7EB3/\u5DF2\u5BA1\u67E5\u7684\u5199\u5165\u4ECD\u4FDD\u7559\u300C\u5DEE\u5F02\u300D\u300C\u6062\u590D\u300D\u5165\u53E3\uFF0C\u53EA\u662F\u6807\u4E3A\u5DF2\u5BA1\u67E5\u4E14\u4E0D\u8BA1\u5165\u5F85\u5BA1\u5FBD\u7AE0\uFF0C\u4E0D\u518D\u9700\u8981\u4E8C\u6B21\u70B9\u51FB\n\n## [1.4.0] - 2026-11-26\n\n### \u4FEE\u590D\n- \u91C7\u7EB3\u5F85\u5BA1\u5199\u5165\u540E\u81EA\u52A8\u5C06\u5173\u8054\u8C03\u7528\u6807\u8BB0\u4E3A\u5DF2\u5BA1\u67E5\uFF0C\u786E\u8BA4\u6A21\u5F0F\u4E0B\u4E0D\u518D\u9700\u8981\u5728\u300C\u53D8\u66F4\u5BA1\u67E5\u300D\u91CC\u4E8C\u6B21\u70B9\u51FB\n- \u4FEE\u6B63\u5F85\u5BA1\u5199\u5165\u5373\u65F6\u5237\u65B0\u4E0E\u8C03\u7528\u6302\u8D77\u7684\u987A\u5E8F\uFF0C\u907F\u514D\u6302\u8D77\u4E2D\u7684\u8C03\u7528\u77ED\u6682\u51FA\u73B0\u5728\u300C\u53D8\u66F4\u5BA1\u67E5\u300D\n\n## [1.3.9] - 2026-11-26\n\n### \u4FEE\u590D\n- \u5F85\u5BA1\u5199\u5165\u65B0\u589E/\u79FB\u9664\u65F6\u89E6\u53D1\u754C\u9762\u8F6F\u5237\u65B0\uFF0C\u300C\u786E\u8BA4\u540E\u5199\u5165\u300D\u6A21\u5F0F\u4E0B Agent \u5199\u5165\u80FD\u7ACB\u5373\u5728\u770B\u677F\u51FA\u73B0\uFF0C\u65E0\u9700\u5207\u6362\u6807\u7B7E\u6216\u7B49\u5F85\u5176\u5B83\u5237\u65B0\n\n## [1.3.8] - 2026-11-26\n\n### \u4FEE\u590D\n- \u77E5\u8BC6\u7B14\u8BB0 `source` \u4E3A\u81EA\u5B9A\u4E49\u503C\uFF08\u5982\u6765\u6E90\u6587\u6863\u5217\u8868\uFF09\u65F6\u4E0D\u518D\u8BEF\u62A5\u300C\u6765\u6E90\u672A\u767B\u8BB0\u300D\n- \u300C\u6807\u8BB0\u4E3A\u4EBA\u5DE5\u300D\u524D\u6821\u9A8C\u5DF2\u6709\u6765\u6E90\uFF0C\u907F\u514D\u8986\u76D6\u7B14\u8BB0\u539F\u6709\u7684 `source` \u4FE1\u606F\n\n## [1.3.7] - 2026-11-25\n\n### \u4FEE\u590D\n- \u5F85\u5BA1\u5199\u5165\u7684\u542F\u52A8\u5BF9\u8D26\u63A8\u8FDF\u5230 Obsidian \u6587\u4EF6\u7D22\u5F15\u5C31\u7EEA\u540E\u6267\u884C\uFF0C\u4FEE\u590D\u91CD\u542F\u65F6\u628A\u76EE\u6807\u4ECD\u5B58\u5728\u7684\u5F85\u5BA1\u9879\u8BEF\u6807\u4E3A\u300C\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8\u300D\u7684\u95EE\u9898\n- \u5931\u6548\u5F85\u5BA1\u9879\u65B0\u589E\u300C\u91CD\u65B0\u68C0\u67E5\u300D\u64CD\u4F5C\uFF1A\u76EE\u6807\u4ECD\u5728\u4E14\u5185\u5BB9\u4E0E beforeHash \u4E00\u81F4\u65F6\u53EF\u5C31\u5730\u6062\u590D\uFF0C\u65E0\u9700\u8BA9 Agent \u91CD\u53D1\n\n## [1.3.6] - 2026-11-24\n\n### \u4FEE\u590D\n- \u5FEB\u7167\u6587\u4EF6\u540D\u6821\u9A8C\u653E\u884C\u4E2D\u6587\u3001\u7A7A\u683C\u4E0E\u5E38\u89C1\u6807\u70B9\uFF0C\u4FEE\u590D\u4E2D\u6587\u8DEF\u5F84\u7B14\u8BB0\u7684\u300C\u5DEE\u5F02\u5BF9\u6BD4\u300D\u5DE6\u680F\u7A7A\u767D\u3001\u5168\u90E8\u7B97\u4F5C\u65B0\u589E\u884C\u7684\u95EE\u9898\uFF1B\u540C\u65F6\u4FEE\u590D\u8FD9\u7C7B\u5FEB\u7167\u65E0\u6CD5\u901A\u8FC7\u300C\u91C7\u7528\u5907\u4EFD\u300D\u6062\u590D\uFF08\u8BEF\u62A5\u300C\u975E\u6CD5\u5FEB\u7167\u6587\u4EF6\u540D\u300D\uFF09\n\n## [1.3.5] - 2026-11-24\n\n### \u4FEE\u590D\n- \u901F\u8BB0 / \u770B\u677F ribbon \u56FE\u6807\u6539\u7528 `revealLeaf` \u6FC0\u6D3B\u89C6\u56FE\uFF0C\u4FEE\u590D\u53F3\u4FA7\u680F\u5904\u4E8E\u6298\u53E0\u72B6\u6001\u65F6\u70B9\u51FB\u56FE\u6807\u300C\u6CA1\u53CD\u5E94\u300D\u7684\u95EE\u9898\uFF08\u624B\u5DE5\u5B89\u88C5\u7684\u65B0\u5E93\u66F4\u5BB9\u6613\u89E6\u53D1\uFF09\n\n## [1.3.4] - 2026-11-24\n\n### \u6539\u8FDB\n- `release:prepare` \u5728 CHANGELOG \u7F3A\u5C11 `[Unreleased]` \u6807\u9898\u65F6\u81EA\u52A8\u63D2\u5165\u7A7A\u6BB5\u518D\u5B9A\u7A3F\uFF0C\u907F\u514D\u4E0A\u6B21\u53D1\u7248\u540E\u65B0\u589E commit \u5374\u672A\u5199 CHANGELOG \u65F6\u53D1\u7248\u5931\u8D25\n\n## [1.3.3] - 2026-11-24\n\n### \u6539\u8FDB\n- \u52A0\u5165 `.gitattributes` \u7EDF\u4E00 LF \u884C\u5C3E\uFF0C\u907F\u514D Windows \u4E0E Linux CI \u4E4B\u95F4\u7684\u884C\u5C3E\u5DEE\u5F02\u5BFC\u81F4\u6784\u5EFA\u540E tree \u53D8\u810F\u3001CI \u6821\u9A8C\u5931\u8D25\n\n## [1.3.2] - 2026-11-23\n\n### \u53D8\u66F4\n- \u4ECA\u65E5\u9875\u300C\u667A\u80FD\u4F53\u5DE5\u4F5C\u65E5\u5FD7\u300D\u7A7A\u5361\u6539\u7528\u7D27\u51D1\u7A7A\u72B6\u6001\u6837\u5F0F\uFF08`sd-card-empty`\uFF09\uFF0C\u4E0E\u667A\u80FD\u4F53\u5DE5\u574A\u7684\u5BA1\u6838\u5361\u4FDD\u6301\u4E00\u81F4\u3002\n- \u4FEE\u590D\u53D1\u5E03\u6807\u7B7E\u5E26 `v` \u524D\u7F00\u5BFC\u81F4\u793E\u533A\u76EE\u5F55\u65E0\u6CD5\u5339\u914D\u7248\u672C\u7684\u95EE\u9898\uFF1A\u53D1\u5E03\u5DE5\u4F5C\u6D41\u53EA\u5BF9\u7EAF\u6570\u5B57 tag \u751F\u6210 Release\uFF0C`release-prepare` \u4E0E `verify-release` \u5F3A\u5236\u62D2\u7EDD `v` \u524D\u7F00\u3002\n\n## [1.3.1] - 2026-11-23\n\n### \u6539\u8FDB\n- AGENTS.md \u5185\u5D4C\u89C4\u5219\u8865\u5168\u4E3A\u4E0E `examples/AGENTS.md` \u5B8C\u6574\u7248\u4E00\u81F4\uFF08\u542B confirm \u6302\u8D77\u8BED\u4E49/pendingId\u3001\u8DEF\u5F84\u767D\u540D\u5355\u3001\u63D0\u793A\u8BCD\u6CE8\u5165\u8B66\u544A\u3001\u975E\u6C99\u7BB1\u58F0\u660E\u3001\u5DE5\u5177\u901F\u67E5\u8868\uFF09\uFF1B\u65B0\u589E\u5355\u6D4B\u6821\u9A8C\u4E24\u8005\u6B63\u6587\u4E00\u81F4\n- \u8BBE\u7F6E\u9875\u300C\u4E00\u952E\u5B89\u88C5 AGENTS.md\u300D\u5728\u6587\u4EF6\u5DF2\u5B58\u5728\u65F6\u63D0\u4F9B\u300C\u66F4\u65B0\u89C4\u5219\u300D\u6309\u94AE\uFF0C\u8986\u76D6\u524D\u81EA\u52A8\u5907\u4EFD\u4E3A `.bak`\n- \u6574\u7406\u53D1\u5E03\u4EA7\u7269\uFF1A`dist/` \u4E0D\u518D\u5165\u5E93\uFF08\u6539\u4E3A .gitignore\uFF09\uFF0CCI tree-clean \u68C0\u67E5\u540C\u6B65\u8C03\u6574\uFF1B\u4FEE\u6B63\u5185\u7F6E\u5B89\u88C5\u8BF4\u660E\u91CC\u8FC7\u65F6\u7684\u300C\u624B\u52A8\u590D\u5236 mcp-server/index.mjs\u300D\u6B65\u9AA4\u2014\u2014\u6865\u63A5\u811A\u672C\u73B0\u7531\u4E00\u952E\u914D\u7F6E\u81EA\u52A8\u843D\u76D8\u3002\u5B89\u88C5\u4ECD\u652F\u6301 BRAT \u4E0E\u624B\u5DE5\u4E09\u4EF6\u5957\u4E24\u79CD\u65B9\u5F0F\n\n## [1.3.0] - 2026-11-23\n\n### \u6539\u8FDB\n- \u54C1\u724C\u547D\u540D\u7EDF\u4E00\uFF1A\u79FB\u9664\u9057\u7559\u7684 Pulse \u547D\u540D\uFF0C`PulseData`/`PulseSettings`/`PulseSettingTab` \u6539\u4E3A `Sediment*`\uFF0CUI \u6587\u6848\u53BB\u6389\u300C\u8109\u51B2\u300D\n- confirm \u6863\u6709\u5F85\u5BA1\u5199\u5165\u65F6\u4E3B\u52A8\u5F39\u901A\u77E5\uFF1B\u91CD\u5EFA\u5386\u53F2\u7EDF\u8BA1\u4F1A\u62A5\u544A\u8BFB\u53D6\u5931\u8D25\u7684\u7B14\u8BB0\u6570\n- MCP \u9A73\u56DE\u56DE\u6267\uFF1A\u9A73\u56DE\u539F\u56E0\uFF08user_rejected/stale\uFF09\u5199\u5165\u53D8\u66F4\u65F6\u95F4\u7EBF\uFF0CAgent \u53EF\u901A\u8FC7 `get_change_timeline` \u67E5\u8BE2\u7ED3\u679C\n\n### \u5B89\u5168\u52A0\u56FA\n- HTTP \u54CD\u5E94\u52A0 `Cache-Control: no-store` \u5E76\u6821\u9A8C Host/Origin \u4EC5\u56DE\u73AF\u6765\u6E90\uFF1B\u9274\u6743\u5931\u8D25\u65F6\u6392\u7A7A POST \u8BF7\u6C42\u4F53\n- frontmatter \u503C\u53BB\u6362\u884C\u9632\u6CE8\u5165\uFF1B\u64A4\u9500\u64CD\u4F5C\u4E5F\u6821\u9A8C\u7981\u6B62\u6807\u7B7E\u5E76\u8BB0\u5BA1\u8BA1\u8DEF\u5F84\n- \u5BA2\u6237\u7AEF\u914D\u7F6E\u539F\u5B50\u5199\u5165 + \u56DE\u8BFB\u6821\u9A8C + `.bak` \u6743\u9650\u6536\u7D27\uFF1B`safeAgentPath` \u589E\u52A0\u7B26\u53F7\u94FE\u63A5\u5E93\u5916\u8FB9\u754C\u68C0\u67E5\uFF1B\u5907\u4EFD\u7ED1\u5B9A\u4FDD\u5B58\u70B9\u5FEB\u7167\n\n### \u5B89\u5168\n- \u4FEE\u590D\u6743\u9650\u7ED5\u8FC7\uFF1A`get_active_context` \u73B0\u5728\u4E0E\u5176\u4ED6\u8BFB\u63A5\u53E3\u540C\u53E3\u5F84\u6821\u9A8C\u767D\u540D\u5355\u4E0E\u7981\u6B62\u6807\u7B7E\uFF1B\u9ED1/\u767D\u540D\u5355\u76EE\u5F55\u6BD4\u8F83\u6539\u4E3A\u5927\u5C0F\u5199\u4E0D\u654F\u611F\uFF08\u517C\u5BB9 Windows NTFS\uFF09\uFF1B\u5199\u8DEF\u5F84\u4E5F\u68C0\u67E5\u76EE\u6807\u6587\u4EF6\u7684\u7981\u6B62\u6807\u7B7E\n- \u8BCA\u65AD\u4E0E\u5DE5\u5177\u6D41\u6C34\u843D\u76D8\u524D\u7528\u4EE4\u724C\u8131\u654F\uFF1B\u8BBF\u95EE\u4EE4\u724C\u5FC5\u987B\u7528 CSPRNG \u751F\u6210\uFF08\u62FF\u4E0D\u5230\u5219\u62A5\u9519\uFF0C\u4E0D\u518D\u964D\u7EA7\u5230\u53EF\u9884\u6D4B\u968F\u673A\uFF09\uFF0C\u8BBE\u7F6E\u9875\u6539\u4E3A\u5BC6\u7801\u6846 + \u663E\u793A\u5207\u6362\n- \u5FEB\u7167\u6062\u590D\u6587\u4EF6\u540D\u52A0\u767D\u540D\u5355\u6821\u9A8C\uFF0C\u963B\u6B62\u8DEF\u5F84\u7A7F\u8D8A\uFF1Bdata.json \u6570\u7EC4\u5143\u7D20\u52A0\u8F7D\u65F6\u9010\u9879\u6821\u9A8C\uFF0C\u7578\u5F62\u6761\u76EE\u88AB\u8FC7\u6EE4\u800C\u975E\u8BA9\u4E0B\u6E38\u629B 500\n- \u4E00\u952E\u914D\u7F6E\u5BA2\u6237\u7AEF\u540E\u82E5\u672C\u5730 API \u672A\u542F\u7528\u5219\u81EA\u52A8\u6253\u5F00\uFF0C\u907F\u514D MCP \u5BA2\u6237\u7AEF\u8FDE\u4E0D\u4E0A\n\n### \u6539\u8FDB\n- \u4E00\u952E\u8FC1\u79FB\u8865\u9F50\u4E24\u4E2A\u7F3A\u53E3\uFF1A\u8FC1\u79FB\u540E\u81EA\u52A8\u540C\u6B65 Obsidian \u6838\u5FC3\u300C\u65E5\u8BB0\u300D\u63D2\u4EF6\u76EE\u5F55\uFF08\u4EC5\u5F53\u5B83\u4ECD\u6307\u5411\u65E7\u76EE\u5F55\u65F6\u6539\u5199\uFF0C\u5931\u8D25\u964D\u7EA7\u4E3A\u624B\u52A8\u63D0\u9192\uFF09\uFF1B\u65B0\u589E\u300C\u64A4\u9500\u8FC1\u79FB\u300D\u6309\u94AE\uFF0C\u53EF\u628A\u76EE\u5F55\u642C\u56DE\u65E7\u4F4D\u7F6E\u5E76\u8FD8\u539F\u63D2\u4EF6\u8DEF\u5F84\u4E0E\u8BBE\u7F6E\uFF0C\u8BB0\u5F55\u6301\u4E45\u5316\u5728 data.json\uFF0C\u90E8\u5206\u5931\u8D25\u65F6\u4FDD\u7559\u4EE5\u4FBF\u91CD\u8BD5\n- \u5F85\u5BA1\u5199\u5165\u7684\u91C7\u7EB3/\u9A73\u56DE\u6C38\u4E45\u8BB0\u5165\u53D8\u66F4\u65F6\u95F4\u7EBF\uFF0C\u53EF\u8FFD\u6EAF\u3001\u53EF\u67E5\u8BE2\uFF1B\u65B0\u589E\u300C\u4E00\u952E\u5B89\u88C5 AGENTS.md\u300D\u628A\u62A4\u57CE\u6CB3\u4ECE\u624B\u52A8\u7EA6\u5B9A\u53D8\u6210\u4EA7\u54C1\u5165\u53E3\n- \u4EE3\u7801\u7ED3\u6784\uFF1A\u62C6\u51FA `errors.ts` \u6253\u7834 api\u2194api-review \u5FAA\u73AF\u4F9D\u8D56\uFF1B\u62BD\u51FA\u5DE5\u4F5C\u6A21\u5F0F\u6807\u7B7E/\u63D2\u4EF6\u76EE\u5F55\u5224\u65AD/getFullPath \u7B49\u91CD\u590D\u903B\u8F91\uFF1B\u62C6\u5206\u770B\u677F\u4E0E\u8BBE\u7F6E\u9875\u7684\u5927\u6E32\u67D3\u51FD\u6570\n- AgentApi \u6309\u804C\u8D23\u62C6\u6210 6 \u4E2A mixin \u6A21\u5757\uFF08queries / note-queries / note-writes / patch / tasks / knowledge\uFF09\uFF0C`api.ts` \u4ECE ~1250 \u884C\u964D\u5230 ~540 \u884C\uFF0C\u5BF9\u5916 API \u4E0E\u884C\u4E3A\u5B8C\u5168\u4E0D\u53D8\n\n### \u6587\u6863\n- \u66F4\u65B0 manifest/package \u63CF\u8FF0\u4E3A\u300C\u672C\u5730\u4F18\u5148\u3001\u53EF\u5BA1\u8BA1\u7684 AI \u5199\u5165\u5C42\u300D\uFF0C\u4E0E\u4EA7\u54C1\u5B9A\u4F4D\u4E00\u81F4\uFF1B\u6E05\u7406 CHANGELOG \u4E2D\u5931\u6548\u7684\u6587\u6863\u5F15\u7528\n\n### \u6D4B\u8BD5\n- \u5355\u6D4B\u4ECE 229 \u589E\u81F3 256\uFF1A\u8986\u76D6\u6743\u9650\u7ED5\u8FC7\u3001\u4EE4\u724C\u8131\u654F\u3001\u6570\u7EC4\u6821\u9A8C\u3001\u5FEB\u7167\u6062\u590D\u3001\u9A73\u56DE\u7559\u75D5\u3001\u65E5\u8BB0\u540C\u6B65\u3001\u65E7\u76EE\u5F55\u8FC1\u79FB\u3001\u5065\u5EB7\u626B\u63CF\u3001\u5BFC\u51FA\u51B2\u7A81\u3001\u914D\u7F6E\u79FB\u9664\u7B49\n\n## [1.2.9] - 2026-11-22\n\n### \u53D8\u66F4\n- \u667A\u80FD\u4F53\u5DE5\u574A\u7684\u56DB\u5F20\u5BA1\u6838\u5361\uFF08\u8349\u7A3F / \u5F85\u5BA1\u5199\u5165 / \u53D8\u66F4\u5BA1\u67E5 / Agent \u5F85\u529E\uFF09\u6539\u4E3A\u59CB\u7EC8\u663E\u793A\uFF1A\u961F\u5217\u4E3A\u7A7A\u65F6\u5C55\u793A\u7D27\u51D1\u7A7A\u72B6\u6001\u5361\uFF0C\u4E0D\u518D\u6574\u5361\u9690\u85CF\uFF0C\u907F\u514D\u300C\u6CA1\u6570\u636E\u5C31\u4EC0\u4E48\u90FD\u4E0D\u663E\u793A\u300D\u7684\u7A81\u5140\u611F\u3002\n\n## [1.2.8] - 2026-11-22\n\n### \u4FEE\u590D\n- Hermes Agent \u63A2\u6D4B\u8DEF\u5F84\uFF1AWindows \u4E0B\u6539\u7528 `%LOCALAPPDATA%\\hermes\\config.yaml`\uFF08\u6B64\u524D\u9519\u8BEF\u5730\u63A2\u6D4B Roaming \u4E0E `~/.hermes`\uFF0C\u5BFC\u81F4\u672C\u673A\u5DF2\u5B89\u88C5\u5374\u68C0\u6D4B\u4E0D\u5230\uFF09\uFF1BPOSIX \u4ECD\u7528 `~/.hermes/config.yaml`\u3002\n\n## [1.2.7] - 2026-11-22\n\n### \u65B0\u589E\n- \u4E00\u952E\u914D\u7F6E\u65B0\u589E 4 \u79CD\u5BA2\u6237\u7AEF\uFF1AClaude Code\uFF08JSON\uFF09\u3001OpenAI Codex\uFF08TOML\uFF09\u3001Hermes Agent\uFF08YAML\uFF09\u3001VS Code / Copilot\uFF08JSON\uFF09\uFF0C\u5171\u652F\u6301 14 \u79CD\u3002\u65B0\u589E\u683C\u5F0F\u9002\u914D\u5C42\u4EE5\u7EAF\u6587\u672C\u65B9\u5F0F upsert TOML/YAML \u7684 MCP \u6BB5\uFF0C\u4E0D\u5F15\u5165\u65B0\u4F9D\u8D56\u3002\n- \u8BBE\u7F6E\u9875\u5BA2\u6237\u7AEF\u5217\u8868\u6539\u4E3A\u300C\u5DF2\u68C0\u6D4B\u5230\u7684\u4F18\u5148\u663E\u793A + \u672A\u68C0\u6D4B\u5230\u7684\u6298\u53E0\u5C55\u793A\u300D\uFF0C\u59CB\u7EC8\u53EF\u89C1\u5B8C\u6574\u652F\u6301\u8303\u56F4\u3002\n\n## [1.2.6] - 2026-11-22\n\n### \u4FEE\u590D\n- \u7A7A\u5E93\u5F15\u5BFC\u7B2C\u4E00\u6B65\u8865\u5145\u660E\u786E\u8BBE\u7F6E\u8DEF\u5F84\uFF1B\u9875\u811A\u4E0E\u70ED\u529B\u56FE\u6298\u53E0\u6761\u7684\u95F4\u8DDD\u5FAE\u8C03\u3002\n- \u6709\u7B14\u8BB0\u4F46\u7EDF\u8BA1\u6570\u636E\u4E3A\u7A7A\u65F6\uFF08\u5982\u91CD\u88C5\u63D2\u4EF6\u540E\uFF09\u663E\u793A\u6062\u590D\u63D0\u793A\uFF0C\u907F\u514D\u8BEF\u4EE5\u4E3A\u7EDF\u8BA1\u635F\u574F\u3002\n\n## [1.2.5] - 2026-11-22\n\n### \u53D8\u66F4\n- \u754C\u9762/\u4FE1\u606F\u67B6\u6784\u8C03\u6574\uFF1A\u4ECA\u65E5\u9875\u65B0\u589E\u5BA1\u8BA1\u6458\u8981\u6761\u5E76\u628A\u5DEE\u5F02\u5316\u4FE1\u53F7\u524D\u7F6E\uFF1B\u7A7A\u5E93\u65F6\u663E\u793A\u4E09\u6B65\u5F15\u5BFC\u5361\u800C\u975E\u7A7A\u767D\u7EDF\u8BA1\uFF1B\u7EDF\u8BA1\u9875\u5C42\u7EA7\u4ECE\u4E09\u5C42\u538B\u5230\u4E24\u5C42\uFF08\u8109\u51B2\u6982\u89C8\u5E76\u5165\u5730\u5C42\u3001\u5E74\u5EA6\u753B\u50CF\u5B50\u9875\u7B7E\u63D0\u4E3A\u4E00\u7EA7\uFF09\uFF1B\u8FDE\u63A5\u72B6\u6001\u5361\u5F52\u5165\u667A\u80FD\u4F53\u5DE5\u574A\uFF1B\u52A8\u4F5C\u6309\u94AE\u52A0\u8DF3\u8F6C\u63D0\u793A\uFF1B\u300C\u91CD\u7ED8\u770B\u677F\u300D\u6539\u4E3A\u300C\u5237\u65B0\u89C6\u56FE\u300D\u3002\n- \u667A\u80FD\u4F53\u5DE5\u574A\u5BA1\u6838\u961F\u5217\u603B\u89C8\u6761\u5E38\u9A7B\uFF0C\u907F\u514D 0\u21921 \u9879\u65F6\u7684\u9AD8\u5EA6\u8DF3\u52A8\u3002\n- CSS \u8865\u9F50\u53D8\u91CF\u4F53\u7CFB\uFF1A\u65B0\u589E\u95F4\u8DDD\u9636\u68AF\u4E0E\u8BED\u4E49\u8272\u53D8\u91CF\uFF0C\u786C\u7F16\u7801\u989C\u8272\u6536\u655B\u5230 5 \u5904\u5B9A\u4E49\u3002\n\n## [1.2.4] - 2026-11-22\n\n### \u53D8\u66F4\n- \u5DE5\u7A0B\u5DE5\u5177\u94FE\u5347\u7EA7\uFF1A\u63A5\u5165 `eslint-plugin-obsidianmd` \u672C\u5730\u590D\u73B0\u5BA1\u6838\u5668\u89C4\u5219\uFF08\u4E0D\u518D\u7B49\u5916\u90E8\u5BA1\u6838\u624D\u53D1\u73B0\uFF09\uFF1BESLint 9 \u6241\u5E73\u914D\u7F6E + typescript-eslint 8\uFF0CCI \u589E\u52A0 `npm audit --omit=dev` \u751F\u4EA7\u4F9D\u8D56\u6F0F\u6D1E\u626B\u63CF\u3002\n- \u65B0\u589E `npm run check` \u805A\u5408\u5168\u90E8\u6821\u9A8C\uFF0C`audit:prod` \u5355\u72EC\u626B\u751F\u4EA7\u4F9D\u8D56\u3002\n\n## [1.2.3] - 2026-11-22\n\n### \u6587\u6863\n- \u65B0\u589E `examples/AGENTS.md` \u6A21\u677F\uFF1A\u544A\u8BC9\u7F16\u7801 Agent \u4E00\u5F8B\u901A\u8FC7 MCP \u5199\u5165\u3001confirm \u6863\u7B49\u5F85\u4EBA\u5DE5\u5BA1\u6279\u3001\u4E0D\u8981\u628A\u4EE4\u724C\u5199\u8FDB\u7B14\u8BB0\uFF1B\u4E2D\u82F1\u6587 README \u660E\u786E\u5EFA\u8BAE\u628A\u5B83\u590D\u5236\u5230\u5E93\u6839\u76EE\u5F55\u4F5C\u4E3A `AGENTS.md`\u3002\n\n## [1.2.2] - 2026-11-22\n\n### \u4FEE\u590D\n- \u4E13\u6CE8\u8BA1\u65F6\u591A\u5B9E\u4F8B\u8BEF\u5224\u540E\u4E0D\u518D\u5361\u6B7B\uFF1A\u63D0\u793A\u6587\u6848\u7ED9\u51FA\u6062\u590D\u8DEF\u5F84\uFF0C\u77E5\u8BC6\u5730\u5C42\u9875\u6309\u94AE\u53D8\u4E3A\u300C\u63A5\u7BA1\u4E13\u6CE8\u8BA1\u65F6\u300D\uFF0C\u4E5F\u53EF\u4ECE `start()` / `toggle()` \u76F4\u63A5\u63A5\u7BA1\u3002\n- \u6240\u6709\u7528\u6237\u53EF\u89C1\u6587\u6848\u4E2D\u7684\u300C\u756A\u8304\u949F\u300D\u7EDF\u4E00\u4E3A\u300C\u4E13\u6CE8\u8BA1\u65F6 / \u4E13\u6CE8\u300D\uFF0C\u4E0E 1.2.1 \u7684\u5B9A\u4F4D\u8C03\u6574\u4FDD\u6301\u4E00\u81F4\u3002\n\n## [1.2.1] - 2026-11-22\n\n### \u53D8\u66F4\n- \u756A\u8304\u949F\u91CD\u65B0\u5B9A\u4F4D\u4E3A\u300C\u4E13\u6CE8\u65F6\u957F\u91C7\u96C6\u300D\uFF1A\u5165\u53E3\u4ECE\u4ECA\u65E5\u9875\u4E3B\u64CD\u4F5C\u884C\u79FB\u5230\u77E5\u8BC6\u5730\u5C42\u9875\uFF0C\u6309\u94AE\u7A7A\u95F2\u65F6\u663E\u793A\u300C\u5F00\u59CB\u4E13\u6CE8\uFF08\u8BB0\u5165\u7EDF\u8BA1\uFF09\u300D\uFF1B\u65B0\u589E `focusTrackingEnabled` \u8BBE\u7F6E\uFF08\u9ED8\u8BA4\u5F00\uFF09\uFF0C\u5173\u95ED\u540E\u4E0D\u663E\u793A\u6309\u94AE\u4E14\u5730\u5C42\u4E13\u6CE8\u5C42\u4E3A 0\u3002\u4E13\u6CE8\u6570\u636E\u4ECD\u53EA\u5199\u5165\u5F53\u65E5\u7EDF\u8BA1\u4E0E\u5BFC\u51FA\uFF0C\u4E0D\u8FDB\u5165\u53D8\u66F4\u65F6\u95F4\u7EBF\u3002\n\n### \u4FEE\u590D\n- \u5904\u7406 Obsidian \u5BA1\u6838\u5668\u544A\u8B66\uFF1A\u6062\u590D Node \u6A21\u5757\u7C7B\u578B\u5316\u5C01\u88C5\u6D88\u9664 `no-unsafe-*`\uFF1B\u79FB\u9664 `AgentApi` \u7684\u7C7B/\u63A5\u53E3\u5408\u5E76\uFF0C\u6539\u4E3A\u663E\u5F0F\u59D4\u6258\uFF1B\u8BBE\u7F6E\u9875\u7528 CSS \u7C7B\u66FF\u4EE3\u76F4\u63A5\u6837\u5F0F\u8D4B\u503C\uFF1B\u65F6\u95F4\u7EBF\u7528 `createEl` \u8F85\u52A9\uFF1B`onunload` \u6539\u4E3A\u540C\u6B65\u7B7E\u540D\uFF1B`window.setTimeout` \u8DE8\u7A97\u53E3\u517C\u5BB9\uFF1B\u8DE8\u7A97\u53E3 `instanceof`\u3002\n\n## [1.2.0] - 2026-11-22\n\n### \u65B0\u589E\n- \u4EA7\u54C1\u5B9A\u4F4D\u8C03\u6574\u4E3A\u300C\u672C\u5730\u53EF\u63A7\u7684 AI \u5199\u5165\u5BA1\u8BA1\u5C42\u300D\uFF1AREADME / \u5A01\u80C1\u6A21\u578B / Agent \u63A5\u5165\u793A\u4F8B\u91CD\u5199\uFF0C\u660E\u786E\u4E0E\u4F1A\u8BDD\u5185 diff \u7C7B\u5DE5\u5177\u7684\u5DEE\u5F02\u3002\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\uFF1A\u5408\u5E76\u8C03\u7528\u6D41\u6C34\u3001\u5F85\u5BA1\u5199\u5165\u3001\u5BA1\u6279\u51B3\u5B9A\u4E0E\u6587\u4EF6\u6865\u51B3\u7B56\uFF0C\u5F62\u6210\u53EF\u68C0\u7D22\u3001\u53EF\u8FC7\u6EE4\u7684\u5BA1\u8BA1\u4E8B\u4EF6\u6D41\u3002\n- \u5BA1\u8BA1\u5305\u5BFC\u51FA\uFF08JSON / CSV\uFF0C\u9ED8\u8BA4\u8131\u654F\uFF09\u3002\n- MCP \u65B0\u589E\u53EA\u8BFB\u5DE5\u5177 `get_change_timeline`\uFF0813 \u2192 14 \u5DE5\u5177\uFF0C`AGENT_API_VERSION` \u4FDD\u6301 1\uFF09\u3002\n- \u65B0\u589E `examples/`\uFF1AClaude Code skill\u3001OpenCode / Cursor \u914D\u7F6E\u7247\u6BB5\u4E0E\u5A01\u80C1\u6A21\u578B\u6587\u6863\u3002\n\n### \u53D8\u66F4\n- \u5BA1\u6279\u51B3\u5B9A\u8BB0\u5F55\u65F6\u95F4\u6233\uFF0C\u517C\u5BB9\u8BFB\u53D6\u65E7\u7684\u5B57\u7B26\u4E32\u683C\u5F0F\u3002\n- \u70ED\u529B\u56FE / \u901F\u8BB0 / \u756A\u8304\u949F\u7B49\u964D\u7EA7\u4E3A\u914D\u5957\u89C6\u56FE\uFF0C\u5B9E\u9A8C\u6027\u529F\u80FD\u9ED8\u8BA4\u5173\u95ED\u4E14\u4E0D\u518D\u4F5C\u4E3A\u4E3B\u5356\u70B9\u5BA3\u4F20\u3002\n- \u8BBE\u7F6E\u9875\u65B0\u589E\u300C\u7B80\u6D01 / \u5168\u90E8\u300D\u8BE6\u7565\u5207\u6362\uFF1A\u9ED8\u8BA4\u53EA\u663E\u793A\u7EA6 12 \u9879\u5BA1\u8BA1\u6838\u5FC3\u8BBE\u7F6E\uFF0C\u7EDF\u8BA1\u6743\u91CD\u3001\u68C0\u7D22\u589E\u5F3A\u4E0E\u5B9E\u9A8C\u6027\u9009\u9879\u6536\u8FDB\u300C\u5168\u90E8\u8BBE\u7F6E\u300D\uFF1B\u6240\u6709\u5B57\u6BB5\u4E0E\u5DF2\u6709\u8BBE\u7F6E\u503C\u4FDD\u7559\u3002\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u9ED8\u8BA4\u53EA\u663E\u793A\u5199\u5165\u76F8\u5173\u4E8B\u4EF6\u5E76\u6BCF\u9875 20 \u6761\uFF0C\u53EF\u52FE\u9009\u300C\u5305\u542B\u53EA\u8BFB\u8C03\u7528\u300D\u4E0E\u300C\u663E\u793A\u66F4\u591A\u300D\u3002\n\n## [1.1.1] - 2026-11-21\n\n### \u4FEE\u590D\n- \u751F\u6210\u6587\u4EF6\u7EDF\u4E00\u6309 LF \u5199\u51FA\uFF1A\u4FEE\u590D Windows \u4E0A\u56FA\u5316 CRLF \u5BFC\u81F4 Linux CI \u6784\u5EFA\u4EA7\u7269\u4E0E\u4ED3\u5E93\u4E0D\u4E00\u81F4\u3001dirty-tree \u6821\u9A8C\u5931\u8D25\u7684\u95EE\u9898\u3002\n\n### \u53D8\u66F4\n- \u4EE3\u7801\u7ED3\u6784\u6574\u7406\uFF08\u4E0D\u5F71\u54CD\u529F\u80FD\uFF09\uFF1A`version-bump.mjs` \u5F52\u4F4D\u5230 `scripts/`\uFF1B`tracker.ts` \u4ECE\u5355\u6587\u4EF6\u76EE\u5F55\u5E73\u94FA\u5230 `src/`\uFF1B`AgentApi` \u7684\u7EAF\u51FD\u6570\u4E0E\u5BA1\u6838\u961F\u5217\u5206\u522B\u62BD\u5230 `api-helpers.ts` / `api-review.ts`\uFF1B\u5355\u6D4B\u62C6\u4E3A `tests/suites/` \u56DB\u7EC4\u5E76\u5171\u4EAB `tests/helpers.ts`\u3002\n\n## [1.1.0] - 2026-11-21\n\n### \u4FEE\u590D\n- \u786E\u8BA4\uFF08confirm\uFF09\u6863\uFF1A\u4EBA\u5DE5\u5BA1\u6279\u7684\u9884\u89C8\u4E0E\u843D\u76D8\u5185\u5BB9\u7ED1\u5B9A\uFF08\u6302\u8D77\u65F6\u8BB0\u5F55 `before` \u7684 SHA-256\uFF0C\u91C7\u7EB3\u524D\u590D\u9A8C\uFF1B\u76EE\u6807\u5728\u6302\u8D77\u540E\u88AB\u4FEE\u6539\u6216\u62A2\u5148\u521B\u5EFA\u5219\u62D2\u7EDD\u91C7\u7EB3\uFF09\uFF0C\u5E76\u628A\u300C\u4FEE\u6539\u300D\u4E8B\u4EF6\u7EB3\u5165\u5931\u6548\u5224\u5B9A\u3002\n- \u672C\u5730 API\uFF1A\u6BCF\u6B21\u8BF7\u6C42\u4F7F\u7528\u72EC\u7ACB\u7684\u5199\u4E0A\u4E0B\u6587\uFF0C\u675C\u7EDD\u5E76\u53D1\u8BF7\u6C42\u4E32 agent / \u5F85\u5BA1 id\uFF1B\u540C\u4E00\u5F85\u5BA1\u9879\u5E76\u53D1\u91C7\u7EB3\u53EA\u843D\u76D8\u4E00\u6B21\u3002\n- \u6570\u636E\u5B58\u50A8\uFF1A\u4FDD\u5B58\u4E32\u884C\u5316 + \u5931\u8D25\u9000\u907F\u91CD\u8BD5\uFF0C\u5907\u4EFD\u6587\u4EF6\u540D\u52A0\u79D2/\u6BEB\u79D2/\u968F\u673A\u540E\u7F00\u907F\u514D\u5E76\u53D1\u8986\u76D6\uFF0C\u6062\u590D\u524D\u7B49\u5F85\u5728\u9014 IO \u7ED3\u675F\uFF1B\u63D2\u4EF6\u5378\u8F7D\u65F6\u5148\u5173 HTTP \u518D\u51B2\u5237\u4FDD\u5B58\u3002\n- \u672C\u5730 API\uFF1AGET \u4E0E\u5931\u8D25\u54CD\u5E94\uFF08401/400/413/404/500\uFF09\u4E0D\u518D\u5199\u5BA1\u8BA1\u6D41\u6C34\uFF1BHTTP \u670D\u52A1\u914D\u7F6E\u53D8\u66F4\u4E32\u884C\u5316\uFF0C\u5173\u95ED\u65F6\u4E3B\u52A8\u65AD\u5F00 keep-alive \u8FDE\u63A5\u3002\n- Agent \u53D8\u66F4\u5BA1\u67E5\uFF1A\u65E0\u65E7\u5FEB\u7167\u7684\u65B0\u5EFA\u7C7B\u5199\u5165\u4E5F\u63D0\u4F9B\u300C\u6807\u8BB0\u5DF2\u5BA1\u67E5\u300D\uFF0C\u5FBD\u7AE0\u4E0D\u518D\u53EA\u589E\u4E0D\u51CF\u3002\n- \u6743\u9650\u95E8\u7981\uFF1A`claimAgentTask` / `completeAgentTask` \u63A5\u5165 confirm \u6302\u8D77\uFF1B`addKnowledge` \u6700\u7EC8\u8DEF\u5F84\u7EDF\u4E00\u8FC7 `safeAgentPath`\uFF1B\u5F85\u5BA1\u91CD\u653E\u6539\u4E3A\u8FD0\u884C\u65F6\u6821\u9A8C\u53C2\u6570\uFF0C\u635F\u574F\u8BB0\u5F55\u8FD4\u56DE 400 \u800C\u975E 500\u3002\n\n### \u6539\u8FDB\n- \u6027\u80FD\uFF1A\u4ECA\u65E5\u9875\u5F85\u529E\u4E00\u6B21\u5168\u5E93\u626B\u63CF\u5206\u7EC4\uFF0C\u5DE5\u574A\u5FBD\u7AE0/\u8349\u7A3F/\u6765\u6E90\u5361\u5171\u7528\u626B\u63CF\u7F13\u5B58\uFF0C\u5BA1\u6838\u5217\u8868\u5FEB\u7167\u6279\u91CF\u5217\u4E3E\uFF0C\u70ED\u529B\u56FE tooltip \u7F13\u5B58\uFF1B\u81EA\u52A8\u5237\u65B0\u4E0D\u518D\u6253\u65AD\u8F93\u5165\u3002\n- \u5B9E\u9A8C\u6027\u529F\u80FD\uFF1A\u6708\u76F8\u65E5\u5386\u3001\u901F\u8BB0\u6F2B\u6B65\u3001\u6708\u62A5\u6D77\u62A5\u3001\u591A\u753B\u98CE\u5207\u6362\u6536\u8FDB\u8BBE\u7F6E\u5206\u533A\uFF0C\u9ED8\u8BA4\u5173\u95ED\u3002\n- \u7EDF\u8BA1\u53E3\u5F84\uFF1A\u660E\u786E\u8D21\u732E\u5206\u5C01\u9876\u3001\u7C98\u8D34\u8BCD\u6570\u3001\u6D3B\u8DC3\u65F6\u95F4\u4F30\u7B97\u4E0E\u5730\u5C42 AI \u5F52\u5C5E\uFF1B\u65E5\u5747\u6309\u6709\u8BB0\u5F55\u5929\u6570\u8BA1\u7B97\u3002\n- \u5DE5\u7A0B\uFF1Aopen full TypeScript strict\u3001\u6D4B\u8BD5\u72EC\u7ACB typecheck\u3001ESLint/stylelint \u4E0E\u53D1\u5E03\u6821\u9A8C\u8FDB\u5165 CI\uFF1B\u79FB\u9664\u6E90\u7801\u6587\u672C grep \u5F0F\u4F2A\u6D4B\u8BD5\u3002\n\n## [1.0.11] - 2026-11-21\n\n### \u4FEE\u590D\n- \u770B\u677F\u5F85\u529E\u53EA\u626B\u63CF\u65E5\u8BB0\u76EE\u5F55\u4E0E\u5E26 `#task` / `#todo` \u7684\u7B14\u8BB0\uFF1B\u6A21\u677F\u548C\u77E5\u8BC6\u7B14\u8BB0\u91CC\u7684\u9A8C\u6536\u6E05\u5355\u3001\u5B8C\u6210\u6807\u51C6\u4E0D\u518D\u88AB\u8BEF\u5F53\u6210\u5F85\u529E\uFF0C\u907F\u514D\u540C\u4E00\u4EFD\u68C0\u67E5\u9879\u53CD\u590D\u51FA\u73B0\u5728\u4ECA\u65E5/\u9057\u7559\u3002\n- \u786E\u8BA4\uFF08confirm\uFF09\u6A21\u5F0F\uFF1A\u6302\u8D77\u5199\u5165\u4E0D\u518D\u91CD\u590D\u8BA1\u5165\u53D8\u66F4\u5BA1\u67E5\uFF1B\u91C7\u7EB3\u540E\u8F6C\u5165\u53D8\u66F4\u5BA1\u67E5\u5E76\u4FDD\u7559\u56DE\u6EDA\u5165\u53E3\uFF0C\u9A73\u56DE\u540E\u79FB\u9664\u5BF9\u5E94\u8C03\u7528\u6D41\u6C34\uFF0C\u4E0D\u7559\u300C\u76EE\u6807\u5DF2\u5220\u9664\u300D\u7684\u5E7D\u7075\u5BA1\u8BA1\u884C\u3002\n\n## [1.0.10] - 2026-11-21\n\n### \u4FEE\u590D\n- \u667A\u80FD\u4F53\u5DE5\u574A\uFF1A\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8\u7684\u53D8\u66F4\u8BB0\u5F55\u4E0D\u518D\u9759\u9ED8\u9690\u85CF\uFF0C\u6539\u4E3A\u663E\u793A\u300C\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8\u300D\u5931\u6548\u884C\u5E76\u63D0\u4F9B\u300C\u6807\u8BB0\u5DF2\u5BA1\u67E5\u300D\uFF0C\u9875\u7B7E\u5FBD\u7AE0\u4E0E\u53D8\u66F4\u5217\u8868\u53E3\u5F84\u4E00\u81F4\u3002\n\n## [1.0.9] - 2026-11-21\n\n### \u65B0\u589E\n- \u770B\u677F\u300C\u8FDE\u63A5\u4E0E\u8C03\u7528\u72B6\u6001\u300D\u6539\u4E3A\u6309\u5BA2\u6237\u7AEF\u5C55\u793A\uFF1A\u7D2F\u8BA1\u8C03\u7528\u3001\u8FD1 24 \u5C0F\u65F6\u3001\u8FD1 7 \u5929\u3001\u6700\u8FD1\u8C03\u7528\u65F6\u95F4\u4E0E\u5DE5\u5177\uFF1B\u6700\u8FD1 5 \u5206\u949F\u6709\u8C03\u7528\u65F6\u663E\u793A\u6D3B\u8DC3\u5FBD\u7AE0\u3002\n- \u672A\u5E26\u7F72\u540D\u7684\u8C03\u7528\u7EDF\u4E00\u663E\u793A\u300C\u672A\u7F72\u540D\u5BA2\u6237\u7AEF\u300D\uFF0C\u5DF2\u77E5\u5BA2\u6237\u7AEF id \u6620\u5C04\u4E3A\u53EF\u8BFB\u540D\u79F0\uFF08Qoder\u3001Cursor\u3001Claude Desktop \u7B49\uFF09\u3002\n- \u65B0\u589E\u6309\u5BA2\u6237\u7AEF\u7684\u8C03\u7528\u805A\u5408\u6301\u4E45\u5316\uFF08\u5C0F\u65F6\u6876/\u65E5\u671F\u6876\uFF09\uFF0C\u7D2F\u8BA1\u6570\u4E0E\u957F\u7A97\u53E3\u4E0D\u518D\u53D7 500 \u6761\u8C03\u7528\u6D41\u6C34\u4E0A\u9650\u5F71\u54CD\uFF1B\u65E7\u6570\u636E\u5347\u7EA7\u65F6\u6309\u73B0\u6709\u6D41\u6C34\u4E00\u6B21\u6027\u91CD\u5EFA\u3002\n- \u72B6\u6001\u5361\u6BCF 30 \u79D2\u539F\u5730\u5237\u65B0\u6D3B\u8DC3\u5FBD\u7AE0\u4E0E\u7A97\u53E3\u8BA1\u6570\uFF0C\u4E0D\u6574\u9875\u91CD\u7ED8\u3001\u4E0D\u6253\u65AD\u6EDA\u52A8\u3002\n\n### \u5BA1\u6838\u6574\u6539\n- \u65B0\u589E\u7C7B\u578B\u5316 Node \u5305\u88C5\u5C42 `src/utils/node.ts`\uFF1A`fs`/`os`/`http`/`crypto` \u53EA\u7ECF\u8BE5\u5C42\u8C03\u7528\uFF0C\u5BA1\u6838\u5668\u4E0D\u518D\u628A Node \u5185\u7F6E\u6A21\u5757\u5224\u4E3A `any`\uFF0C`no-unsafe-*` \u544A\u8B66\u6E05\u96F6\u3002\n- `tsconfig` \u7684 `lib` \u63D0\u5347\u5230 `ES2020` \u5E76\u5F00\u542F `strictBindCallApply`\uFF0C\u6D88\u9664 `trimEnd`/`flat`/`flatMap` \u4E0E `bind` \u76F8\u5173\u7684\u8BEF\u62A5\u3002\n- \u6D6E\u52A8\u7A97\u53E3\u517C\u5BB9\uFF1A\u63D0\u793A\u6846\u4E0E\u6D77\u62A5\u7ED8\u5236\u6539\u7528 `ownerDocument`\uFF0C\u4E0D\u518D\u4F9D\u8D56\u5168\u5C40 `document`\u3002\n- \u5B57\u7B26\u4E32\u8F6C\u6362\u6539\u4E3A\u663E\u5F0F `typeof` \u5224\u5B9A\uFF0C\u6D88\u9664 `no-base-to-string`\u3002\n- \u8BBE\u7F6E\u9875\u5237\u65B0\u7EDF\u4E00\u8D70\u79C1\u6709 `renderSettings()`\uFF0C\u7C7B\u5185\u4E0D\u518D\u53CD\u590D\u8C03\u7528\u5DF2\u5F03\u7528\u7684 `display()`\u3002\n- \u751F\u6210\u6587\u4EF6 `src/changelog.ts`\u3001`src/agent/bridge-source.ts` \u7EB3\u5165\u7248\u672C\u5E93\uFF0C\u5BA1\u6838\u68C0\u51FA\u65E0\u9700\u5148\u6784\u5EFA\u5373\u53EF\u5B8C\u6574\u5BA1\u9605\u3002\n- CHANGELOG \u5386\u53F2\u6761\u76EE\u79FB\u9664\u914D\u7F6E\u76EE\u5F55\u540D\u786C\u7F16\u7801\uFF0C\u907F\u514D `hardcoded-config-path` \u544A\u8B66\u3002\n\n## [1.0.8] - 2026-11-21\n\n### \u5BA1\u6838\u6574\u6539\n- \u6E05\u7406\u81EA\u52A8\u5BA1\u6838\u7684\u4EE3\u7801\u536B\u751F\u544A\u8B66\uFF1A\u5220\u9664\u672A\u4F7F\u7528\u7684\u5BFC\u5165\u4E0E\u53D8\u91CF\uFF0C\u7528\u7C7B\u578B\u8C13\u8BCD\u66FF\u4EE3\u591A\u4F59\u65AD\u8A00\uFF0C\u7B14\u8BB0\u94FE\u63A5\u8BFB\u53D6\u7EDF\u4E00\u8D70 `frontmatterOf`\uFF0C\u672C\u5730 API \u670D\u52A1\u5668\u53E5\u67C4\u6539\u7528 `ReturnType<typeof createServer>`\u3002\n- README \u4E0E\u4E2D\u6587 README \u8865\u5145\u884C\u4E3A\u62AB\u9732\uFF1A\u770B\u677F\u7EDF\u8BA1\u4EC5\u5728\u672C\u5730\u679A\u4E3E\u5E93\u5185\u7B14\u8BB0\u8DEF\u5F84\u4E0E\u5143\u6570\u636E\uFF0C\u4E0D\u4E0A\u4F20\uFF1B\u526A\u8D34\u677F\u5199\u5165\u53EA\u53D1\u751F\u5728\u70B9\u51FB\u300C\u590D\u5236\u300D\u65F6\u3002\n\n## [1.0.7] - 2026-11-21\n\n### \u4E0A\u67B6\u53CD\u9988\n- \u4E3B `README.md` \u6539\u4E3A\u7EAF\u82F1\u6587\u6587\u6863\uFF0C\u5B8C\u6574\u4E2D\u6587\u8BF4\u660E\u79FB\u5230 `README.zh-CN.md`\uFF0C\u4E24\u4EFD\u6587\u4EF6\u9876\u90E8\u4E92\u94FE\uFF1B\u4FEE\u590D\u81EA\u52A8\u5BA1\u6838\u300CREADME \u4E0D\u542B\u82F1\u6587\u300D\u7684\u8BEF\u5224\u3002\n- \u7248\u672C\u5FBD\u7AE0\u540C\u6B65\u4E0E\u53D1\u5E03\u6821\u9A8C\u540C\u65F6\u8986\u76D6\u4E24\u4EFD README\uFF0C\u5355\u6D4B\u65B0\u589E\u300C\u4E3B README \u4E0D\u5F97\u542B\u4E2D\u6587\u5B57\u9762\u91CF\u300D\u65AD\u8A00\u3002\n\n### \u5BA1\u6838\u6574\u6539\n- \u79FB\u9664\u5168\u90E8 `innerHTML` / `insertAdjacentHTML` \u5199\u5165\uFF1A\u56FE\u8868\u3001\u6A2A\u5E45\u3001\u70ED\u529B\u56FE\u4E0E\u63D0\u793A\u6539\u7528 `createEl`/`createDiv` \u4E0E\u53D7\u4FE1\u4EFB SVG \u63D2\u5165\u51FD\u6570\u3002\n- \u7528 Obsidian \u539F\u751F\u786E\u8BA4\u5F39\u7A97\u66FF\u6362\u5168\u90E8 `window.confirm`\uFF0C\u53D6\u6D88\u65F6\u6062\u590D\u6309\u94AE\u4E0E\u4E0B\u62C9\u6846\u72B6\u6001\u3002\n- \u79FB\u9664 `require()` \u52A8\u6001\u52A0\u8F7D\uFF1A`fs`/`os`/`http`/`crypto` \u6539\u4E3A\u9759\u6001\u5BFC\u5165\uFF0C\u5220\u9664 `builtin-modules` \u4F9D\u8D56\u5E76\u663E\u5F0F\u58F0\u660E Node \u5916\u90E8\u6A21\u5757\u3002\n- \u4E0D\u518D\u786C\u7F16\u7801\u914D\u7F6E\u76EE\u5F55\u540D\uFF1A\u6062\u590D\u526F\u672C\u3001\u5907\u4EFD\u76EE\u5F55\u4E0E Agent \u8DEF\u5F84\u4FDD\u62A4\u7EDF\u4E00\u4F7F\u7528 `Vault#configDir`\u3002\n- \u5220\u9664\u6587\u4EF6\u6539\u7528 `FileManager.trashFile()`\uFF0C\u901F\u8BB0\u8349\u7A3F\u6539\u7528 `App#loadLocalStorage`/`saveLocalStorage`\uFF0C\u5185\u8054\u6837\u5F0F\u6539\u7528 `setCssStyles()`\u3002\n- \u8BBE\u7F6E\u9875\u6807\u9898\u6539\u7528 `Setting#setHeading()`\uFF0C\u6E05\u7406\u672A\u4F7F\u7528\u53D8\u91CF\u3001\u5197\u4F59\u65AD\u8A00\u4E0E\u6B63\u5219\u8F6C\u4E49\u3002\n- \u6E05\u7406 CSS \u5BA1\u6838\u8B66\u544A\uFF1A\u79FB\u9664\u91CD\u590D\u7684 `background` \u56DE\u9000\u3001\u53BB\u6389\u5168\u90E8 `!important`\uFF08\u6539\u4E3A\u66F4\u5177\u4F53\u7684\u6309\u94AE\u9009\u62E9\u5668\uFF09\u3001\u79FB\u9664\u90E8\u5206\u652F\u6301\u7684 `text-decoration-color`\uFF1B\u70ED\u529B\u56FE\u6708\u4EFD\u8F68\u9053\u6539\u7528\u683C\u5B50\u5C3A\u5BF8\u53D8\u91CF\uFF0C\u8C03\u6574\u683C\u5B50\u5927\u5C0F\u65F6\u6807\u7B7E\u4ECD\u5BF9\u9F50\u3002\n- `minAppVersion` \u63D0\u5347\u5230 `1.8.7`\uFF0C\u4E0E\u4E0A\u8FF0 API \u7684\u6700\u4F4E\u7248\u672C\u8981\u6C42\u5BF9\u9F50\u3002\n\n## [1.0.6] - 2026-11-21\n\n### \u4E0A\u67B6\u53CD\u9988\n- \u79FB\u9664 OpenCode \u7248\u672C\u547D\u4EE4\u63A2\u6D4B\uFF1A\u63D2\u4EF6\u4E0D\u518D\u8C03\u7528\u5B50\u8FDB\u7A0B\u6A21\u5757\uFF1B\u65B0\u914D\u7F6E\u7EDF\u4E00\u6309 OpenCode v2 \u5E03\u5C40\u5199\u5165\uFF0C\u5DF2\u6709\u914D\u7F6E\u4ECD\u6309\u5F62\u72B6\u5224\u5B9A v1/v2\u3002\n- README \u660E\u786E Node `fs` \u7684\u7528\u9014\u8FB9\u754C\uFF08MCP \u5BA2\u6237\u7AEF\u914D\u7F6E\u3001\u63D2\u4EF6\u5185\u6865\u63A5\u811A\u672C\u3001\u5FEB\u7167\u76EE\u5F55\uFF09\uFF0C\u5E76\u58F0\u660E\u4E0D\u6267\u884C shell \u547D\u4EE4\u3002\n\n## [1.0.5] - 2026-11-21\n\n### \u4E0A\u67B6\u53CD\u9988\n- Release \u8D44\u4EA7\u53EA\u4FDD\u7559 Obsidian \u4F1A\u4E0B\u8F7D\u7684 `main.js`\u3001`manifest.json`\u3001`styles.css`\uFF1B\u4E0D\u518D\u4E0A\u4F20 `mcp-server/index.mjs` \u4E0E\u6574\u5305 zip\u3002\n- \u53D1\u5E03\u5DE5\u4F5C\u6D41\u4E3A\u4E09\u4E2A\u8D44\u4EA7\u751F\u6210 GitHub build provenance attestations\uFF08`actions/attest@v4`\uFF09\u3002\n- README \u624B\u52A8\u5B89\u88C5\u6539\u4E3A\u4E0B\u8F7D\u4E09\u4E2A\u6587\u4EF6\uFF1BAgent \u6865\u63A5\u811A\u672C\u4ECD\u7531\u63D2\u4EF6\u5728\u914D\u7F6E\u65F6\u5199\u5165\u3002\n\n## [1.0.4] - 2026-11-21\n\n### \u4E0A\u67B6\u51C6\u5907\n- `manifest.json` \u6807\u8BB0 `isDesktopOnly: true`\uFF1A\u4E00\u952E\u914D\u7F6E\u3001\u5FEB\u7167\u4E0E\u5378\u8F7D\u4F9D\u8D56 Node \u6587\u4EF6\u7CFB\u7EDF\u4E0E\u5B50\u8FDB\u7A0B\uFF0C\u79FB\u52A8\u7AEF\u4E0D\u518D\u5B89\u88C5\u3002\n- README \u8865\u5145\u7F51\u7EDC\u4F7F\u7528\u4E0E\u5E93\u5916\u6587\u4EF6\u8BBF\u95EE\u62AB\u9732\uFF1A\u672C\u5730 Agent API \u4EC5\u76D1\u542C `127.0.0.1`\u3001Ollama \u8D70\u672C\u673A\u56DE\u73AF\u5E76\u53EF\u56DE\u9000\u3001\u5BA2\u6237\u7AEF\u914D\u7F6E\u8BFB\u5199\u4F4D\u4E8E\u7528\u6237\u4E3B\u76EE\u5F55/APPDATA\u3001\u65E0\u9065\u6D4B\u4E0E\u4E91\u4E0A\u4F20\u3002\n- \u53D1\u5E03\u6807\u7B7E\u6539\u7528\u4E0D\u5E26 `v` \u524D\u7F00\u7684\u7248\u672C\u53F7\uFF0C\u6EE1\u8DB3\u793E\u533A\u76EE\u5F55\u7684 Release \u7248\u672C\u5339\u914D\uFF1B\u53D1\u5E03\u5DE5\u4F5C\u6D41\u540C\u65F6\u63A5\u53D7 `v*` \u4E0E\u6570\u5B57\u5F00\u5934\u6807\u7B7E\u3002\n\n## [1.0.3] - 2026-11-21\n\n### \u4FEE\u590D\n- \u300C\u4E00\u952E\u8FC1\u79FB\u300D\u5728\u76EE\u6807 `Sediment/` \u5C1A\u672A\u521B\u5EFA\u65F6\u5931\u8D25\uFF1AObsidian \u7684 rename \u4E0D\u4F1A\u81EA\u52A8\u521B\u5EFA\u76EE\u6807\u76EE\u5F55\uFF0C\u73B0\u5728\u79FB\u52A8\u524D\u9010\u7EA7\u8865\u5EFA\u76EE\u6807\u76EE\u5F55\uFF08\u542B\u5D4C\u5957\u5B50\u76EE\u5F55\uFF09\u3002\n- \u5FEB\u901F\u91CD\u5F00 Obsidian \u65F6\u756A\u8304\u949F\u88AB\u8BEF\u5224\u4E3A\u300C\u53E6\u4E00\u5B9E\u4F8B\u6B63\u5728\u4F7F\u7528\u300D\u800C\u7981\u7528\uFF1A\u6B63\u5E38\u5173\u7A97/\u91CD\u8F7D\u4F1A\u5199\u540C\u6B65\u91CA\u653E\u6807\u8BB0\uFF0C\u4E0B\u6B21\u542F\u52A8\u7ACB\u5373\u63A5\u7BA1\uFF1B\u771F\u6B63\u591A\u5F00\u4E0E\u5D29\u6E83\u6B8B\u7559\u4ECD\u7531\u5FC3\u8DF3\u7A97\u53E3\u4FDD\u62A4\u3002\n\n## [1.0.2] - 2026-11-21\n\n### \u65B0\u589E\n- \u5F85\u5BA1\u5199\u5165\u5931\u6548\u68C0\u6D4B\uFF1A\u76EE\u6807\u88AB\u5220\u9664/\u79FB\u52A8\u540E\u6807\u8BB0 stale\uFF08\u542F\u52A8\u5BF9\u8D26 + \u5220\u9664/\u91CD\u547D\u540D\u5373\u65F6\u6807\u8BB0 + \u91C7\u7EB3\u524D\u590D\u9A8C\uFF09\uFF0C\u5931\u6548\u9879\u53EA\u5141\u8BB8\u9A73\u56DE\u540E\u7531 Agent \u91CD\u53D1\u3002\n- \u770B\u677F\u300C\u77E5\u8BC6\u5E93\u73B0\u72B6\u300D\u5361\uFF1A\u5B9E\u65F6\u626B\u63CF\u77E5\u8BC6\u5E93\u603B\u91CF\u3001\u5F85\u5BA1\u8349\u7A3F\u3001\u5DF2\u91C7\u7EB3\u3001\u6765\u6E90\u672A\u767B\u8BB0\uFF0C\u4E0E\u5386\u53F2\u6D3B\u52A8\u7EDF\u8BA1\u53E3\u5F84\u4E92\u8865\u3002\n- Agent \u5728\u77E5\u8BC6\u5E93\u76EE\u5F55\u65B0\u5EFA\u7B14\u8BB0\u81EA\u52A8\u767B\u8BB0 `source: agent` \u7B49\u6765\u6E90\u5C5E\u6027\uFF1B\u5DE5\u574A\u65B0\u589E\u300C\u6765\u6E90\u672A\u767B\u8BB0\u300D\u5361\uFF0C\u53EF\u4E00\u952E\u6807\u8BB0\u4E3A\u4EBA\u5DE5\u6765\u6E90\u3002\n- \u7B14\u8BB0\u5065\u5EB7\u5EA6\u6269\u4E3A\u516D\u9879\uFF1A\u65B0\u589E\u8349\u7A3F\u6EDE\u7559\uFF0814 \u5929\uFF09\u3001\u7591\u4F3C\u91CD\u590D\u6807\u9898\u3001\u7A7A\u58F3\u7B14\u8BB0\u3002\n- \u5468\u590D\u76D8\u3001\u77E5\u8BC6\u7B14\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u3001\u5065\u5EB7\u4EFB\u52A1\u4E0E\u68C0\u7D22\u6807\u9898\u652F\u6301\u82F1\u6587\u8F93\u51FA\u3002\n- \u53EF\u9009 Ollama embedding \u8BED\u4E49\u68C0\u7D22\uFF08\u9ED8\u8BA4\u5173\u95ED\uFF0C\u4E0D\u53EF\u7528\u81EA\u52A8\u56DE\u9000 TF-IDF\uFF09\uFF1B\u8BBE\u7F6E\u65B0\u589E\u300C\u68C0\u7D22\u589E\u5F3A\u300D\u5206\u533A\u3002\n- \u793E\u533A\u5E02\u573A\u63D0\u4EA4\u6E05\u5355\u6539\u4E3A\u672C\u5730\u7EF4\u62A4\uFF08\u4E0D\u5165\u5E93\uFF09\uFF0Cmanifest \u63CF\u8FF0\u6539\u82F1\u6587\u3002\n- \u6587\u4EF6\u6865\uFF08\u5B9E\u9A8C\uFF0C\u9ED8\u8BA4\u5173\u95ED\uFF09\uFF1A\u975E MCP \u667A\u80FD\u4F53\u53EF\u628A `write_note` / `patch_note` / `add_knowledge` \u63D0\u6848\u5199\u5165\u63D2\u4EF6\u76EE\u5F55 `bridge/proposals/`\uFF0C\u5BFC\u5165\u5DE5\u574A\u5F85\u5BA1\u961F\u5217\uFF1B\u91C7\u7EB3/\u9A73\u56DE\u7ED3\u679C\u5199\u5165 `bridge/decisions/` \u4F9B\u667A\u80FD\u4F53\u8F6E\u8BE2\u3002\u73B0\u6709 MCP \u901A\u9053\u4E0E\u5DE5\u5177\u4E0D\u53D8\u3002\n\n### \u6539\u8FDB\n- \u7EDF\u8BA1\u53E3\u5F84\u533A\u7684 5 \u9879\u6743\u91CD\u6536\u8FDB\u300C\u9AD8\u7EA7\u6743\u91CD\u300D\u6298\u53E0\u533A\uFF0C\u5C01\u9876\u4E24\u9879\u4FDD\u6301\u53EF\u89C1\u3002\n- \u4E94\u9879\u9ED8\u8BA4\u76EE\u5F55\u7EDF\u4E00\u6536\u8FDB `Sediment/`\uFF08\u65E5\u8BB0\u3001\u590D\u76D8\u3001Agent \u65E5\u5FD7\u3001\u77E5\u8BC6\u6C89\u6DC0\u3001\u5907\u4EFD\uFF09\uFF0C\u907F\u514D\u4E0E\u5E93\u5185\u65E2\u6709\u76EE\u5F55\u649E\u540D\uFF1B\u8BBE\u7F6E\u9875\u65B0\u589E\u300C\u65E7\u7248\u76EE\u5F55\u8FC1\u79FB\u300D\u6309\u94AE\uFF0C\u6309\u6587\u4EF6\u9010\u4E2A\u79FB\u52A8\u5E76\u4FDD\u7559 Obsidian \u94FE\u63A5\uFF0C\u51B2\u7A81\u76EE\u5F55\u6574\u4F53\u8DF3\u8FC7\u3001\u5931\u8D25\u81EA\u52A8\u56DE\u6EDA\uFF0C\u4EC5\u8FC1\u79FB\u4ECD\u662F\u65E7\u9ED8\u8BA4\u503C\u7684\u76EE\u5F55\u3002\n\n## [1.0.1] - 2026-11-20\n\n### \u6539\u8FDB\n- \u53D1\u5E03\u6D41\u6C34\u7EBF\u5347\u7EA7 Node 22 \u8FD0\u884C\u65F6\uFF1Acheckout v7\u3001setup-node v7\u3001action-gh-release v3\uFF08v3 \u4EC5\u8FD0\u884C\u65F6\u8FC1\u79FB\uFF0C\u8F93\u5165\u4E0D\u53D8\uFF09\uFF0C\u6D88\u9664 GitHub Actions Node 20 \u5F03\u7528\u8B66\u544A\n- CI \u6784\u5EFA Node 18\uFF08\u5DF2 EOL\uFF09\u5347\u7EA7 22 LTS\n\n## [1.0.0] - 2026-11-21\n\n### \u65B0\u589E\n- OpenCode \u4E00\u952E\u914D\u7F6E v1/v2 \u53CC\u5E03\u5C40\u9002\u914D\uFF1A\u6309\u914D\u7F6E\u5F62\u72B6\u5224\u5B9A\uFF08v1 \u76F4\u6302\u6761\u76EE\u4F18\u5148\uFF0C\u5176\u6B21 mcp.servers\uFF09\uFF0C\u5F62\u72B6\u65E0\u7EBF\u7D22\u65F6\u6309\u672C\u673A OpenCode \u7248\u672C\u63A2\u6D4B\uFF0C\u63A2\u6D4B\u5931\u8D25\u9ED8\u8BA4 v2\uFF1B\u5199\u5165\u539F\u751F\u7ED3\u6784\uFF08type:local + command \u6570\u7EC4 + environment\uFF09\uFF0Cv2 \u7528\u5BF9\u8C61 timeout\u3001v1 \u7528 enabled + \u6570\u5B57 timeout\n- \u914D\u7F6E\u8FC1\u79FB\u81EA\u6108\uFF1A\u5199\u5165 v2 \u65F6\u6E05\u7406 v1 \u76F4\u6302\u6B8B\u7559\uFF0C\u5199\u5165 v1 \u65F6\u6E05\u7406 servers \u5185\u65E7\u6761\u76EE\u5E76\u79FB\u9664\u7A7A servers \u952E\uFF0C\u907F\u514D\u65E7\u7248\u8BEF\u8BFB\n- Windsurf Next \u5BA2\u6237\u7AEF\u5019\u9009\uFF08~/.codeium/windsurf-next/mcp_config.json\uFF09\n- \u4E00\u952E\u914D\u7F6E\u5355\u5143\u6D4B\u8BD5 +12\uFF08\u5E03\u5C40\u5224\u5B9A\u3001\u53CC\u5E03\u5C40\u5199\u5165\u3001\u8FC1\u79FB\u6E05\u7406\u3001\u6865\u63A5\u590D\u7528\u3001\u7247\u6BB5\u8F93\u51FA\u3001\u5019\u9009\u8DEF\u5F84\uFF09\uFF1B\u53E6\u52A0\u5BA1\u6838\u884C\u53EF\u8BFB\u6027\u4E0E\u6062\u590D\u5165\u53E3\u8FC1\u79FB\u56DE\u5F52 2 \u9879\uFF0C\u5168\u91CF 153 \u9879\n\n### \u6539\u8FDB\n- \u6570\u636E\u5FEB\u7167\u6062\u590D\u5217\u8868\u4ECE\u667A\u80FD\u4F53\u5DE5\u574A\u632A\u5230\u8BBE\u7F6E\u9875\u5907\u4EFD\u5206\u533A\uFF08\u4FDD\u7559\u4EFD\u6570\u4E0B\u65B9\uFF09\uFF0C\u5DE5\u574A\u56DE\u5F52\u7EAF\u5BA1\u6838\u961F\u5217\uFF08\u8349\u7A3F/\u5F85\u5BA1\u5199\u5165/\u53D8\u66F4\u5BA1\u67E5/Agent \u5F85\u529E\uFF09\uFF1B\u6062\u590D\u5B89\u5168\u6D41\u7A0B\u4E0D\u53D8\uFF1A\u4E8C\u6B21\u786E\u8BA4\u2192\u6062\u590D\u526F\u672C\u2192\u683C\u5F0F\u6821\u9A8C\u2192\u5199\u56DE\u91CD\u8F7D\n\n### \u4FEE\u590D\n- OpenCode \u4E00\u952E\u914D\u7F6E\u4E0D\u751F\u6548\uFF1A\u6B64\u524D\u5BF9\u6240\u6709\u5BA2\u6237\u7AEF\u5199 Claude \u98CE\u683C\u6761\u76EE\uFF08command \u5B57\u7B26\u4E32 + args\uFF09\uFF0COpenCode v1/v2 \u5747\u4E0D\u8BC6\u522B\uFF1B\u73B0\u6309\u5BA2\u6237\u7AEF\u539F\u751F schema \u5199\u5165\uFF0C\u5B9E\u6D4B `opencode mcp list` \u8FDE\u63A5\u6210\u529F\n- Cline \u914D\u7F6E\u8DEF\u5F84\u4FEE\u6B63\uFF1ACLI \u4E3A ~/.cline/data/settings/cline_mcp_settings.json\uFF0CVS Code \u6269\u5C55\u4E3A globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json\uFF0C\u539F ~/.cline/mcp_settings.json \u4E24\u8005\u7686\u975E\n- Cline \u6761\u76EE\u4E0D\u518D\u5199 timeout\uFF1ACline \u6309\u79D2\u89E3\u91CA\uFF0C\u5199 60000 \u4F1A\u88AB\u8BEF\u8BFB\u4E3A 60000 \u79D2\uFF1B\u5176\u4F59\u5BA2\u6237\u7AEF\u4FDD\u6301 60000 \u6BEB\u79D2\n- \u79FB\u9664\u65E0\u6548\u5019\u9009 ~/.opencode.json\uFF1AOpenCode \u4EFB\u4F55\u7248\u672C\u90FD\u4E0D\u8BFB\u53D6\u8BE5\u4F4D\u7F6E\n- isAgentConfigured \u517C\u5BB9 OpenCode \u53CC\u4F4D\u7F6E\uFF08v1 \u76F4\u6302\u4E0E v2 servers\uFF09\uFF0C\u5DF2\u914D\u7F6E\u72B6\u6001\u4E0D\u518D\u6F0F\u62A5\n- \u5BA1\u6838\u884C\u53EF\u8BFB\u6027\uFF1A\u5BA1\u6279\u6309\u94AE mod-cta \u767D\u5B57\u843D\u6D45\u5E95\uFF08\u5BF9\u6BD4\u5EA6 1.1:1 \u5168\u9690\u5F62\uFF09\u6062\u590D\u5F3A\u8C03\u5E95+\u663E\u5F0F\u5B57\u8272\uFF085.70:1\uFF09\uFF1B\u5F85\u5BA1\u5199\u5165/\u53D8\u66F4\u5BA1\u67E5/\u5FEB\u7167\u6062\u590D\u884C\u4E0D\u518D\u590D\u7528 112px \u5143\u4FE1\u606F\u5217\u4E0E faint 10px\uFF08485px \u5185\u5BB9\u622A\u5230 112px\u30012.85:1\uFF09\uFF0C\u6539\u72EC\u7ACB\u5E03\u5C40\u5360\u6EE1\u5269\u4F59\u5BBD + muted 11px\uFF085.74:1\uFF09+ \u60AC\u505C\u5168\u6587\u63D0\u793A\n\n## [0.9.8] - 2026-11-20\n\n### \u65B0\u589E\n- \u786E\u8BA4\uFF08confirm\uFF09\u5DE5\u4F5C\u6A21\u5F0F\u771F\u5B9E\u751F\u6548\uFF1AAgent \u5199\u8BF7\u6C42\u6302\u8D77\u4E3A\u300C\u5F85\u5BA1\u5199\u5165\u300D\uFF0C\u5728\u667A\u80FD\u4F53\u5DE5\u574A\u9010\u6761\u5DEE\u5F02\u9884\u89C8\u3001\u91C7\u7EB3\u6216\u9A73\u56DE\uFF1B\u76EE\u6807\u6587\u4EF6\u5728\u6302\u8D77\u540E\u88AB\u4FEE\u6539\u65F6\u91C7\u7EB3\u62A5\u7248\u672C\u51B2\u7A81\uFF0C\u907F\u514D\u8986\u76D6\u4EBA\u5DE5\u7F16\u8F91\u3002\u9ED8\u8BA4\u5DE5\u4F5C\u6A21\u5F0F\u5373 confirm\uFF0C\u6B64\u524D\u7248\u672C\u8BE5\u884C\u4E3A\u672A\u843D\u5730\uFF0C\u672C\u7248\u8D77\u5F3A\u5236\u6267\u884C\n- data.json \u6570\u636E\u5FEB\u7167\uFF1A\u5907\u4EFD\u5FEB\u7167\u5217\u8868\u4E0E\u4E00\u952E\u6062\u590D\uFF08\u6062\u590D\u524D\u4E8C\u6B21\u786E\u8BA4\u3001\u81EA\u52A8\u521B\u5EFA\u6062\u590D\u526F\u672C\u3001\u5931\u8D25\u663E\u8457\u544A\u8B66\uFF09\n- \u77E5\u8BC6\u5730\u5C42\u5256\u9762\u4E3B\u89C6\u56FE\uFF1A\u4EBA/AI/\u4EFB\u52A1/\u4E13\u6CE8\u6309\u6708\u5806\u53E0\u6210\u5730\u5C42\u6A2A\u622A\u9762\uFF0C\u70ED\u529B\u56FE\u964D\u4E3A\u9644\u5C5E\u89C6\u56FE\n- Agent \u9875\u7B7E\u5F85\u5BA1\u6570\u91CF\u5FBD\u7AE0\uFF08\u8349\u7A3F+\u53D8\u66F4+\u5F85\u5BA1\u5199\u5165\u4E4B\u548C\uFF0C\u4E3A 0 \u4E0D\u663E\u793A\uFF09\n- \u4E00\u952E\u914D\u7F6E\u81EA\u6108\uFF1A\u5E93\u5185\u65E7\u7248\u6865\u63A5\u811A\u672C\u81EA\u52A8\u5237\u65B0\u4E3A\u63D2\u4EF6\u5185\u5D4C\u7248\u672C\uFF0C\u534F\u8BAE\u5347\u7EA7\u540E\u65E0\u9700\u624B\u5DE5\u6E05\u7406\n\n### \u6539\u8FDB\n- Agent \u6743\u9650\u95E8\u7981\u7EDF\u4E00\uFF1A\u9ED1\u540D\u5355/\u767D\u540D\u5355/\u64CD\u4F5C\u6743\u9650\u6536\u655B\u5230 access.ts \u5355\u4E00\u89C4\u5219\u6E90\uFF0C\u8986\u76D6\u7B14\u8BB0/\u901F\u8BB0/\u59D4\u6258/\u5DE5\u4F5C\u65E5\u5FD7/\u4EFB\u52A1\u5FEB\u7167/\u65E5\u8BB0\u7B49\u5168\u90E8\u5199\u8DEF\u5F84\uFF1B\u4EBA\u7528 UI \u64CD\u4F5C\u4E0D\u53D7 Agent \u95E8\u7981\u5F71\u54CD\n- \u8BBE\u7F6E\u9762\u677F\u6309\u5206\u533A\u91CD\u7EC4\uFF1B\u5207\u6362\u5DE5\u4F5C\u6A21\u5F0F\u63D0\u793A\u5C06\u91CD\u7F6E\u6743\u9650\u5F00\u5173\uFF0C\u6743\u91CD\u8F93\u5165\u9632\u6296\uFF0C\u79FB\u9664\u65E0\u6548\u7684\u300C\u5141\u8BB8\u5220\u9664\u300D\u5F00\u5173\n- i18n \u8865\u9F50\uFF1A\u6A21\u6001\u6846\u3001\u547D\u4EE4\u540D\u3001\u542F\u52A8\u4E0E\u5931\u8D25\u63D0\u793A\u7B49\u5168\u90E8\u8D70\u7FFB\u8BD1\uFF1B\u65B0\u589E CI \u68C0\u67E5\u9632\u6B62\u672A\u7FFB\u8BD1\u4E2D\u6587\u5B57\u9762\u91CF\u518D\u8FDB UI\n- \u56FE\u8868\u53EF\u8BBF\u95EE\u6027\uFF1ASVG \u8F93\u51FA\u8865 role/aria-label\uFF0C\u591A\u5E8F\u5217\u8D8B\u52BF\u56FE\u52A0\u56FE\u4F8B\uFF0C\u70ED\u529B\u56FE\u683C\u5B50\u6539\u7528\u81EA\u5B9A\u4E49 tooltip\n- \u672C\u5730 API \u4F20\u8F93\u52A0\u56FA\uFF1A\u4EE4\u724C\u53EA\u8D70 Authorization \u5934\u5E76\u5E38\u91CF\u65F6\u95F4\u6BD4\u8F83\uFF0C\u8BF7\u6C42\u4F53\u8D85\u9650\u8FD4\u56DE 413\uFF0C\u7578\u5F62 URL \u8FD4\u56DE 400\uFF0C500 \u9519\u8BEF\u4FE1\u606F\u767D\u540D\u5355\u5316\uFF1B\u6865\u63A5\u811A\u672C\u52A0\u8BF7\u6C42\u8D85\u65F6\u3001\u54CD\u5E94\u4F53\u4E0E stdin \u7F13\u51B2\u4E0A\u9650\uFF0C\u7578\u5F62 JSON \u65AD\u5F00\u8FDE\u63A5\n- \u5B58\u50A8\u53EF\u9760\u6027\uFF1A\u52A0\u8F7D\u65F6\u635F\u574F\u5B57\u6BB5\u9632\u62A4\uFF08\u542B\u5F85\u5BA1\u5199\u5165\uFF09\u3001\u4FDD\u5B58\u5931\u8D25\u63D0\u793A\u8282\u6D41\u3001\u5907\u4EFD\u5199\u5165\u5931\u8D25\u4E0D\u518D\u9759\u9ED8\u5F53\u4F5C\u6210\u529F\n- \u756A\u8304\u949F\uFF1A\u591A\u5B9E\u4F8B\u63A5\u7BA1\u3001\u8BA1\u65F6\u6F02\u79FB\u6821\u6B63\u3001\u8DE8\u5929\u7ED3\u7B97\n- \u5173\u952E catch \u70B9\u6539\u7528 logError \u7EDF\u4E00\u8BB0\u5F55\uFF08\u63A7\u5236\u53F0+\u5E26\u4E0A\u9650\u7684\u8BCA\u65AD\u5217\u8868\uFF09\uFF0C\u4E0D\u518D\u9759\u9ED8\u541E\u9519\n- \u53D1\u5E03\u6821\u9A8C\u65B0\u589E README \u7248\u672C\u5FBD\u7AE0\u4E0E versions.json \u7248\u672C\u952E\u65AD\u8A00\n- \u54C1\u724C\u56FE\u6807\u66F4\u65B0\uFF0C\u901F\u8BB0\u89C6\u56FE\u72EC\u7ACB\u56FE\u6807\uFF1B\u6DF1\u8272\u4E3B\u9898\u5BFC\u822A\u4E0E\u6D45\u8272\u4E3B\u9898\u5FBD\u7AE0\u5BF9\u6BD4\u5EA6\u4FEE\u590D\uFF1B\u79FB\u52A8\u7AEF/\u89E6\u63A7\u53EF\u7528\u6027\u6539\u8FDB\n\n### \u4FEE\u590D\n- \u4E00\u952E\u914D\u7F6E\u56DE\u5F52\uFF1A\u9274\u6743\u5347\u7EA7\u540E\u5E93\u5185\u65E7\u6865\u63A5\u4E0E\u65B0\u670D\u52A1\u7AEF\u4E0D\u5339\u914D\u5BFC\u81F4\u5168\u90E8 401\uFF0C\u300C\u91CD\u65B0\u5199\u5165\u300D\u65F6\u81EA\u52A8\u5237\u65B0\u6865\u63A5\n- \u5730\u5C42\u4E13\u6CE8\u5C42\u6539\u6309\u6BCF\u65E5\u4E13\u6CE8\u5206\u949F\u805A\u5408\uFF0C\u65E9\u671F\u6708\u4EFD\u4E0D\u518D\u56E0\u4F1A\u8BDD\u8BB0\u5F55\u622A\u65AD\u800C\u865A\u5047\u5F52\u96F6\n- \u6D1E\u5BDF\u9875\u6B7B\u4EA4\u4E92\u3001aria \u8F6C\u4E49\u3001\u6D77\u62A5\u8DE8\u5E74\u6708\u4EFD\u5FAA\u73AF\u3001\u753B\u5E03\u4E3B\u9898\u8272\u8BFB\u53D6\u7B49\u89C6\u56FE\u95EE\u9898\n- \u901F\u8BB0\u5F39\u7A97\u652F\u6301 Ctrl+Enter \u63D0\u4EA4\u3001\u7A7A\u6587\u672C\u4FDD\u5B58\u63D0\u793A\uFF1B\u4EFB\u52A1\u5B8C\u6210\u6309\u94AE\u9632\u53CC\u51FB\uFF1B\u901F\u8BB0\u957F\u6587\u672C\u884C\u6570\u94B3\u5236\n\n## [0.9.7] - 2026-11-20\n\n### \u6539\u8FDB\uFF08\u4EE3\u7801\u7ED3\u6784\uFF09\n- \u770B\u677F\u4E3B\u89C6\u56FE\u6309\u9875\u7B7E\u62C6\u5206\uFF1A`views/dashboard/sections/` \u4E0B today / insights / agent \u4E09\u4E2A\u6E32\u67D3\u6A21\u5757\uFF0C\u4E3B\u89C6\u56FE\u4ECE ~1300 \u884C\u964D\u5230 523 \u884C\uFF0C\u4EC5\u4FDD\u7559\u751F\u547D\u5468\u671F\u4E0E\u5171\u4EAB\u8F85\u52A9\u65B9\u6CD5\n- \u62BD\u51FA\u7EAF SVG \u56FE\u8868\u51FD\u6570\u5230 `utils/charts.ts`\uFF0C\u770B\u677F\u4E0D\u518D\u5185\u8054\u751F\u6210\u56FE\u8868\u903B\u8F91\n- \u62BD\u51FA Agent \u8BBF\u95EE\u7B56\u7565\u7EAF\u89C4\u5219\u5230 `agent/access.ts`\uFF08\u9ED1\u540D\u5355/\u767D\u540D\u5355/\u64CD\u4F5C\u6743\u9650/\u5206\u7C7B\u63A8\u65AD\uFF09\uFF0C\u53EF\u5355\u6D4B\n- `main.ts` \u7684 16 \u4E2A\u547D\u4EE4\u6CE8\u518C\u62BD\u6210 `registerCommands()`\uFF0C`onload` \u66F4\u6E05\u6670\n- \u7EDF\u4E00\u751F\u6210\u6587\u4EF6\u7B56\u7565\uFF1A`changelog.ts` \u4E0E `bridge-source.ts` \u5747\u7531\u6784\u5EFA\u751F\u6210\u5E76\u52A0\u5165 `.gitignore`\n\n### \u4FEE\u590D\n- \u4FEE\u590D\u7248\u672C\u53F7\u5FBD\u7AE0\u5728\u591A\u6BB5\u7248\u672C\u53F7\u4E0B\u6BCF\u6B21\u6784\u5EFA\u91CD\u590D\u8FFD\u52A0\u5C3E\u53F7\u7684 bug\n- \u5DE6\u4FA7\u529F\u80FD\u680F\u56FE\u6807\u6539\u7528\u65B0\u7684 Sediment \u54C1\u724C\u56FE\u6807\n\n## [0.9.6.1] - 2026-11-20\n\n### \u4FEE\u590D\n- \u901F\u8BB0\u641C\u7D22\u6846\uFF1A\u4FEE\u590D\u8F93\u5165\u65F6\u7ED3\u679C\u88AB\u8FFD\u52A0\u5230\u5217\u8868\u672B\u5C3E\u3001\u8DF3\u5230\u77E5\u8BC6\u533A\u4E0B\u65B9\u7684 bug\uFF1B\u65B0\u589E\u300C\u5339\u914D N \u6761\u300D\u5B9E\u65F6\u8BA1\u6570\uFF0C\u641C\u7D22\u6548\u679C\u53EF\u89C1\n- \u5207\u6362\u9875\u7B7E\u65F6\u6EDA\u52A8\u4F4D\u7F6E\u5F52\u96F6\uFF0C\u907F\u514D\u5185\u5BB9\u88AB\u5438\u9876\u5BFC\u822A\u6321\u4F4F\n- \u6A2A\u5E45\u4E0D\u518D\u88AB\u5438\u9876\u5BFC\u822A\u906E\u76D6\n- \u65B0\u589E Sediment \u5C42\u7406\u54C1\u724C\u56FE\u6807\uFF0C\u63A5\u5165\u5BFC\u822A\u680F\u4E0E\u89C6\u56FE\u56FE\u6807\n\n## [0.9.6] - 2026-11-20\n\n### \u4FEE\u590D\n- Agent \u65F6\u95F4\u663E\u793A\u6539\u4E3A\u672C\u5730\u65F6\u533A\uFF1A\u5DE5\u5177\u8C03\u7528/\u53D8\u66F4\u5BA1\u67E5/\u6700\u8FD1\u8C03\u7528/\u8BCA\u65AD\u65E5\u5FD7\u7684\u65F6\u95F4\u4E0D\u518D\u663E\u793A\u6210 UTC\uFF08\u5982 05:30 \u5B9E\u4E3A\u672C\u5730 13:30\uFF09\uFF0C\u300C\u4ECA\u65E5\u300D\u7EDF\u8BA1\u4E5F\u6309\u672C\u5730\u65E5\u671F\u5224\u5B9A\n- \u9876\u90E8\u5BFC\u822A\u5438\u9876\uFF1A\u4E3B\u5BFC\u822A\u680F\u56FA\u5B9A\u5728\u9876\u90E8\uFF0C\u5B50\u9875\u7B7E\uFF08\u77E5\u8BC6\u5730\u5C42\uFF09\u4E0E\u300C\u4ECA\u65E5\u300D\u64CD\u4F5C\u680F\u9489\u5728\u5176\u4E0B\u65B9\uFF0C\u6EDA\u52A8\u65F6\u59CB\u7EC8\u53EF\u89C1\n- \u5468\u590D\u76D8\u300C\u672A\u5B8C\u6210\u4E8B\u9879\u300D\u53BB\u91CD\uFF1A\u5E26 #to-agent \u7684\u901F\u8BB0\u4E0D\u518D\u540C\u65F6\u51FA\u73B0\u5728\u300C\u901F\u8BB0\u300D\u548C\u300CAgent \u4EFB\u52A1\u300D\u4E24\u5904\n- \u4FEE\u590D\u300C\u8282\u5F8B\u77E9\u9635/\u6D3B\u8DC3\u65F6\u6BB5\u300D\u300C\u5E74\u8F6E/\u6307\u7EB9/\u6708\u76F8\u300D\u9875\u7B7E\u70B9\u51FB\u5931\u6548\uFF1A\u6539\u7528\u5185\u90E8\u5BB9\u5668\u63D2\u5165 SVG\uFF0C\u907F\u514D innerHTML += \u51B2\u6389\u6309\u94AE\u4E8B\u4EF6\n\n## [0.9.5] - 2026-11-20\n\n### \u6539\u8FDB\n- \u77E5\u8BC6\u5730\u5C42\u5206\u9875\u5316\uFF1A\u9876\u90E8\u80F6\u56CA\u6539\u4E3A\u771F\u6B63\u7684\u9875\u7B7E\uFF0C\u4E00\u6B21\u53EA\u663E\u793A\u4E00\u4E2A\u6A21\u5757\uFF08\u8109\u51B2\u6982\u89C8/\u70ED\u529B\u56FE/\u5199\u4F5C\u8D8B\u52BF/\u6295\u5165\u5206\u5E03/\u5E74\u5EA6\u753B\u50CF/\u672C\u5468\u590D\u76D8\uFF09\uFF0C\u4E0D\u518D\u662F\u957F\u9875\u9762\u8DF3\u8F6C\n\n### \u4FEE\u590D\n- \u951A\u70B9/\u5FEB\u6377\u8DF3\u8F6C\u6539\u56DE\u6D4F\u89C8\u5668\u539F\u751F scrollIntoView + CSS scroll-margin\uFF0C\u4FEE\u590D\u300C\u6709\u7684\u8DF3\u6709\u7684\u4E0D\u8DF3\u300D\uFF1B\u7528\u6237\u4E3B\u52A8\u6EDA\u52A8\u65F6\u53D6\u6D88\u6392\u961F\u4E2D\u7684\u6EDA\u52A8\u6062\u590D\uFF0C\u907F\u514D\u4E92\u76F8\u6253\u65AD\n\n## [0.9.4] - 2026-11-20\n\n### \u4FEE\u590D\n- \u300C\u67E5\u770B\u4ECA\u65E5\u4EFB\u52A1\u300D\u300C\u8BB0\u4E00\u6761\u901F\u8BB0\u300D\u6539\u7528\u5E26\u504F\u79FB\u7684\u5E73\u6ED1\u6EDA\u52A8\u5E76\u963B\u6B62 focus \u81EA\u52A8\u8DF3\u5C4F\uFF0C\u4E0D\u518D\u786C\u8DF3\n\n### \u4FEE\u590D\n- \u951A\u70B9\u8DF3\u8F6C\u6309\u5438\u9876\u5BFC\u822A\u9AD8\u5EA6\u7559\u504F\u79FB\uFF0C\u907F\u514D\u76EE\u6807\u6807\u9898\u88AB\u5BFC\u822A\u6761\u76D6\u4F4F\u9020\u6210\u7684\u89C6\u89C9\u8DF3\u52A8\n\n## [0.9.3] - 2026-11-20\n\n### \u4FEE\u590D\n- \u64CD\u4F5C\u540E\u6574\u9875\u91CD\u7ED8\u5BFC\u81F4\u7684\u6EDA\u52A8\u6296\u52A8\uFF1A\u91CD\u7ED8\u65F6\u4FDD\u5B58/\u5EF6\u8FDF\u6062\u590D\u6EDA\u52A8\u4F4D\u7F6E\uFF0C\u5E76\u5728\u540C\u4E00\u9875\u7B7E\u7684\u8F6F\u5237\u65B0\u4E2D\u5173\u95ED\u5361\u7247\u5165\u573A\u52A8\u753B\n\n### \u6539\u8FDB\n- \u65B0\u589E `npm run release:prepare -- X.Y.Z`\uFF1A\u81EA\u52A8\u5B9A\u7A3F CHANGELOG \u7248\u672C\u6807\u9898\u5E76\u66F4\u65B0 package.json \u7248\u672C\u6E90\uFF1BCI \u6253 tag \u65F6\u4E5F\u4F1A\u81EA\u52A8\u6267\u884C\n\n## [0.9.2] - 2026-11-20\n\n### \u4FEE\u590D\n- Agent \u53D8\u66F4\u5BA1\u67E5\u300C\u4FDD\u7559\u5F53\u524D\u5E76\u5173\u95ED\u300D\u73B0\u5728\u4F1A\u8BB0\u5F55\u5BA1\u67E5\u51B3\u5B9A\uFF08kept\uFF09\uFF0C\u8BE5\u53D8\u66F4\u4ECE\u5F85\u5BA1\u5217\u8868\u79FB\u9664\uFF1B\u300C\u91C7\u7528\u5907\u4EFD / \u6062\u590D\u300D\u8BB0\u5F55\u4E3A reverted\n- \u53D8\u66F4\u5BA1\u67E5\u53EA\u5217\u51FA POST \u5199\u64CD\u4F5C\uFF1BGET \u53EA\u8BFB\u8C03\u7528\uFF08\u5982 graph\uFF09\u4E0D\u518D\u51FA\u73B0\u5728\u5F85\u5BA1\u5217\u8868\n\n### \u65B0\u589E\n- MCP \u4E00\u952E\u5378\u8F7D\uFF1A\u8BBE\u7F6E\u9875\u6BCF\u4E2A\u5DF2\u914D\u7F6E\u5BA2\u6237\u7AEF\u52A0\u300C\u5378\u8F7D\u300D\u6309\u94AE\uFF0C\u5E76\u63D0\u4F9B\u300C\u6253\u5F00\u5378\u8F7D\u5411\u5BFC\u300D\uFF1B\u53EA\u79FB\u9664\u5BA2\u6237\u7AEF\u914D\u7F6E\u4E0E\u6865\u63A5\u811A\u672C\uFF0C\u5199\u524D\u5907\u4EFD `.bak`\uFF0C\u4E0D\u52A8\u7B14\u8BB0\u548C\u7EDF\u8BA1\u6570\u636E\n\n### \u6587\u6863\n- README \u8865\u5145\u300C\u5982\u4F55\u627E\u5230 Obsidian \u914D\u7F6E\u76EE\u5F55\u300D\u4E0E zip \u624B\u5DE5\u5B89\u88C5\u6B65\u9AA4\uFF0C\u793A\u4F8B\u8DEF\u5F84\u6539\u4E3A `<vault>` \u901A\u7528\u5199\u6CD5\uFF0C\u5E76\u8BF4\u660E BRAT \u5B89\u88C5\u65F6\u6865\u63A5\u811A\u672C\u7531\u4E00\u952E\u914D\u7F6E\u81EA\u52A8\u843D\u76D8\n\n### \u6539\u8FDB\n- \u65B0\u589E\u5B89\u88C5\u6574\u5305 `dist/sediment/`\uFF1A\u5305\u542B main.js\u3001manifest.json\u3001styles.css\u3001mcp-server/index.mjs \u4E0E\u5B89\u88C5\u8BF4\u660E\uFF1BRelease \u81EA\u52A8\u9644\u52A0 `sediment-vX.Y.Z.zip`\uFF0C\u4E0B\u8F7D\u89E3\u538B\u5373\u53EF\u590D\u5236\n\n### \u6539\u8FDB\n- \u7248\u672C\u53F7\u7EDF\u4E00\u5230 `package.json` \u5355\u4E00\u6E90\uFF1A`version-bump.mjs` \u5728\u6784\u5EFA\u65F6\u540C\u6B65 lockfile\u3001manifest\u3001versions\u3001MCP bridge \u548C README \u5FBD\u7AE0\uFF1B\u53D1\u7248\u53EA\u6539\u4E00\u5904\n\n## [0.9.1] - 2026-11-20\n\n### \u6539\u8FDB\n- Agent \u53D8\u66F4 Diff \u91CD\u505A\uFF1ALCS \u9010\u884C\u6807\u8BB0\u589E\u5220\u3001\u53CC\u680F\u6EDA\u52A8\u8054\u52A8\u3001\u53D8\u5316\u884C\u6570\u7EDF\u8BA1\uFF0C\u53EF\u5728\u5F39\u7A97\u5185\u300C\u91C7\u7528\u5907\u4EFD\uFF08\u64A4\u9500\uFF09\u300D\u6216\u300C\u4FDD\u7559\u5F53\u524D\u300D\n- AI \u6C89\u6DC0\u5BA1\u6838\uFF1A\u663E\u793A\u5F53\u524D\u5DE5\u4F5C\u6A21\u5F0F\uFF0C\u65B0\u589E\u300C\u67E5\u770B\u539F\u6587\u300D\u53EA\u8BFB\u9884\u89C8\uFF0C\u6309\u94AE\u542B\u4E49\u660E\u786E\n- \u5355\u6D4B\u589E\u81F3 41 \u4F8B\uFF08\u9010\u884C Diff\u3001\u5E42\u7B49\u952E\u3001\u5BA1\u8BA1\u8131\u654F\u3001400 \u5929\u6279\u91CF\u6570\u636E\u89C4\u8303\u5316\uFF09\n- \u7EAF\u51FD\u6570\u6027\u80FD\u57FA\u51C6 `npm run test:bench`\uFF1A1k/10k/100k \u5929\u8D21\u732E\u8BA1\u7B97\u7684\u8017\u65F6\u4E0E\u5806\u5185\u5B58\u91CF\u5316\n- Agent \u5B89\u5168\u8F85\u52A9\uFF1A\u5E42\u7B49\u952E `idempotencyKey`\u3001\u5BA1\u8BA1\u8DEF\u5F84\u8131\u654F `redactAuditPath`\u3001\u654F\u611F\u4E32\u66FF\u6362 `redactSecrets`\uFF1B\u5BA1\u8BA1\u65E5\u5FD7\u843D\u76D8\u524D\u8131\u654F\u67E5\u8BE2\u4E32\n- \u77E5\u8BC6\u9875\u6458\u8981\u4F18\u5148 + \u8BE6\u7EC6\u56FE\u8868\u6298\u53E0\u5F00\u5173\uFF1B\u4EBA\u673A\u53CC\u8272\u70ED\u529B\u56FE\u79FB\u5165\u77E5\u8BC6\u9875\n- \u5468\u590D\u76D8\u91CD\u6392\u4E3A\u300C\u7EBF\u7D22\u2014\u6210\u679C\u2014\u884C\u52A8\u2014\u5F52\u6863\u2014\u8BE6\u7EC6\u6570\u636E\u300D\n- \u901F\u8BB0\u4FA7\u680F\u300C\u5168\u90E8 + \u66F4\u591A\u300D\u6B21\u7EA7\u5165\u53E3\uFF0C\u56DE\u987E/\u6F2B\u6B65/\u6807\u7B7E/\u6C89\u6DC0\u6536\u8FDB\u66F4\u591A\u83DC\u5355\n- \u7EDF\u4E00\u641C\u7D22\u5165\u53E3\uFF1A`search_notes` \u540C\u65F6\u68C0\u7D22\u7B14\u8BB0\u3001\u901F\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u548C\u8349\u7A3F\uFF0C\u5E76\u6807\u6CE8\u6765\u6E90\u7C7B\u578B\n- \u9996\u6B21\u4F7F\u7528\u8F7B\u91CF\u4E0A\u4E0B\u6587\u63D0\u793A\uFF0C\u53EF\u5173\u95ED\n- Agent API \u7248\u672C\u58F0\u660E\uFF1A`AGENT_API_VERSION = 1`\uFF0C`/health` \u8FD4\u56DE `agentApiVersion`\uFF0CREADME \u5199\u660E\u517C\u5BB9\u7B56\u7565\n- \u8BCA\u65AD\u65E5\u5FD7\uFF1A\u8BB0\u5F55\u8FC1\u79FB\u3001\u5B89\u5168\u62D2\u7EDD\u3001\u6162\u67E5\u8BE2\u4E0E\u5B58\u50A8\u4E8B\u4EF6\uFF0C\u547D\u4EE4\u300C\u67E5\u770B\u8BCA\u65AD\u65E5\u5FD7\u300D\u53EF\u67E5\u770B\n- \u7EC4\u4EF6\u547D\u540D\u7EDF\u4E00\uFF1A\u6240\u6709 `kp-*` \u524D\u7F00\u6539\u4E3A `sd-*`\uFF0C\u6784\u5EFA\u4E0E 41 \u4F8B\u5355\u6D4B\u901A\u8FC7\n\n## [0.9.0] - 2026-11-20\n\n### \u65B0\u589E\n- \u4ECA\u65E5\u9875\u589E\u52A0\u901F\u8BB0\u3001\u4ECA\u65E5\u4EFB\u52A1\u548C\u5F00\u59CB\u4E13\u6CE8\u5FEB\u6377\u64CD\u4F5C\uFF1B\u7A84\u5C4F\u6539\u4E3A\u7EB5\u5411\u5E03\u5C40\u3002\n- \u8BBE\u7F6E\u65B0\u589E Agent \u5DE5\u4F5C\u6A21\u5F0F\uFF1A\u53EA\u8BFB\u3001\u8349\u7A3F\u3001\u786E\u8BA4\u540E\u5199\u5165\u3001\u81EA\u52A8\u6267\u884C\u3002\n- \u901F\u8BB0\u5361\u7247\u663E\u793A\u672A\u5904\u7406\u3001\u5DF2\u59D4\u6D3E Agent\u3001\u5DF2\u6C89\u6DC0\u6216\u5DF2\u5F52\u6863\u72B6\u6001\u3002\n- \u5FEB\u901F\u901F\u8BB0\u652F\u6301\u8349\u7A3F\u6062\u590D\u3001\u4FDD\u5B58\u4E2D\u3001\u4FDD\u5B58\u6210\u529F\u548C\u4FDD\u5B58\u5931\u8D25\u53CD\u9988\u3002\n\n### \u6539\u8FDB\n- MCP \u5DE5\u5177\u7531\u5206\u6563\u7684\u7EC6\u7C92\u5EA6\u80FD\u529B\u6536\u655B\u4E3A\u4EFB\u52A1\u578B\u5165\u53E3\uFF1B\u65B0\u589E\u53EA\u8BFB\u805A\u5408 `get_workspace_state`\uFF0C\u65E7\u5DE5\u5177\u540D\u5DF2\u5220\u9664\uFF0C\u4E0D\u518D\u4FDD\u7559\u517C\u5BB9\u5165\u53E3\u3002\n- Agent \u9875\u4F18\u5148\u5C55\u793A\u8349\u7A3F\u3001\u4EFB\u52A1\u3001\u53D8\u66F4\u5BA1\u67E5\u548C\u5DE5\u4F5C\u65E5\u5FD7\uFF0C\u8FDE\u63A5\u8BCA\u65AD\u4E0E\u7EDF\u8BA1\u79FB\u81F3\u6B21\u7EA7\u4F4D\u7F6E\u3002\n- \u5F85\u529E\u5361\u7247\u53EF\u76F4\u63A5\u5B8C\u6210\u672C\u5730\u4EFB\u52A1\uFF0C\u4E5F\u53EF\u8BA4\u9886\u6216\u5B8C\u6210 Agent \u4EFB\u52A1\u3002\n- \u77E5\u8BC6\u6982\u89C8\u6295\u5165\u65F6\u95F4\u7531\u771F\u5B9E\u6D3B\u8DC3\u5206\u949F\u4E0E\u4E13\u6CE8\u5206\u949F\u8BA1\u7B97\uFF0C\u4E0D\u518D\u56FA\u5B9A\u663E\u793A\u5360\u4F4D\u6570\u636E\u3002\n- \u770B\u677F\u9875\u7B7E\u3001\u901F\u8BB0\u9875\u7B7E\u8865\u5145\u53EF\u8BBF\u95EE\u6027\u72B6\u6001\uFF1B\u7A84\u5C4F\u9875\u7B7E\u53EF\u6A2A\u5411\u6EDA\u52A8\u3002\n- \u77E5\u8BC6\u65E5\u5FD7\u4E0E\u6C89\u6DC0\u5199\u5165\u7EDF\u4E00\u53D7 Agent \u64CD\u4F5C\u6743\u9650\u548C\u76EE\u5F55\u9650\u5236\u7EA6\u675F\u3002\n- README \u66F4\u65B0 0.9.0\u300112 \u4E2A\u516C\u5F00 MCP \u5DE5\u5177\u5165\u53E3\u3001\u624B\u52A8\u5B89\u88C5\u6587\u4EF6\u548C\u6D4B\u8BD5\u547D\u4EE4\u3002\n\n### \u4FEE\u590D\n- \u8349\u7A3F\u5408\u5E76\u3001\u9A73\u56DE\u548C\u5FEB\u7167\u6062\u590D\u589E\u52A0\u786E\u8BA4\u53CA\u660E\u786E\u53CD\u9988\u3002\n- \u786E\u4FDD\u6570\u636E\u6587\u6863\u3001\u8BBE\u7F6E\u8BF4\u660E\u548C\u5B9E\u9645\u754C\u9762\u80FD\u529B\u4E00\u81F4\u3002\n\n## [0.8.8] - 2026-11-20\n\n### \u65B0\u589E\n- \u53D1\u5E03\u6D41\u6C34\u7EBF\u65B0\u589E\u5B8C\u6574\u56DE\u5F52\u6D4B\u8BD5\u3001\u7248\u672C\u4E00\u81F4\u6027\u6821\u9A8C\u548C\u8131\u654F\u7F3A\u9677\u53CD\u9988\u6A21\u677F\u3002\n- \u8BBE\u7F6E\u65B0\u589E\u7CBE\u7B80\u3001\u6807\u51C6\u3001\u5B8C\u6574\u5E03\u5C40\u5BC6\u5EA6\uFF0C\u4EE5\u53CA\u51CF\u5C11\u52A8\u6001\u6548\u679C\u9009\u9879\u3002\n- \u68C0\u7D22\u7ED3\u679C\u589E\u52A0\u7CBE\u786E\u5339\u914D\u4E0E\u672C\u5730 TF-IDF \u8BED\u4E49\u5339\u914D\u8BF4\u660E\u3002\n\n### \u6539\u8FDB\n- \u672A\u77E5\u6570\u636E\u7248\u672C\u52A0\u8F7D\u65F6\u6682\u505C\u5199\u5165\u5E76\u4FDD\u7559\u6062\u590D\u526F\u672C\uFF1B\u521D\u59CB\u5316\u3001\u8D1F\u503C\u4E0E\u5F02\u5E38\u5B57\u6BB5\u589E\u52A0\u89C4\u8303\u5316\u3002\n- Agent HTTP \u5199\u5165\u6536\u7D27\u6A21\u5F0F\u6821\u9A8C\uFF0C\u8865\u5145\u8DEF\u5F84\u7A7F\u8D8A\u3001\u7CFB\u7EDF\u76EE\u5F55\u3001\u975E\u6CD5 JSON \u548C\u5FC5\u586B\u53C2\u6570\u4FDD\u62A4\u3002\n- \u6587\u4EF6\u4FEE\u6539\u4E8B\u4EF6\u589E\u52A0\u53BB\u6296\uFF0C\u5378\u8F7D\u65F6\u6E05\u7406\u5B9A\u65F6\u5668\uFF0C\u8BED\u4E49\u7D22\u5F15\u5408\u5E76\u5E76\u53D1\u91CD\u5EFA\u3002\n- \u901F\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u3001\u5FEB\u7167\u4E0E\u5DE5\u5177\u8C03\u7528\u7B49\u6301\u4E45\u6570\u636E\u589E\u52A0\u4FDD\u7559\u4E0A\u9650\u3002\n- \u4FEE\u6B63 TypeScript \u914D\u7F6E\u4E2D\u7684\u5DF2\u79FB\u9664 `baseUrl` \u548C `node10` \u6A21\u5757\u89E3\u6790\u9009\u9879\u3002\n\n### \u4FEE\u590D\n- \u5B8C\u5584\u5347\u7EA7\u3001\u5378\u8F7D\u3001\u6062\u590D\u548C\u672C\u5730 Agent \u6743\u9650\u8BF4\u660E\u3002\n- \u53D1\u5E03\u6821\u9A8C\u8986\u76D6 package.json\u3001manifest\u3001MCP bridge\u3001CHANGELOG \u4E0E\u53D1\u5E03\u4EA7\u7269\u4E00\u81F4\u6027\u3002\n\n## [0.8.7] - 2026-11-20\n\n### \u4FEE\u590D\n- \u4E00\u952E\u914D\u7F6E Agent \u4E0D\u518D\u5199\u51FA\u4E0D\u5B58\u5728\u7684\u6865\u63A5\u8DEF\u5F84\uFF1A\u5E93\u5185\u7F3A `mcp-server/index.mjs` \u65F6\u7528\u6784\u5EFA\u65F6\u5D4C\u5165\u7684\u6E90\u7801\u81EA\u52A8\u843D\u76D8\uFF08Obsidian \u53EA\u5B89\u88C5\u4E09\u4EF6\u5957\uFF0C\u6B64\u524D\u65B0\u88C5\u7528\u6237\u5FC5\u8E29 MCP \u8FDB\u7A0B\u9000\u51FA\u7801 1\uFF09\n- MCP \u6865\u63A5 `serverInfo` \u7248\u672C\u968F\u63D2\u4EF6\u7248\u672C\u540C\u6B65\uFF08version-bump \u8054\u52A8\uFF09\uFF0C\u4E0D\u518D\u786C\u7F16\u7801\u65E7\u7248\u672C\n\n### \u6539\u8FDB\n- \u53D1\u5E03\u5305\u65B0\u589E `mcp-server/index.mjs`\uFF0C\u624B\u52A8\u5B89\u88C5\u53EF\u76F4\u63A5\u53D6\u7528\u6865\u63A5\u811A\u672C\n- \u5355\u6D4B\u65B0\u589E 2 \u4F8B\uFF1A\u6865\u63A5\u7248\u672C\u4E00\u81F4\u6027\u3001\u7F3A\u5931\u81EA\u52A8\u843D\u76D8\uFF0Binitialize \u63E1\u624B\uFF08\u5171 29 \u4F8B\uFF09\n\n## [0.8.6] - 2026-11-20\n\n### \u6539\u8FDB\n- \u77E5\u8BC6\u5730\u5C42\u7CBE\u7B80\uFF1A13 \u5F20\u5361\u7247\u5408\u5E76\u4E3A 7 \u5F20\uFF0C\u6D88\u9664\u540C\u4E00\u6570\u636E\u7684\u91CD\u590D\u53EF\u89C6\u5316\n  - \u5E74\u8F6E / \u77E5\u8BC6\u6307\u7EB9 / \u6708\u76F8\u65E5\u5386\u5408\u5E76\u4E3A\u300C\u5E74\u5EA6\u753B\u50CF\u300D\u5206\u6BB5\u5207\u6362\u5361\uFF08\u9ED8\u8BA4\u5E74\u8F6E\uFF09\n  - \u79FB\u9664\u88C5\u9970\u6027\u5730\u5E73\u7EBF\u5361\uFF08\u4FE1\u606F\u5DF2\u88AB\u70ED\u529B\u56FE\u4E0E\u8D8B\u52BF\u8986\u76D6\uFF09\n  - \u5199\u4F5C\u6765\u6E90\u5E76\u5165\u300C\u5199\u4F5C\u4E0E\u65F6\u95F4\u8D8B\u52BF\u300D\u7B2C 4 \u4E2A tab\uFF1B\u6D3B\u8DC3\u65F6\u6BB5\u5E76\u5165\u8282\u5F8B\u77E9\u9635\u5361\u5207\u6362\n  - \u6708\u62A5\u6D77\u62A5\u4ECE\u5E38\u9A7B\u5361\u7247\u6539\u4E3A\u9875\u811A\u300C\u6708\u62A5\u300D\u6309\u94AE\u5F39\u7A97\uFF0C\u5BFC\u51FA PNG \u4FDD\u7559\n\n## [0.8.5] - 2026-11-19\n\n### \u4FEE\u590D\n- \u7EDF\u8BA1\u53E3\u5F84\uFF1AAgent \u7ECF API \u5199\u5165\u7684\u5185\u5BB9\u4E0D\u518D\u91CD\u590D\u8BA1\u5165\u4EBA\u7C7B\u5199\u4F5C\u6307\u6807\uFF08\u6765\u6E90\u6807\u8BB0 + \u6291\u5236\u7A97\u53E3\uFF09\uFF0C\u53EA\u8BA1 `aiWordsAdded`\n- \u7B14\u8BB0\u5F52\u5C5E\u65E5\u671F\u4F18\u5148\u8BFB frontmatter \u7684 `created` / `date`\uFF0C\u5BFC\u5165\u7684\u65E7\u7B14\u8BB0\u80FD\u5F52\u5230\u6B63\u786E\u7684\u65E5\u5B50\n- \u8D21\u732E\u5206\u6309\u53EF\u914D\u6743\u91CD\u8BA1\u7B97\u5E76\u652F\u6301\u5355\u65E5\u5C01\u9876\uFF0C\u63D0\u4F9B\u5168\u91CF\u91CD\u7B97\u4E0E\u5168\u5E93\u5386\u53F2\u91CD\u5EFA\u547D\u4EE4\n\n### \u65B0\u589E\n- \u901F\u8BB0\u652F\u6301\u7F16\u8F91 / \u5220\u9664 / \u5F52\u6863\uFF0C\u5E76\u4E0E\u65E5\u8BB0 Callout \u53CC\u5199\u540C\u6B65\n- \u7B14\u8BB0\u5065\u5EB7\u5EA6\u68C0\u67E5\uFF08\u5B64\u513F / \u65AD\u94FE / \u4E45\u672A\u66F4\u65B0\uFF09\uFF0C\u53EF\u4E00\u952E\u8F6C\u4E3A `#to-agent` \u4EFB\u52A1\n- \u6570\u636E\u5BFC\u51FA CSV / JSON\uFF0C\u9ED8\u8BA4\u8131\u654F\uFF08\u4E0D\u542B\u901F\u8BB0\u6B63\u6587\u3001\u6587\u4EF6\u8DEF\u5F84\u4E0E\u4EFB\u4F55\u4EE4\u724C\uFF09\uFF0C\u9700\u663E\u5F0F\u52FE\u9009\u624D\u5305\u542B\n- \u756A\u8304\u949F\u72B6\u6001\u6301\u4E45\u5316\u4E0E\u4F1A\u8BDD\u65E5\u5FD7\n- \u56FE\u8868\u53C2\u7167\u7EBF\uFF08\u5747\u503C / \u76EE\u6807\uFF09\u3001\u540C\u9875\u5237\u65B0\u4FDD\u7559\u6EDA\u52A8\u4F4D\u7F6E\u3001\u6BCF\u9875\u4E3B\u8272\u4E0E\u5361\u7247\u6750\u8D28\u3001\u70ED\u529B\u56FE\u65B9\u5411\u952E\u5BFC\u822A\n- \u754C\u9762\u8BED\u8A00\u5207\u6362\uFF08\u8DDF\u968F\u7CFB\u7EDF / \u4E2D\u6587 / English\uFF09\uFF0C\u8986\u76D6\u547D\u4EE4\u3001\u8BBE\u7F6E\u3001\u901F\u8BB0\u3001\u770B\u677F\u4E0E\u5F39\u7A97\n- \u7EAF\u51FD\u6570\u5355\u5143\u6D4B\u8BD5\u6846\u67B6\uFF08Node \u5185\u7F6E `node:test` + fake obsidian\uFF0C\u65E0\u65B0\u589E\u4F9D\u8D56\uFF09\uFF1A`npm run test:unit`\uFF0C`npm test` \u4E32\u8054\u5355\u6D4B\u4E0E MCP \u5192\u70DF\n\n## [0.8.4] - 2026-11-19\n\n### \u6539\u8FDB\n- \u6570\u636E\u4E0D\u8DB3 14 \u5929\u65F6\u6982\u89C8\u4E0E\u8D8B\u52BF\u56FE\u9ED8\u8BA4\u805A\u7126\u6700\u8FD1 14 \u5929\uFF1B\u6298\u7EBF\u52A0\u9762\u79EF\u6E10\u53D8\u3001\u975E\u96F6\u6563\u70B9\u4E0E\u5CF0\u503C\u6C14\u6CE1\n- \u5E74\u8F6E\u8865\u5168\u4E09\u5C42\u73AF\u5F62\u5E95\u8F68\u300112 \u6708\u523B\u5EA6\u4E0E\u5E74\u4EFD\u6C34\u5370\uFF0C\u5C04\u7EBF\u8BBE\u6700\u5C0F\u957F\u5EA6\n- \u5730\u5E73\u7EBF\u589E\u52A0\u8FDC\u666F\u5C71\u810A\u4E0E\u6C34\u6CE2\u5149\u5F71\n- \u4E09\u5F20\u6298\u7EBF\u56FE\u5408\u5E76\u4E3A\u300C\u5199\u4F5C\u4E0E\u65F6\u95F4\u8D8B\u52BF\u300D\u5206\u6BB5\u63A7\u4EF6\uFF0C\u77E5\u8BC6\u5730\u5C42\u52A0\u5438\u9876\u951A\u70B9\u5BFC\u822A\n- \u6295\u5165\u53BB\u5411\u6539\u4E3A\u6392\u540D\u8FDB\u5EA6\u6761\uFF08\u663E\u793A\u5B8C\u6574\u8DEF\u5F84\u3001\u5360\u6BD4\u4E0E\u5C55\u5F00\uFF09\n- \u8282\u5F8B\u77E9\u9635\u9ED8\u8BA4\u4EC5\u663E\u793A\u6D3B\u8DC3\u65E5\u671F\uFF0C\u7A7A\u884C\u538B\u7F29\u4E3A 4px\n- \u4ECA\u5929\u5361\u7247\u52A0\u76EE\u6807\u8FBE\u6210\u7387\u5706\u73AF\uFF0CAgent \u52A8\u6001\u884C\u5C3E\u663E\u793A\u76EE\u6807\u6587\u4EF6\u540D\uFF0C\u53D8\u66F4\u5BA1\u67E5\u52A0\u64CD\u4F5C\u7C7B\u578B\u5FBD\u7AE0\n\n### \u65B0\u589E\n- Agent \u6743\u9650\uFF1A\u7CFB\u7EDF\u76EE\u5F55\uFF08Obsidian \u914D\u7F6E\u76EE\u5F55\u3001`.git/`\uFF09\u786C\u7F16\u7801\u62E6\u622A\uFF1B\u53EF\u9009\u767D\u540D\u5355\u6A21\u5F0F\u3001\u6309\u64CD\u4F5C\uFF08\u8BFB/\u5EFA/Patch/\u8986\u76D6/\u5220\u9664\uFF09\u5F00\u5173\uFF1B\u4FEE\u6539\u524D\u5FEB\u7167\u5F00\u5173\n- `patch_note` \u65B0\u589E `operation`\uFF08append/prepend/replace/update_frontmatter\uFF09\u3001`dryRun` Diff \u9884\u89C8\u3001`expectedMtime` \u4E50\u89C2\u9501\u3001`diffSummary`\u3001`createdHeading`\n- `replace_block` \u591A\u5904\u5339\u914D\u8FD4\u56DE `AMBIGUOUS_MATCH`\uFF1B\u6807\u9898\u4E0D\u5B58\u5728\u65F6\u81EA\u52A8\u521B\u5EFA\n- \u65B0\u589E MCP \u5DE5\u5177 `list_agent_changes` / `revert_agent_change` \u4E0E\u5BF9\u5E94 HTTP \u63A5\u53E3\uFF0CAgent \u53EF\u81EA\u67E5\u53D8\u66F4\u5E76\u56DE\u6EDA\n\n## [0.8.3] - 2026-11-19\n\n### \u65B0\u589E\n- data.json \u81EA\u52A8\u5907\u4EFD\u5230\u5E93\u5185\u666E\u901A\u6587\u4EF6\u5939\uFF08\u9ED8\u8BA4 `sediment-backup/`\uFF09\uFF0C\u6309\u4EFD\u6570\u4FDD\u7559\uFF1B\u65B0\u589E\u300C\u5907\u4EFD\u7EDF\u8BA1\u6570\u636E\u5230\u5E93\u5185\u300D\u547D\u4EE4\n- Style Settings \u9002\u914D\uFF1A\u53EF\u53EF\u89C6\u5316\u8C03\u8282\u5361\u7247\u5706\u89D2\u3001\u5185\u8FB9\u8DDD\u3001\u6B63\u6587\u5B57\u53F7\u3001\u70ED\u529B\u56FE\u683C\u5B50\u5C3A\u5BF8\n- \u4EE3\u7801\u5757\u5D4C\u5165\uFF1A```sediment-heatmap``` \u4E0E ```sediment-today``` \u53EF\u5199\u8FDB Home.md\n- \u70ED\u529B\u56FE\u5BCC Tooltip\uFF08\u5F53\u5929\u7B14\u8BB0\u6807\u9898\u4E0E\u901F\u8BB0\u6458\u8981\uFF09\u3001\u6700\u957F\u8FDE\u7EED\u5929\u6570\u5FBD\u7AE0\n- \u901F\u8BB0\u5361\u7247 hover \u64CD\u4F5C\u680F\uFF08\u590D\u5236 / \u5206\u4EAB\u56FE / \u8F6C Agent\uFF09\u3001\u53CC\u51FB\u5165\u53E3\u9884\u7559\n- \u901F\u8BB0\u5206\u4EAB\u5361\u4E0E\u300C\u4ECA\u65E5\u6218\u62A5\u300DPNG \u5BFC\u51FA\uFF08\u6781\u7B80 / \u7968\u636E / \u6C34\u58A8\u4E09\u6A21\u677F\uFF09\n- Agent \u53D8\u66F4\u5BA1\u67E5\uFF1A\u6700\u8FD1\u53D8\u66F4\u5217\u8868\u3001\u5907\u4EFD Diff \u5E76\u6392\u5BF9\u6BD4\u3001\u4E00\u952E\u6062\u590D\n\n### \u4FEE\u590D\n- \u5F85\u529E\u6807\u9898\u8FC7\u957F\u65F6\u4E0D\u518D\u6491\u7834\u5361\u7247\uFF0C\u6539\u4E3A\u7701\u7565\u53F7\u622A\u65AD\n- \u4ECA\u65E5\u9875 bento \u5361\u7247\u7B49\u9AD8\u5BF9\u9F50\uFF1BAgent \u52A8\u6001\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\u6539\u4E3A\u5355\u5217\u4FE1\u606F\u6D41\uFF0C\u4E0D\u518D\u6324\u6210\u591A\u5217\u7A84\u6761\n- \u901F\u8BB0\u4FA7\u680F\u6C89\u6DC0\u5217\u8868\u6807\u9898\u5DE6\u5BF9\u9F50\u5E76\u53BB\u6389\u9ED8\u8BA4\u6309\u94AE\u767D\u5E95\u65B9\u5757\uFF0C\u5143\u4FE1\u606F\u66F4\u7D27\u51D1\n\n## [0.8.2] - 2026-11-19\n\n### \u6539\u8FDB\n- \u7ED3\u6784\u6027\u7F8E\u5316\uFF1A\u4ECA\u65E5\u8109\u51B2\u6539\u4E3A bento \u7F51\u683C\uFF08\u4ECA\u65E5/\u901F\u8BB0/\u5F85\u529E/Agent \u52A8\u6001\u9519\u843D\u6392\u5E03\uFF09\uFF0C\u6A2A\u5E45\u52A0\u5929\u7A7A\u6E10\u53D8\u3001\u4E91\u96FE\u3001\u5149\u6655\u4E0E\u9897\u7C92\u8D28\u611F\uFF0C\u4FA7\u680F\u6807\u7B7E\u4E0E\u8F93\u5165\u533A\u7EDF\u4E00\u4E3A\u80F6\u56CA\u5206\u6BB5\u63A7\u4EF6\u4E0E\u5185\u5D4C\u9762\u677F\uFF0C\u4E3B\u8981\u5361\u7247\u91C7\u7528\u53CC\u5C42\u5185\u5D4C\u8D28\u611F\n- \u770B\u677F\u89C6\u89C9\u5347\u7EA7\uFF1A\u7B49\u5BBD\u6570\u5B57\u3001\u66F4\u6E05\u6670\u7684\u6807\u9898\u5C42\u7EA7\u3001\u5217\u8868\u4E24\u680F\u5BF9\u9F50\u4E0E\u60AC\u505C\u53CD\u9988\u3001\u7A7A\u72B6\u6001\u91CD\u505A\u3001\u5361\u7247\u9519\u843D\u5165\u573A\u52A8\u753B\n- `#to-agent` \u901F\u8BB0\u8BB0\u4F4F\u539F\u5F85\u529E\u7684 `sourcePath` / `sourceLine`\uFF0C\u901F\u8BB0\u5361\u7247\u548C\u5F85\u529E\u6A21\u5757\u53EF\u4E00\u952E\u8DF3\u56DE\u539F\u590D\u9009\u6846\u5E76\u5B9A\u4F4D\u884C\u53F7\n- `add_memo` \u652F\u6301\u4F20\u5165\u6765\u6E90\u8DEF\u5F84\u4E0E\u884C\u53F7\n\n## [0.8.1] - 2026-11-19\n\n### \u65B0\u589E\n- \u5F85\u529E\u6A21\u5757\uFF1A\u626B\u63CF vault \u539F\u751F `- [ ]` \u5F85\u529E\uFF0C\u5206\u4ECA\u65E5 / \u9057\u7559 / Agent \u4E09\u7C7B\u5C55\u793A\n- MCP \u5DE5\u5177 `list_tasks` / `complete_task` / `delegate_task` / `snapshot_tasks`\uFF0831 \u4E2A\u5DE5\u5177\uFF09\n- \u547D\u4EE4\u300C\u8BB0\u5F55\u4ECA\u65E5\u9057\u7559\u5F85\u529E\u5230\u65E5\u8BB0\u300D\uFF0C\u6309\u9700\u5199\u5165\uFF0C\u4E0D\u9ED8\u8BA4\u6539\u7B14\u8BB0\n\n### \u6539\u8FDB\n- \u6C89\u6DC0\u5217\u8868\u89C6\u89C9\uFF1A\u53BB\u6389\u6807\u9898\u65E5\u671F\u524D\u7F00\u3001\u5206\u7C7B\u5FBD\u7AE0\u4E0E\u8BA1\u6570\u3001\u76EE\u5F55/\u6807\u7B7E\u5143\u4FE1\u606F\u3001\u60AC\u505C\u9AD8\u4EAE\n\n## [0.8.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u672C\u5730\u8BED\u4E49\u641C\u7D22 `semantic_search`\uFF1ATF-IDF \u5411\u91CF + \u4E2D\u6587\u53CC\u5B57\u5207\u5206 + \u8F7B\u91CF\u540C\u4E49\u8BCD\u6269\u5C55\uFF0C\u6309\u610F\u4E49\u68C0\u7D22\u7B14\u8BB0\uFF0C\u4E0D\u8054\u7F51\u3001\u4E0D\u4E0B\u8F7D\u6A21\u578B\n- \u7D22\u5F15\u5E38\u9A7B\u5185\u5B58\uFF0Cvault \u53D8\u5316\u65F6\u81EA\u52A8\u5931\u6548\u91CD\u5EFA\uFF0C\u5E76\u9075\u5B88\u6587\u4EF6\u5939/\u6807\u7B7E\u9ED1\u540D\u5355\n- AGENTS.md \u5DE5\u4F5C\u6D41\u8865\u5145\u8BED\u4E49\u63A2\u7D22\u6B65\u9AA4\n\n## [0.7.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u8BBE\u7F6E\u9875\u300C\u4E00\u952E\u914D\u7F6E\u667A\u80FD\u4F53\u5BA2\u6237\u7AEF\u300D\uFF1A\u81EA\u52A8\u63A2\u6D4B OpenCode / Qoder / Claude Desktop / Cursor / Cline / Gemini CLI / Windsurf \u7B49\u914D\u7F6E\u6587\u4EF6\n- \u9009\u62E9\u5BA2\u6237\u7AEF\u540E\u4E00\u952E\u5199\u5165 MCP \u914D\u7F6E\uFF08\u81EA\u52A8\u5907\u4EFD\u539F\u6587\u4EF6\u3001\u4FDD\u7559\u5DF2\u6709\u914D\u7F6E\u3001\u590D\u7528\u5DF2\u5B58\u5728\u7684\u6865\u63A5\u8DEF\u5F84\uFF09\n- \u300C\u590D\u5236\u914D\u7F6E JSON\u300D\u6309\u94AE\uFF0C\u4FBF\u4E8E\u624B\u52A8\u7C98\u8D34\n\n## [0.6.0] - 2026-11-19\n\n### \u65B0\u589E\n- P2 UI\uFF1A\u4E09\u6BB5\u5F0F\u4E3B\u770B\u677F\uFF08\u4ECA\u65E5\u8109\u51B2 / \u77E5\u8BC6\u5730\u5C42 / \u667A\u80FD\u4F53\u5DE5\u574A\uFF09\uFF0C\u77E5\u8BC6\u590D\u76D8\u79FB\u5165\u77E5\u8BC6\u5730\u5C42\n- \u667A\u80FD\u4F53\u5DE5\u574A\uFF1A\u8FDE\u63A5\u4E0E\u8C03\u7528\u72B6\u6001\u3001AI \u8349\u7A3F\u5BA1\u6838\u6D41\uFF08\u91C7\u7EB3 / \u5408\u5E76\u5230\u5173\u8054\u7B14\u8BB0 / \u9A73\u56DE\u5220\u9664\uFF09\u3001\u5DE5\u4F5C\u65E5\u5FD7\u5217\u8868\n- \u4EBA\u673A\u53CC\u8272\u70ED\u529B\u56FE\uFF1A\u6309 `aiWordsAdded` \u5360\u6BD4\u7528\u6E10\u53D8\u533A\u5206\u4EBA\u7C7B\u7F16\u8F91\u4E0E AI \u6C89\u6DC0\n- \u4ECA\u65E5\u8109\u51B2\u9875\u65B0\u589E\u5FEB\u901F\u901F\u8BB0\u6846\u4E0E\u300C\u4ECA\u65E5 Agent \u52A8\u6001\u300D\n- \u901F\u8BB0\u4FA7\u680F\u65B0\u589E\u300C\u4E0E\u5F53\u524D\u7B14\u8BB0\u76F8\u5173\u300D\u533A\u5757\uFF0C\u968F\u6253\u5F00\u7684\u6587\u4EF6\u81EA\u52A8\u66F4\u65B0\n\n## [0.5.1] - 2026-11-19\n\n### \u4FEE\u590D\n- `get_active_context` \u5728\u4E3B\u533A\u6253\u5F00\u770B\u677F/\u56FE\u8C31\u65F6\u56DE\u9000\u5230\u6700\u8FD1\u4E00\u4E2A Markdown \u6807\u7B7E\u9875\uFF0C\u4E0D\u518D\u8FD4\u56DE\u7A7A\u7ED3\u679C\n\n## [0.5.0] - 2026-11-19\n\n### \u65B0\u589E\n- P1 \u7CBE\u51C6\u5199\u5165\uFF1A`patch_note`\uFF08\u6309\u6807\u9898/\u6587\u672C\u7247\u6BB5\u5C40\u90E8\u4FEE\u6539\u3001`vault.process` \u539F\u5B50\u5199\u5165\u3001\u5199\u524D\u81EA\u52A8\u5907\u4EFD\u3001`ifMatch` \u7248\u672C\u6821\u9A8C\uFF09\u4E0E `update_frontmatter`\n- `#to-agent` \u4EFB\u52A1\u95ED\u73AF\uFF1A`get_daily_context` \u8FD4\u56DE `agentTasks`\uFF0C\u65B0\u589E `claim_agent_task` / `complete_agent_task`\uFF0C\u72B6\u6001\u4ECE `#to-agent` \u2192 `#agent-in-progress` \u2192 `#agent-done`\n- \u5728 vault \u6839\u76EE\u5F55\u5199\u5165 `AGENTS.md` \u4E09\u9636\u6BB5\u534F\u4F5C\u534F\u8BAE\uFF08\u5F00\u5DE5\u5BF9\u9F50 / \u7CBE\u51C6\u8BFB\u5199 / \u6536\u5DE5\u6C89\u6DC0\uFF09\n- MCP \u5DE5\u5177\u589E\u81F3 26 \u4E2A\n\n## [0.4.0] - 2026-11-19\n\n### \u65B0\u589E\n- P0 \u5DE5\u5177\u5C42\uFF1A`get_active_context`\uFF08\u5F53\u524D\u7B14\u8BB0/\u9009\u4E2D\u6587\u672C/\u5149\u6807\u6BB5\u843D\uFF09\u3001`get_note_metadata`\uFF08\u53EA\u8BFB\u5143\u6570\u636E\u7701 Token\uFF09\u3001`get_graph_neighbors`\uFF08\u51FA\u94FE/\u53CD\u94FE/\u540C\u6807\u7B7E\uFF09\u3001`get_tool_activity`\uFF08\u8C03\u7528\u7EDF\u8BA1\uFF09\n- \u65B0\u589E\u6587\u4EF6\u5939/\u6807\u7B7E\u9ED1\u540D\u5355\uFF0CAgent \u7684\u8BFB\u5199\u4E0E\u641C\u7D22\u5168\u90E8\u53D7\u63A7\n- Agent \u5199\u5165\u7684\u5185\u5BB9\u5355\u72EC\u8BA1\u5165 `aiWordsAdded`\uFF0C\u4E3A\u540E\u7EED\u4EBA\u673A\u53CC\u8272\u70ED\u529B\u56FE\u6253\u57FA\u7840\n- MCP/HTTP \u8C03\u7528\u5BA1\u8BA1\u65E5\u5FD7\uFF08\u9650 500 \u6761\uFF09\uFF0C\u5E76\u8BB0\u5F55\u5BA2\u6237\u7AEF\u540D `AGENT_NAME`\n- AI \u6C89\u6DC0\u7B14\u8BB0\u9ED8\u8BA4\u5E26 `sediment_status: draft`\n\n## [0.3.4] - 2026-11-19\n\n### \u65B0\u589E\n- \u589E\u91CF\u53D8\u66F4\u8BB0\u5F55\uFF1A\u65B0\u589E `CHANGELOG.md`\uFF0C\u6309\u7248\u672C\u5206\u7EC4\u8BB0\u5F55\u65B0\u589E / \u53D8\u66F4 / \u4FEE\u590D\n- \u6784\u5EFA\u65F6\u81EA\u52A8\u540C\u6B65\u5230\u63D2\u4EF6\u5185\uFF0C\u770B\u677F\u9875\u811A\u300C\u66F4\u65B0\u8BB0\u5F55\u300D\u548C\u547D\u4EE4\u300C\u67E5\u770B\u66F4\u65B0\u8BB0\u5F55\u300D\u53EF\u968F\u65F6\u67E5\u770B\n- \u5347\u7EA7\u540E\u81EA\u52A8\u63D0\u793A\u65B0\u7248\u672C\u53F7\n- GitHub Release \u6B63\u6587\u4ECE\u5BF9\u5E94\u7248\u672C\u7684 CHANGELOG \u7AE0\u8282\u81EA\u52A8\u751F\u6210\uFF0C\u53D1\u5E03\u9875\u4E0E\u63D2\u4EF6\u5185\u8BF4\u660E\u4E00\u81F4\n\n## [0.3.3] - 2026-11-19\n\n### \u4FEE\u590D\n- Agent \u901A\u8FC7 MCP \u5199\u5165\u7B14\u8BB0\u540E\uFF0C\u770B\u677F\u4E0E\u901F\u8BB0\u9762\u677F 400ms \u5185\u81EA\u52A8\u5237\u65B0\uFF0C\u4E14\u4E0D\u6E05\u7A7A\u6B63\u5728\u8F93\u5165\u7684\u6587\u5B57\n- \u76D1\u542C create / modify / delete / rename \u4E8B\u4EF6\uFF0C\u8986\u76D6\u77E5\u8BC6\u5E93\u3001\u5DE5\u4F5C\u65E5\u5FD7\u4E0E\u65E5\u8BB0\u76EE\u5F55\n\n## [0.3.2] - 2026-11-19\n\n### \u4FEE\u590D\n- \u901F\u8BB0\u9762\u677F\u300C\u5168\u90E8\u300D\u9875\u7B7E\u4E0B\u7684\u6C89\u6DC0\u5217\u8868\u6539\u4E3A\u663E\u793A\u5168\u90E8\u7B14\u8BB0\uFF0C\u4E0D\u518D\u53EA\u663E\u793A 5 \u6761\n\n## [0.3.1] - 2026-11-19\n\n### \u65B0\u589E\n- \u901F\u8BB0\u9762\u677F\u300C\u5168\u90E8\u300D\u9875\u7B7E\u4E0B\u65B9\u76F4\u63A5\u663E\u793A\u300C\u77E5\u8BC6\u6C89\u6DC0\u300D\u5C0F\u533A\u5757\uFF0C\u4E0D\u7528\u5207\u9875\u7B7E\u5373\u53EF\u770B\u5230\uFF0C\u5E26\u300C\u5168\u90E8\u300D\u8DF3\u8F6C\u6309\u94AE\n\n## [0.3.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u6C89\u6DC0\u9875\u7B7E\u6309\u5206\u7C7B\u5206\u7EC4\u663E\u793A\uFF08\u6280\u672F / \u65B9\u6CD5 / \u5DE5\u4F5C\u65E5\u5FD7\uFF09\n- \u667A\u80FD\u5206\u7C7B\uFF1AAgent \u4E0D\u4F20 category \u65F6\u6839\u636E\u6807\u9898\u3001\u6807\u7B7E\u3001\u6B63\u6587\u5173\u952E\u8BCD\u81EA\u52A8\u63A8\u65AD\uFF1B\u4E5F\u53EF\u4F20\u4EFB\u610F\u81EA\u5B9A\u4E49\u5206\u7C7B\u540D\n- \u65B0\u589E MCP \u5DE5\u5177 `list_categories`\n\n## [0.2.9] - 2026-11-19\n\n### \u65B0\u589E\n- \u77E5\u8BC6\u5E93\u5206\u7C7B\uFF1A\u9ED8\u8BA4\u300C\u6280\u672F / \u9879\u76EE / \u65B9\u6CD5 / \u7075\u611F / \u590D\u76D8\u300D\uFF0C\u6C89\u6DC0\u65F6\u6309\u5206\u7C7B\u5EFA\u5B50\u76EE\u5F55\n- \u77E5\u8BC6\u7B14\u8BB0\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\u7684\u7248\u5F0F\u7F8E\u5316\uFF1Afrontmatter\u3001\u901F\u89C8 Callout\u3001\u6B63\u6587\u3001\u5173\u8054\u6765\u6E90\u3001\u6C89\u6DC0\u4FE1\u606F\n- \u5DF2\u6709 7 \u7BC7\u7B14\u8BB0\u6309\u5206\u7C7B\u91CD\u65B0\u6392\u7248\u5F52\u4F4D\n\n## [0.2.8] - 2026-11-19\n\n### \u53D8\u66F4\n- \u300C\u77E5\u8BC6\u6C89\u6DC0\u300D\u4ECE\u770B\u677F\u5E95\u90E8\u79FB\u5230\u901F\u8BB0\u9762\u677F\uFF0C\u4F5C\u4E3A\u7B2C\u4E94\u4E2A\u9875\u7B7E\n\n## [0.2.7] - 2026-11-19\n\n### \u65B0\u589E\n- \u770B\u677F\u5E95\u90E8\u5217\u51FA Agent \u5199\u5165\u7684\u77E5\u8BC6\u7B14\u8BB0\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\uFF0C\u53EF\u70B9\u51FB\u6253\u5F00\n\n## [0.2.6] - 2026-11-19\n\n### \u4FEE\u590D\n- Obsidian \u91CD\u542F\u65F6\u4E3A\u5DF2\u6709\u6587\u4EF6\u8865\u53D1 create \u4E8B\u4EF6\uFF0C\u65E7\u7248\u4F1A\u8BEF\u7B97\u6210\u65B0\u5EFA\u7B14\u8BB0\uFF0822 \u7BC7 / 5512 \u5B57 / 121 \u5206\uFF09\n\n## [0.2.5] - 2026-11-19\n\n### \u4FEE\u590D\n- MCP \u6865\u63A5\u7684 GET \u5DE5\u5177\u53C2\u6570\u672A\u62FC\u8FDB URL\uFF0C\u5BFC\u81F4\u641C\u7D22\u65E0\u7ED3\u679C\u3001\u8BFB\u7B14\u8BB0\u62A5\u300C\u8DEF\u5F84\u4E0D\u80FD\u4E3A\u7A7A\u300D\n\n## [0.2.4] - 2026-11-19\n\n### \u4FEE\u590D\n- MCP \u6865\u63A5\u5728 Node 16 \u4E0B\u62A5 `fetch is not defined`\uFF0C\u6539\u7528 node:http\n\n## [0.2.3] - 2026-11-19\n\n### \u65B0\u589E\n- \u5185\u7F6E\u756A\u8304\u949F\uFF0825/5/15 \u5206\u949F\uFF09\uFF0C\u72B6\u6001\u680F\u5012\u8BA1\u65F6\uFF0C\u5B8C\u6210\u8BB0\u5165 focusMinutes\uFF0CAgent \u4E5F\u53EF\u901A\u8FC7 MCP \u63A7\u5236\n- \u65B0\u589E `get_pomodoro` / `control_pomodoro`\n\n### \u4FEE\u590D\n- \u5730\u5E73\u7EBF\u91CD\u505A\u4E3A\u5C71\u810A + \u6E56\u9762\u5012\u5F71 + \u65E5\u6708 + \u5B63\u8282\u6811 + \u4E13\u6CE8\u65F6\u5E06\u8239\n- \u9875\u811A\u7248\u672C\u53F7\u6539\u4E3A\u52A8\u6001\u8BFB\u53D6 manifest\n\n## [0.2.2] - 2026-11-19\n\n### \u4FEE\u590D\n- \u77E5\u8BC6\u590D\u76D8\u4ECE\u539F\u59CB Markdown \u6539\u4E3A\u6E32\u67D3\u9884\u89C8\uFF0C\u5E76\u52A0\u590D\u5236\u6309\u94AE\n\n## [0.2.1] - 2026-11-19\n\n### \u65B0\u589E\n- \u901F\u8BB0\uFF1A\u7C98\u8D34\u56FE\u7247\u81EA\u52A8\u5165\u5E93\u3001\u6BCF\u65E5\u56DE\u987E\uFF08\u53BB\u5E74\u4ECA\u65E5 / \u4E0A\u6708\u4ECA\u65E5\uFF09\u3001\u672C\u5730\u76F8\u4F3C\u5EA6\u6F2B\u6B65\u3001\u6807\u7B7E\u6811\n\n## [0.2.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u6570\u636E\u5206\u6790\u9875\uFF1A\u5199\u4F5C\u67F1\u72B6\u56FE\u3001\u5199\u4F5C\u53D8\u5316\u6298\u7EBF\u3001\u65F6\u95F4\u6295\u5165\u3001\u5199\u4F5C\u6765\u6E90\u3001\u6295\u5165\u53BB\u5411\u3001\u6D3B\u8DC3\u65F6\u6BB5\u3001\u6295\u5165\u8282\u5F8B\u77E9\u9635\n- \u5E74\u5EA6\u753B\u50CF\uFF1A\u5E74\u8F6E\u3001\u77E5\u8BC6\u6307\u7EB9\u3001\u6708\u76F8\u65E5\u5386\u3001\u77E5\u8BC6\u5730\u5C42\u3001\u6708\u62A5\u6D77\u62A5 PNG \u5BFC\u51FA\n- \u4E09\u79CD\u753B\u98CE\uFF08\u50CF\u7D20\u6E56\u9762 / \u6C34\u58A8\u5C71\u6C34 / \u50CF\u7D20\u57CE\u5E02\uFF09\u4E0E\u968F\u65F6\u6BB5\u79FB\u52A8\u7684\u65E5\u6708\u6A2A\u5E45\n\n## [0.1.3] - 2026-11-19\n\n### \u4FEE\u590D\n- \u65E7\u7248\u6B8B\u7559\u5728\u4FA7\u680F\u7684\u770B\u677F\u6807\u7B7E\u88AB\u590D\u7528\u5BFC\u81F4\u4E00\u76F4\u7A84\u5C4F\uFF0C\u6539\u4E3A\u5F3A\u5236\u5728\u4E3B\u533A\u65B0\u5F00\u6807\u7B7E\u9875\n\n## [0.1.2] - 2026-11-19\n\n### \u65B0\u589E\n- \u5B8C\u6574\u4E3B\u89C6\u56FE\uFF1A\u901A\u680F\u6A2A\u5E45\u3001\u4ECA\u5929\u5361\u7247\u3001\u6982\u89C8\u5361 + SVG \u8D8B\u52BF\u300153 \u5468\u70ED\u529B\u56FE\u3001\u5730\u5E73\u7EBF\u3001\u56DB\u4E2A\u9875\u7B7E\n\n## [0.1.1] - 2026-11-19\n\n### \u4FEE\u590D\n- \u770B\u677F\u6539\u5230\u4E3B\u7F16\u8F91\u533A\u6253\u5F00\uFF0C\u901F\u8BB0\u7559\u5728\u53F3\u4FA7\u680F\n\n## [0.1.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u9996\u4E2A\u7248\u672C\uFF1A\u70ED\u529B\u56FE\u770B\u677F\u3001\u5199\u4F5C\u7EDF\u8BA1\u3001flomo \u5F0F\u901F\u8BB0\u3001\u5468\u590D\u76D8\n- \u672C\u5730 HTTP API + MCP \u6865\u63A5\uFF0CAgent \u53EF\u8BFB\u5199\u77E5\u8BC6\u5E93\n- \u5DE5\u4F5C\u65E5\u5FD7\u4E0E\u77E5\u8BC6\u7B14\u8BB0\u6C89\u6DC0\uFF0CAgent \u4EA7\u51FA\u8BA1\u5165\u7EDF\u8BA1\n';
+var CHANGELOG = '# \u66F4\u65B0\u8BB0\u5F55 / Changelog\n\n[English release notes](#english) \xB7 [\u4E2D\u6587\u8BF4\u660E](README.zh-CN.md) \xB7 [English guide](README.md)\n\n## [2.0.2] - 2026-12-25\n\n### \u4E2D\u6587\n\n- \u65B0\u589E\u72EC\u7ACB\u6301\u4E45 Agent \u4EFB\u52A1\u72B6\u6001\u3001\u4EFB\u52A1\u7248\u672C\u548C\u6709\u9650\u671F\u79DF\u7EA6\uFF1B\u540C\u4E00\u63D2\u4EF6\u5B9E\u4F8B\u5E76\u53D1\u8BA4\u9886\u4EC5\u4E00\u4E2A\u6210\u529F\u3002\u65E7\u6807\u7B7E\u8FC1\u79FB\u4E0D\u8865\u9020\u8D1F\u8D23\u4EBA\u6216\u9A8C\u6536\u72B6\u6001\u3002\n- \u7ED3\u679C\u63D0\u4EA4\u4E0E\u4EBA\u5DE5\u9A8C\u6536\u5206\u79BB\uFF0C\u7ED1\u5B9A\u5B9E\u9645\u7ED3\u679C\u6587\u4EF6\u6458\u8981\uFF1B\u4EFB\u52A1\u770B\u677F\u652F\u6301\u8FFD\u52A0\u8981\u6C42\u3001\u7EA0\u504F\u3001\u64A4\u9500\u79DF\u7EA6\u3001\u963B\u585E\u3001\u53D6\u6D88\u4E0E\u4EBA\u5DE5\u6838\u67E5\u3002\n- MCP \u4EFB\u52A1\u652F\u6301 status/mine/submit/checkpoint\uFF1B\u4EFB\u52A1\u4E0A\u4E0B\u6587\u7ED1\u5B9A\u5BA1\u6279\u53CA\u7B14\u8BB0\u5199\u5165\uFF0C\u4FEE\u6B63\u540E\u7684\u65E7\u6279\u51C6\u4E0D\u80FD\u91CD\u653E\u3002\u65E7 complete_agent \u9700\u643A\u5E26\u4EFB\u52A1\u534F\u8BAE\u53C2\u6570\uFF0C\u8BED\u4E49\u6539\u4E3A\u63D0\u4EA4\u5F85\u9A8C\u6536\u3002\n- \u4E2D\u65AD\u7684\u4EFB\u52A1\u8F6C\u6362\u4FDD\u7559\u5F85\u6838\u67E5\u8BC1\u636E\uFF0C\u4E0D\u81EA\u52A8\u91CD\u8DD1\uFF1B\u635F\u574F\u8BB0\u5F55\u963B\u6B62\u8986\u76D6\u5E76\u4FDD\u7559\u6062\u590D\u526F\u672C\u3002\u5916\u90E8\u8FD0\u884C\u65F6\u68C0\u67E5\u70B9\u7559\u5728\u6267\u884C\u5668\uFF0C\u63D2\u4EF6\u4E0D\u5D4C\u5165 Python SDK\u3002\n- \u5BA1\u8BA1\u5386\u53F2\u4FDD\u7559 1000 \u6761\u666E\u901A\u4E8B\u4EF6\u548C\u4E00\u6761\u4EBA\u5DE5\u7EC8\u6001\u4E8B\u4EF6\uFF0C\u7528\u5C3D\u914D\u989D\u4ECD\u53EF\u53D6\u6D88\u6216\u9A8C\u6536\u4EFB\u52A1\uFF0C\u4E0D\u5220\u65E7\u8BB0\u5F55\u3002\n\n\u5DF2\u9A8C\u8BC1\uFF1A490 \u9879\u5355\u5143\u6D4B\u8BD5\u300115 \u9879 MCP \u5DE5\u5177\u70DF\u6D4B\uFF0C\u4EE5\u53CA\u5B8C\u6574\u6784\u5EFA\u3001\u7C7B\u578B\u68C0\u67E5\u548C Lint\u3002\u771F\u5B9E Obsidian \u684C\u9762\u53CA\u5916\u90E8\u6A21\u578B\u6062\u590D\u5C1A\u672A\u9A8C\u8BC1\u3002\n\n### English\n\n- Persisted Agent task state, revision and expiring leases enforce a single claimant per task within one running plugin instance. Migration does not invent historical owners or acceptance.\n- Separate result submission from owner acceptance; verify artifact digests. The task board supports additional instructions, steering, lease revocation, blocking, cancellation and manual inspection.\n- MCP tasks support status, mine, submit and checkpoint. Task-bound writes and approvals cannot replay after revision changes. The legacy complete_agent action now submits for acceptance and requires task protocol fields.\n- Interrupted transitions remain inspectable rather than silently replaying. Corrupt ledgers block overwrites and preserve a recovery copy; external checkpoints stay with the worker, without embedding the Python SDK.\n- Retain 1000 ordinary task events plus one reserved owner terminal event without pruning the existing audit trail.\n\nVerified: 490 unit tests, 15 MCP tool smoke checks, full build, type checking and lint. Real Obsidian desktop and external model recovery are not yet verified.\n\n## [2.0.1] - 2026-12-24\n\n### \u4FEE\u590D\u4E0E\u4F18\u5316\n\n- \u7EDF\u4E00\u8BFB\u53D6\u8DEF\u5F84\u3001\u6807\u7B7E\u53CA\u901F\u8BB0/\u65E5\u5FD7\u7684\u6743\u9650\u8FC7\u6EE4\uFF1B\u5FEB\u7167\u5931\u8D25\u65F6\u963B\u6B62\u542F\u7528\u5FEB\u7167\u7684\u5DF2\u6709\u7B14\u8BB0\u5199\u5165\u3002\n- \u4FEE\u590D\u8FDB\u884C\u4E2D\u7684\u5E42\u7B49\u8BF7\u6C42\u88AB\u7F13\u5B58\u6DD8\u6C70\u3001\u91CD\u590D\u952E\u4E0D\u540C\u8BF7\u6C42\u4EE5\u53CA\u63D0\u4EA4\u65F6\u7248\u672C\u51B2\u7A81\u3002\n- \u5F85\u5BA1\u6279\u5199\u5165\u5728\u6267\u884C\u524D\u6301\u4E45\u5316 applying \u72B6\u6001\uFF0C\u91CD\u542F\u540E\u6309\u5185\u5BB9\u54C8\u5E0C\u6062\u590D\u53EF\u786E\u8BA4\u7ED3\u679C\uFF0C\u65E0\u6CD5\u786E\u8BA4\u7684\u4E8B\u52A1\u4FDD\u7559\u4E3A\u5931\u8D25\uFF0C\u7981\u6B62\u76F2\u76EE\u91CD\u653E\u3002\n- \u4FDD\u5B58 HTTP \u8BF7\u6C42\u6536\u636E\uFF0C\u5E76\u5728\u5BA1\u8BA1\u6301\u4E45\u5316\u5931\u8D25\u65F6\u8FD4\u56DE\u660E\u786E\u9519\u8BEF\u3002\n- \u9650\u5236\u5927\u6587\u4EF6\u5DEE\u5F02\u6E32\u67D3\u884C\u6570\u3001\u4FDD\u7559\u53D8\u66F4\u8BA1\u6570\uFF1B\u622A\u65AD\u63D0\u6848\u9010\u9879\u5BA1\u6838\uFF0C\u6279\u91CF\u64CD\u4F5C\u6838\u5BF9\u6700\u65B0\u9884\u89C8\uFF1B\u641C\u7D22\u4F7F\u7528\u6709\u754C\u5E76\u884C\u8BFB\u53D6\u3002\n\n### English\n\n- Unified access checks and made enabled rollback snapshots fail closed.\n- Fixed in-flight idempotency eviction, conflicting retries, and commit-time version checks.\n- Persisted approval checkpoints and request receipts; recover hash-verified writes and block uncertain replays after restart.\n- Bounded large diff rendering, improved batch review and accelerated text search with bounded parallel reads.\n\n## [2.0.0] - 2026-12-23\n\n### \u4E2D\u6587\n\n\u4ECE 1.6.5 \u5347\u7EA7\u540E\uFF0C\u770B\u677F\u9ED8\u8BA4\u6253\u5F00\u5BA1\u8BA1\u4E2D\u5FC3\u3002\u5DF2\u6709\u7248\u672C\u8BB0\u5F55\u7684\u65E7\u5E93\u9996\u6B21\u5347\u7EA7\u65F6\u4F1A\u8FDB\u5165\u81EA\u5B9A\u4E49\u6A21\u5F0F\uFF0C\u4FDD\u7559\u539F\u6709\u529F\u80FD\u5165\u53E3\u3002\u65B0\u5E93\u9ED8\u8BA4\u4F7F\u7528\u7CBE\u7B80\u6A21\u5F0F\u3002\u6700\u4F4E\u652F\u6301 Obsidian 1.8.7\u3002\n\n#### Agent \u5199\u5165\u4E0E\u5BA1\u6279\n\n- \u5BA1\u8BA1\u4E2D\u5FC3\u63D0\u4F9B\u5F85\u5BA1\u961F\u5217\u3001\u53D8\u66F4\u5386\u53F2\u548C\u7248\u672C\u6062\u590D\u3002\u53EF\u4ECE\u547D\u4EE4\u9762\u677F\u6253\u5F00\uFF0C\u6309\u8DEF\u5F84\u3001\u65E5\u671F\u3001Agent \u6216\u53D8\u66F4\u96C6\u68C0\u7D22\u3002\u70B9\u51FB\u300C\u4ECA\u65E5\u91C7\u7EB3\u300D\u53EA\u663E\u793A\u672C\u5730\u5F53\u5929\u7684\u91C7\u7EB3\u8BB0\u5F55\u3002\n- \u5F85\u5BA1\u961F\u5217\u652F\u6301\u5DE6\u53F3\u5BF9\u6BD4\u3001\u7EDF\u4E00\u5DEE\u5F02\u3001\u5B8C\u6574\u9884\u89C8\u3001\u65B9\u5411\u952E\u5207\u6362\u548C\u591A\u9009\u3002\u6279\u91CF\u91C7\u7EB3\u6216\u9A73\u56DE\u524D\u5217\u51FA\u6D89\u53CA\u7684\u6587\u4EF6\u3002\u9884\u89C8\u622A\u65AD\u3001\u5185\u5BB9\u8FC7\u671F\u3001\u8986\u76D6\u548C\u56DE\u6EDA\u7B49\u60C5\u51B5\u4F1A\u63D0\u793A\u98CE\u9669\u3002\n- \u540C\u4E00 Agent \u53EF\u7528 `changeSetId` \u5C06\u591A\u4E2A\u6587\u4EF6\u5F52\u5165\u4E00\u6B21\u4EFB\u52A1\u3002MCP \u548C HTTP \u8BF7\u6C42\u53EF\u9644\u52A0 `rationale`\uFF0C\u6587\u4EF6\u6865\u63D0\u6848\u4F7F\u7528 `note`\u3002\u53D8\u66F4\u96C6\u59CB\u7EC8\u8FDB\u5165\u5BA1\u6279\uFF0C\u6BCF\u6761\u8BF7\u6C42\u4ECD\u9700\u72EC\u7ACB\u7684\u5E42\u7B49\u952E\u3002\u6279\u91CF\u64CD\u4F5C\u6309\u6587\u4EF6\u6267\u884C\uFF0C\u53EF\u80FD\u90E8\u5206\u6210\u529F\u3002\n- \u652F\u6301\u6307\u5B9A\u5F3A\u5236\u5BA1\u6279\u76EE\u5F55\uFF0C\u4EE5\u53CA\u8981\u6C42\u8986\u76D6\u548C\u6062\u590D\u64CD\u4F5C\u5BA1\u6279\u3002\u786E\u8BA4\u6A21\u5F0F\u53EF\u4E3A\u6307\u5B9A\u76EE\u5F55\u4E2D\u7684 `write_note` \u65B0\u5EFA\u64CD\u4F5C\u914D\u7F6E\u4F8B\u5916\u3002\u5F3A\u5236\u5BA1\u6279\u4F18\u5148\uFF0C\u98CE\u9669\u6807\u7B7E\u4E0D\u4F1A\u6388\u4E88\u6743\u9650\u3002\n- \u53EF\u6BD4\u8F83\u5386\u53F2\u5FEB\u7167\u3001\u68C0\u67E5\u91C7\u7EB3\u540E\u7684\u4FEE\u6539\uFF0C\u5E76\u6309\u53D8\u66F4\u96C6\u6062\u590D\u5230\u9996\u6B21\u4FEE\u6539\u524D\u3002\u6062\u590D\u4F1A\u8DF3\u8FC7\u51B2\u7A81\u3001\u7F3A\u5C11\u5FEB\u7167\u6216\u6CA1\u6709\u65E7\u7248\u672C\u7684\u65B0\u5EFA\u6587\u4EF6\u3002\u56DE\u6EDA\u8BF7\u6C42\u6CBF\u7528\u539F\u5F85\u5BA1\u7F16\u53F7\uFF0C\u53EF\u901A\u8FC7 `get_pending_status` \u8DDF\u8E2A\u7ED3\u679C\u3002\n- \u4FDD\u62A4\u8303\u56F4\u4EC5\u5305\u62EC\u7ECF Sediment \u63A5\u53E3\u63D0\u4EA4\u7684\u64CD\u4F5C\u3002\u76F4\u63A5\u6539\u5199\u6587\u4EF6\u7684\u5176\u4ED6\u63D2\u4EF6\u3001\u7EC8\u7AEF\u548C\u540C\u6B65\u7A0B\u5E8F\u4E0D\u4F1A\u7ECF\u8FC7\u6B64\u5BA1\u6279\u6D41\u7A0B\u3002\n\n#### \u6A21\u5F0F\u4E0E\u5DE5\u4F5C\u7A7A\u95F4\n\n- \u7CBE\u7B80\u6A21\u5F0F\u4FDD\u7559\u5BA1\u8BA1\u3001\u63A5\u5165\u53CA\u57FA\u7840\u7B14\u8BB0\u5DE5\u5177\u3002\u589E\u5F3A\u6A21\u5F0F\u589E\u52A0\u901F\u8BB0\u3001\u65E5\u5FD7\u3001\u5F85\u529E\u3001Agent \u4EFB\u52A1\u3001\u5199\u4F5C\u7EDF\u8BA1\u3001\u77E5\u8BC6\u5730\u5C42\u548C\u8BED\u4E49\u68C0\u7D22\u3002\u81EA\u5B9A\u4E49\u6A21\u5F0F\u53EF\u5206\u522B\u63A7\u5236\u5341\u4E2A\u6A21\u5757\uFF0C\u5305\u62EC\u5E74\u5EA6\u753B\u50CF\u3001\u756A\u8304\u949F\u548C\u88C5\u9970\u3002\n- \u5207\u6362\u6A21\u5F0F\u540C\u6B65\u8C03\u6574\u5BFC\u822A\u3001\u547D\u4EE4\u3001\u8BBE\u7F6E\u548C\u672C\u5730 API\u3002\u5173\u95ED\u6A21\u5757\u4FDD\u7559\u5386\u53F2\u6570\u636E\u548C\u5F85\u5BA1\u8BF7\u6C42\u3002\u8BF7\u5237\u65B0 MCP \u5DE5\u5177\u5217\u8868\u6216\u91CD\u542F\u5BA2\u6237\u7AEF\u3002\u79BB\u7EBF\u65F6\u5BA2\u6237\u7AEF\u53EF\u80FD\u4ECD\u663E\u793A\u5B8C\u6574\u6E05\u5355\u3002\n- Agent \u7BA1\u7406\u663E\u793A\u672C\u5730 API \u72B6\u6001\u3001\u8C03\u7528\u7EDF\u8BA1\u548C\u5404\u5BA2\u6237\u7AEF\u6700\u8FD1\u8C03\u7528\u3002\u4ECA\u65E5\u9875\u5206\u680F\u5C55\u793A\u8BB0\u5F55\u3001\u5F85\u529E\u3001\u65E5\u5FD7\u4E0E Agent \u52A8\u6001\u3002\u542F\u7528\u88C5\u9970\u540E\uFF0C\u5404\u9875\u7B7E\u4FDD\u6301\u76F8\u540C\u7684\u6A2A\u5E45\u9AD8\u5EA6\u3002\n- \u4FA7\u680F\u5206\u4E3A\u901F\u8BB0\u3001\u5F85\u529E\u548C\u77E5\u8BC6\uFF0C\u5207\u6362\u9875\u7B7E\u4FDD\u7559\u672A\u63D0\u4EA4\u7684\u901F\u8BB0\u548C\u6807\u7B7E\u3002\u8BBE\u7F6E\u6309\u57FA\u7840\u3001Agent\u3001\u6570\u636E\u3001\u5916\u89C2\u548C\u9AD8\u7EA7\u8BBE\u7F6E\u5206\u7EC4\uFF0C\u5F39\u7A97\u7EDF\u4E00\u6807\u9898\u4E0E\u786E\u8BA4\u64CD\u4F5C\u3002\n\n#### \u77E5\u8BC6\u5BFC\u822A\u4E0E\u6570\u636E\u53EF\u9760\u6027\n\n- \u4FA7\u680F\u6309\u77E5\u8BC6\u76EE\u5F55\u9012\u5F52\u5206\u7EC4\uFF0C\u4E0D\u518D\u6DF7\u5165\u72EC\u7ACB\u5DE5\u4F5C\u65E5\u5FD7\u76EE\u5F55\u3002\u5148\u7EDF\u8BA1\u5168\u90E8\u5339\u914D\u7B14\u8BB0\uFF0C\u518D\u5206\u6279\u663E\u793A\uFF0C\u4FEE\u590D\u4EC5\u53D6\u6700\u8FD1 80 \u7BC7\u5BFC\u81F4\u65E7\u5206\u7C7B\u7F3A\u5931\u7684\u95EE\u9898\u3002\n- \u77E5\u8BC6\u5730\u5C42\u652F\u6301\u5206\u7C7B\u548C\u8DEF\u5F84\u7B5B\u9009\uFF0C\u6309\u4FEE\u6539\u65F6\u95F4\u6392\u5217\u3002\u6253\u5F00\u7B14\u8BB0\u540E\u4F1A\u5C1D\u8BD5\u5728\u6587\u4EF6\u5217\u8868\u4E2D\u5B9A\u4F4D\u539F\u6587\u4EF6\u3002\u672A\u542F\u7528\u6587\u4EF6\u5217\u8868\u65F6\u4ECD\u53EF\u6253\u5F00\u7B14\u8BB0\u3002\n- \u540C\u9875\u590D\u7528\u77E5\u8BC6\u5206\u7C7B\u4E0E\u6392\u5E8F\uFF0C\u6587\u4EF6\u3001\u5143\u6570\u636E\u6216\u76EE\u5F55\u53D8\u66F4\u540E\u5237\u65B0\u3002\u5173\u95ED\u7EDF\u8BA1\u3001\u756A\u8304\u949F\u6216\u8BED\u4E49\u589E\u5F3A\u540E\uFF0C\u76F8\u5E94\u7684\u7F16\u8F91\u8BA1\u6570\u3001\u8BA1\u65F6\u6216\u589E\u91CF\u7D22\u5F15\u968F\u4E4B\u505C\u6B62\u6216\u6682\u505C\u3002\n- \u4FEE\u590D\u91CD\u590D\u8FFD\u52A0\u3001\u901F\u8BB0\u5931\u8D25\u8BEF\u62A5\u548C\u5F85\u5BA1\u671F\u95F4\u76EE\u6807\u65E5\u671F\u53D8\u5316\u7684\u95EE\u9898\u3002Agent \u901F\u8BB0\u4FDD\u7559 `#todo` \u539F\u6587\uFF0C\u907F\u514D\u989D\u5916\u5199\u5165\u5176\u4ED6\u65E5\u8BB0\u3002\n- \u6708\u5EA6 JSONL \u5F52\u6863\u4E32\u884C\u5199\u5165\uFF0C\u4FDD\u5B58\u524D\u7B49\u5F85\u5F52\u6863\u5B8C\u6210\u3002\u8BFB\u53D6\u5931\u8D25\u65F6\u4FDD\u7559\u8BB0\u5F55\uFF0C\u907F\u514D\u8986\u76D6\u65E7\u5F52\u6863\u3002\u4FEE\u590D\u901F\u8BB0\u4E0E\u5FEB\u7167\u8FBE\u5230\u4FDD\u7559\u4E0A\u9650\u65F6\u53EF\u80FD\u6F0F\u5B58\u7684\u95EE\u9898\uFF0C\u5E76\u62D2\u7EDD\u96F6\u503C\u4FDD\u7559\u6761\u6570\u3002\n\n### English\n\nSediment 2.0 opens in the Audit Center. Vaults upgrading from 1.6.5 with a saved version start in Custom mode to preserve existing features. New vaults start in Simple mode. Requires Obsidian 1.8.7 or later.\n\n#### Agent writes and approvals\n\n- Open the review queue, change history and version recovery from the dashboard or command palette. Search by path, date, agent or change set. Approved Today uses the local calendar date.\n- Review changes side by side or as a unified diff. Use arrow keys to navigate, open a full preview or select multiple requests. Batch confirmations list the affected files. Risk indicators flag stale or truncated previews, overwrites and restores.\n- Group related writes from one agent with `changeSetId`. Supply `rationale` over MCP or HTTP, or `note` in a file bridge proposal. Change sets always require review. Use a separate idempotency key per request. Batch operations run per file and can partially succeed.\n- Require approval for selected folders, overwrites and restores. In confirmation mode, optionally allow `write_note` to create files in one designated folder. Mandatory review takes priority. Risk labels never grant permissions.\n- Compare snapshots, check for edits made after approval and restore a change set to the state before its first edit. Recovery skips conflicts, missing snapshots and newly created files with no earlier version. Track a restore with its original request ID via `get_pending_status`.\n- Review covers operations submitted through Sediment. Other plugins, shell commands and sync clients can write files directly outside this workflow.\n\n#### Profiles and workspace\n\n- Simple keeps auditing, connections and core note tools. Enhanced adds memos, logs, tasks, agent tasks, writing statistics, knowledge insights and semantic search. Custom lets you choose among ten modules, including yearly views, a focus timer and artwork.\n- Profile changes update navigation, commands, settings and local API access. Disabling a module preserves its history and pending requests. Refresh the MCP tool list or restart the client after switching. Offline discovery may still show the full catalog.\n- Agent Management shows local API status, usage totals and recent calls per client. Today groups notes and tasks alongside logs and agent activity. When artwork is enabled, the banner keeps the same height across tabs.\n- Switch between memos, tasks and knowledge without losing unsaved memo text or tags. Settings are grouped into Basics, Agent, Data, Appearance and Advanced. Dialogs share consistent titles and confirmation controls.\n\n#### Knowledge navigation and reliability\n\n- The sidebar follows nested knowledge folders and excludes the separate work-log folder. Counts cover all matching notes before pagination, so older categories no longer disappear beyond the first 80 notes.\n- Filter knowledge by category or path and browse by modification time. Opening a note also attempts to reveal it in File Explorer. Notes still open when File Explorer is disabled.\n- Reuse category totals and sorted results within a tab. File, metadata and folder changes invalidate the cache. Disabling statistics, focus or semantic search stops edit tracking, pauses the timer or stops incremental indexing respectively.\n- Fixed duplicate appends, incorrect memo success reports and date changes while requests awaited approval. Agent memos keep literal `#todo` text to avoid writing into another daily note.\n- Monthly JSONL archive writes run in sequence and finish before saving. Failed reads preserve records instead of overwriting existing archives. Fixed missed saves at memo and snapshot retention limits and rejected zero retention counts.\n\n## [1.6.5] - 2026-12-22\n\n### \u4FEE\u590D\n- README \u4E0E\u754C\u9762\u6587\u6848\u5BF9\u9F50\u771F\u5B9E\u884C\u4E3A\uFF1A\u9A73\u56DE\u6302\u8D77\u8BF7\u6C42\u4E0D\u843D\u76D8\u4F46\u4F1A\u8BB0\u5F55 `rejected` \u51B3\u5B9A\uFF1B\u4EC5\u4FEE\u6539\u5DF2\u6709\u7B14\u8BB0\u53EF\u56DE\u6EDA\uFF0C\u65B0\u5EFA\u5199\u5165\u6CA1\u6709\u65E7\u7248\u672C\u3001\u4EC5\u53EF\u5BA1\u67E5\u7ED3\u6848\n- \u300C\u5141\u8BB8\u5168\u91CF\u8986\u76D6\u300D\u4E0D\u518D\u968F\u5DE5\u4F5C\u6A21\u5F0F\u5207\u6362\u88AB\u6539\u5199\uFF1A\u9ED8\u8BA4\u5173\u95ED\uFF0C\u987B\u663E\u5F0F\u5F00\u542F\uFF1B\u5207\u6362\u6863\u4F4D\u53EA\u91CD\u7F6E\u8BFB\u53D6 / \u65B0\u5EFA / \u5C40\u90E8\u4FEE\u6539\u4E09\u4E2A\u5F00\u5173\n- \u5BFC\u51FA\u5F39\u7A97\u5F00\u542F\u5BA1\u8BA1\u5305\u65F6 CSV \u9009\u9879\u6807\u7B7E\u540C\u6B65\u663E\u793A\u300CCSV\uFF08\u4E8B\u4EF6\u6D41\uFF09\u300D\uFF0C\u683C\u5F0F\u8BF4\u660E\u4E0D\u518D\u81EA\u76F8\u77DB\u76FE\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u5934\u90E8\u7684\u5BA1\u6279\u51B3\u5B9A\u4E0A\u9650\u6539\u4E3A\u8BFB\u53D6\u5171\u4EAB\u5E38\u91CF `DECISIONS_CAP`\uFF0CREADME \u5DF2\u77E5\u9650\u5236\u8865\u5145\u5BA1\u6279\u51B3\u5B9A\u56FA\u5B9A\u4FDD\u7559 500 \u6761\n- \u79FB\u9664 `Platform.isMobile` \u6B7B\u5206\u652F\uFF0C\u4E0E `manifest.json` \u7684 `isDesktopOnly: true` \u4FDD\u6301\u4E00\u81F4\n\n### \u6539\u8FDB\n- \u8BBE\u7F6E\u9875\u65B0\u589E\u300C\u5916\u89C2\u4E0E\u5B9E\u9A8C\u300D\u5206\u533A\u5E76\u6536\u8FDB\u300C\u5168\u90E8\u8BBE\u7F6E\u300D\uFF1A\u753B\u98CE\u3001\u6D77\u62A5\u3001\u6708\u76F8\u3001\u901F\u8BB0\u6F2B\u6B65\u3001\u4E13\u6CE8\u91C7\u96C6\u3001\u5199\u4F5C\u76EE\u6807\u3001\u754C\u9762\u5BC6\u5EA6\u3001\u51CF\u5C11\u52A8\u6001\u6548\u679C\u4E0D\u518D\u6324\u5360\u7B80\u6D01\u6A21\u5F0F\u7684\u5BA1\u8BA1\u9996\u5C4F\uFF1B\u539F\u5148\u88AB\u6536\u8D77\u7684\u5DE5\u4F5C\u65E5\u5FD7\u76EE\u5F55\u3001\u77E5\u8BC6\u5E93\u5206\u7C7B\u3001\u7981\u8BBF\u6807\u7B7E\u4E0E\u5F52\u6863\u76EE\u5F55\u6062\u590D\u663E\u793A\n- \u672F\u8BED\u7EDF\u4E00\uFF1A\u5BA1\u6838\u9875\u5217\u8868\u5361\u4E3A\u300C\u5199\u5165\u5BA1\u67E5\u300D\uFF0C\u4E8B\u4EF6\u6D41\u5361\u4E3A\u300C\u53D8\u66F4\u65F6\u95F4\u7EBF\u300D\uFF1B`AGENTS.md`\u3001`examples/claude-code/SKILL.md` \u4E0E\u63D2\u4EF6\u5185\u5F15\u5BFC\u7EDF\u4E00\u6539\u7528\u300C\u5BA1\u6838\u300D\u9875\uFF0C\u5E76\u8865\u9F50 `list_notes` \u4E0E `get_pending_status` \u5FEB\u901F\u53C2\u8003\n- README \u660E\u786E\u914D\u5957\u89C6\u56FE\u662F\u5BA1\u8BA1\u5C42\u7684\u53EF\u9009\u6269\u5C55\uFF0C\u5B9E\u9A8C\u6027\u529F\u80FD\u9ED8\u8BA4\u5173\u95ED\u5E76\u6536\u5728\u300C\u5168\u90E8\u8BBE\u7F6E \u2192 \u5916\u89C2\u4E0E\u5B9E\u9A8C\u300D\u4E2D\n- \u6E05\u7406\u82F1\u6587\u8BCD\u5178\u4E2D\u5DF2\u5E9F\u5F03\u7684\u65E7\u672F\u8BED\u4E0E\u65E7\u5F15\u5BFC\u8BCD\u6761\uFF0C\u79FB\u9664 `Change log`\u3001`Agent Hub` \u7B49\u8FC7\u671F\u7FFB\u8BD1\u6B8B\u7559\n\n### \u6D4B\u8BD5\n- \u66F4\u65B0\u8BBE\u7F6E IA\u3001\u6743\u9650\u5F00\u5173\u6E05\u5355\u4E0E\u672F\u8BED\u65AD\u8A00\uFF0C\u8865\u5145\u5916\u89C2\u5206\u533A\u5F52\u5C5E\u4E0E\u65F6\u95F4\u7EBF\u4E0A\u9650\u5E38\u91CF\u6821\u9A8C\n\n### English\n\n#### Fixes\n- README and UI copy now match real behavior: rejecting a pending request writes nothing while still recording a `rejected` decision; only edits to existing notes can be rolled back \u2014 newly created notes have no prior version and can only be marked reviewed.\n- "Allow overwrite" is no longer rewritten when switching work modes: it stays off by default and must be enabled explicitly; switching modes only resets the read, create and patch switches.\n- The export modal\'s CSV option now shows "CSV (event stream)" when the audit bundle is enabled, and the format description no longer contradicts itself.\n- The change-timeline header now reads the shared `DECISIONS_CAP` constant; the README limitations note that approval decisions are capped at 500.\n- Removed dead `Platform.isMobile` branches to match `isDesktopOnly: true` in `manifest.json`.\n\n#### Improved\n- Settings gained an "Appearance & experiments" section kept under "All settings": art styles, poster, moon phase, memo wander, focus tracking, daily writing goal, layout density and reduced motion no longer crowd the audit-first Simple view; work-log folder, knowledge categories, denied tags and archive folder are visible again under Simple.\n- Terminology cleanup: the review list card is now "Write review" and the event-stream card is "Change timeline"; `AGENTS.md`, `examples/claude-code/SKILL.md` and the in-plugin guide now consistently point to the "Review" tab and list `list_notes` and `get_pending_status` in the quick reference.\n- README clarifies that supporting views are optional extensions to the audit layer, and experimental features are off by default under All settings \u2192 Appearance & experiments.\n- Removed obsolete terminology and onboarding entries (`Change log`, `Agent Hub`, and the old every-write-reversible promise) from the English dictionary.\n\n#### Tests\n- Updated settings IA, permission-toggle and terminology assertions; added checks for appearance-section ownership and the timeline decision-cap constant.\n\n## [1.6.4] - 2026-12-13\n\n### \u4FEE\u590D\n- \u4FEE\u590D\u4FDD\u7559\u4E0A\u9650\u4E0E\u5BA1\u8BA1\u5F52\u6863\u7684\u7ADE\u6001\uFF1A\u5728\u622A\u65AD data.json \u524D\u5148\u5F52\u6863\uFF0C\u5F52\u6863\u5931\u8D25\u81EA\u52A8\u6062\u590D\u8BB0\u5F55\uFF0C\u9632\u6B62\u5BA1\u8BA1\u94FE\u65AD\u88C2\n- \u4FEE\u590D\u5907\u4EFD\u540D\u79F0\u9A8C\u8BC1\u4E0D\u4E00\u81F4\uFF1A`listDataBackups()` \u6539\u7528\u7EDF\u4E00\u7684 `BACKUP_NAME` \u6B63\u5219\uFF0C\u800C\u975E\u5BBD\u677E\u7684 `startsWith("data-")` \u68C0\u67E5\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u60AC\u505C\u63D0\u793A\u663E\u793A\u5B8C\u6574\u8DEF\u5F84\uFF1A\u6B64\u524D `timelineCells()` \u7684\u60AC\u505C\u6587\u5B57\u8BEF\u7528\u6587\u4EF6\u540D\uFF0C\u73B0\u4E0E\u884C\u5185\u6587\u4EF6\u540D\u53E3\u5F84\u4E00\u81F4\u4F46\u4FDD\u7559\u5168\u8DEF\u5F84\u53EF\u67E5\n- \u4FEE\u590D CI \u6784\u5EFA\u5931\u8D25\uFF1A`archivePruned` \u6539\u4E3A\u8FD4\u56DE Promise \u4EE5\u4FBF\u8C03\u7528\u65B9\u5728\u5F52\u6863\u5931\u8D25\u65F6\u6062\u590D\u6570\u636E\u3001`logWarning` \u8865\u9F50\u5B9A\u4E49\u3001A4 \u6D4B\u8BD5\u6539\u7528\u9694\u79BB\u65AD\u8A00\u907F\u514D\u8DE8\u5B9E\u4F8B\u5F02\u6B65\u4FDD\u5B58\u6C61\u67D3\n\n### \u6587\u6863\n- \u5B8C\u5584\u8BBE\u7F6E\u8BF4\u660E\uFF1A\u660E\u786E retention \u4E0A\u9650\u4E0E `auditAutoArchive` \u7684\u5173\u7CFB\uFF0C\u5EFA\u8BAE\u59CB\u7EC8\u542F\u7528\u81EA\u52A8\u5F52\u6863\n\n## [1.6.3] - 2026-12-11\n\n### \u65B0\u589E\n- \u5BA1\u8BA1\u4FDD\u7559\u4E0A\u9650\u4EA7\u54C1\u5316\uFF1A\u8C03\u7528\u6D41\u6C34\u3001\u5FEB\u7167\u4E0E\u901F\u8BB0\u7684\u4FDD\u7559\u6761\u6570\u53EF\u5728\u8BBE\u7F6E\u4E2D\u8C03\u6574\uFF08\u9ED8\u8BA4 500 / 200 / 2000\uFF09\uFF1B\u88AB\u6E05\u7406\u7684\u8BB0\u5F55\u9ED8\u8BA4\u5148\u81EA\u52A8\u5F52\u6863\u5230\u5E93\u5185 `Sediment/archives/`\uFF08\u6309\u6708 JSONL\uFF0C\u8FFD\u52A0\u4E0D\u8986\u76D6\uFF09\uFF0C\u5BA1\u8BA1\u94FE\u4E0D\u518D\u56E0\u4FDD\u7559\u4E0A\u9650\u800C\u65AD\uFF1B\u5FEB\u7167\u5F52\u6863\u53EA\u8BB0\u7D22\u5F15\u5143\u6570\u636E\uFF0C\u4E0D\u542B\u7B14\u8BB0\u6B63\u6587\n- \u770B\u677F\u9ED8\u8BA4\u843D\u5728\u300C\u5BA1\u6838\u300D\u9875\u7B7E\uFF0C\u9875\u7B7E\u987A\u5E8F\u6539\u4E3A\u5BA1\u8BA1\u4F18\u5148\uFF08\u5BA1\u6838 \u2192 \u4ECA\u65E5 \u2192 \u77E5\u8BC6\u5730\u5C42\uFF09\uFF1B\u7A7A\u5E93\u5F15\u5BFC\uFF08\u542F\u7528 API \u2192 \u914D\u7F6E\u5BA2\u6237\u7AEF \u2192 \u5B89\u88C5\u89C4\u5219 \u2192 \u9996\u6B21\u5BA1\u6279\uFF09\u540C\u65F6\u663E\u793A\u5728\u5BA1\u6838\u9875\n\n### \u6539\u8FDB\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u884C\u5185\u7CBE\u7B80\u4E3A\u300C\u52A8\u4F5C \xB7 \u65F6\u95F4 \xB7 \u6587\u4EF6\u540D\u300D\uFF0C\u5168\u8DEF\u5F84\u3001Agent\u3001\u5DE5\u5177\u4E0E\u54C8\u5E0C\u79FB\u5165\u60AC\u505C\u63D0\u793A\uFF1B\u5199\u5165\u94FE\u7EC4\u5934\u540C\u6B65\u7CBE\u7B80\uFF0C\u957F\u8DEF\u5F84\u4E0D\u518D\u6491\u7206\u884C\u5BBD\uFF1B\u65F6\u95F4\u7EBF\u7684\u52A8\u4F5C\u8BCD\u4EE5\u7EAF\u51FD\u6570\u4E3A\u5355\u4E00\u4E8B\u5B9E\u6E90\n- \u65F6\u95F4\u7EBF\u5934\u90E8\u7684\u4FDD\u7559\u8BF4\u660E\u6539\u4E3A\u8BFB\u53D6\u771F\u5B9E\u8BBE\u7F6E\u503C\uFF0C\u4E0D\u518D\u786C\u7F16\u7801 500/200\n- \u300C\u5141\u8BB8\u5168\u91CF\u8986\u76D6\u300D\u9ED8\u8BA4\u503C\u6539\u4E3A\u5173\u95ED\uFF1A\u5168\u65B0\u5B89\u88C5\u7684 Agent \u4E0D\u80FD\u5168\u91CF\u8986\u76D6\u5DF2\u6709\u7B14\u8BB0\uFF0C\u987B\u6539\u7528 patch_note \u6216\u663E\u5F0F\u5F00\u542F\uFF08\u5207\u6362\u5DE5\u4F5C\u6A21\u5F0F\u4ECD\u4F1A\u6309\u6863\u4F4D\u8986\u5199\u8BE5\u5F00\u5173\uFF0C\u5207\u6362\u524D\u6709\u786E\u8BA4\u5F39\u7A97\u8BF4\u660E\uFF09\n- README \u622A\u56FE\u66F4\u65B0\u4E3A 2026-12-11 \u7684\u65B0\u754C\u9762\uFF08\u5BA1\u6838\u9875\u3001\u91C7\u7EB3\u524D diff \u5F39\u7A97\u3001\u4ECA\u65E5\u9875\uFF09\uFF0C\u66FF\u6362\u65E7\u622A\u56FE\uFF1B\u79FB\u9664\u65E7\u7684 today-connection-status \u56FE\u4E0E\u4EFB\u4F55\u542B\u6B7B\u6807\u7B7E\u7684\u56FE\u7247\n- \u300C\u6C89\u6DC0\u4FE1\u606F\u300D\u7684\u82F1\u6587\u6807\u7B7E\u7531 \u201CDeposition info\u201D \u6539\u4E3A \u201CProvenance\u201D\uFF0C\u907F\u514D\u4E0E deposition\uFF08\u6C89\u6DC0/\u6C89\u79EF\uFF09\u6DF7\u6DC6\n\n### English\n\n#### New\n- Audit retention is now configurable: tool-call, snapshot and memo caps are editable in settings (defaults 500 / 200 / 2000). Records pushed out are auto-archived into the vault under `Sediment/archives/` as monthly JSONL files (append-only) before removal, so the audit chain survives cleanup; snapshot archives store index metadata only.\n- The dashboard now opens on the Review tab and orders tabs audit-first (Review \u2192 Today \u2192 Knowledge Strata); the first-run onboarding (enable API \u2192 configure clients \u2192 install rules \u2192 first review) also appears on the Review tab.\n\n#### Improved\n- Timeline rows show only action, time and file name; full path, agent, tool and hash moved into hover tooltips, and write-chain group headers follow the same layout. The timeline header now reads real retention settings instead of hard-coded values.\n- "Allow overwrite" now defaults to off: fresh installs require patch_note for existing notes or an explicit opt-in (switching work modes still resets the toggles, with a confirmation dialog).\n- README screenshots refreshed to the 2026-12-11 UI (review tab, pre-approval diff modal, today view), replacing stale images; the old today/connection shot and any dead-label images were removed.\n- Renamed the Provenance label from "Deposition info" to "Provenance" to avoid the deposition/capture ambiguity.\n\n## [1.6.2] - 2026-12-09\n\n### \u4FEE\u590D\n- \u91C7\u7EB3\u5F85\u5BA1\u5199\u5165\u65F6\u628A\u91CD\u653E\u751F\u6210\u7684\u5FEB\u7167 id \u8BB0\u5165\u5BA1\u6279\u51B3\u5B9A\uFF0C\u65F6\u95F4\u7EBF\u53EF\u76F4\u63A5\u300C\u67E5\u770B\u5FEB\u7167\u300D\uFF1B\u672C\u6B21\u672A\u5EFA\u5FEB\u7167\u65F6\u4E0D\u6302\u5386\u53F2\u5FEB\u7167\n- \u53D1\u7248\u51C6\u5907\u6309\u811A\u672C\u81EA\u8EAB\u4F4D\u7F6E\u89E3\u6790\u4ED3\u5E93\u6839\uFF0C\u4ED3\u5E93\u5916\u8C03\u7528\u4E0D\u518D ENOENT\n- \u6E05\u7406\u4E24\u5904 lint \u8B66\u544A\uFF1A\u8BED\u4E49\u67E5\u8BE2\u671F\u95E8\u7981\u6539\u7528 instanceof TFile \u6536\u7A84\uFF0C\u8BA1\u65F6\u5668\u56DE\u9000\u4E0D\u518D\u4F9D\u8D56 globalThis\n- \u8BFB\u63A5\u53E3\u95E8\u7981\u7EDF\u4E00\u751F\u6548\uFF1A\u5173\u95ED\u300C\u5141\u8BB8\u8BFB\u53D6\u300D\u540E\u7EDF\u8BA1\u3001\u65F6\u95F4\u7EBF\u3001\u901F\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u3001\u5F85\u529E\u7B49\u8BFB\u63A5\u53E3\u4E00\u5F8B\u62D2\u7EDD\uFF0C\u5217\u8868\u7ED3\u679C\u4E0D\u518D\u5939\u5E26\u8D8A\u6743\u8DEF\u5F84\u7684\u6761\u76EE\uFF0C\u8D8A\u6743\u5355\u6761\u67E5\u8BE2\u8FD4\u56DE 403\n- MCP \u6865\u63A5\u628A\u63D2\u4EF6\u4FA7\u7684\u72B6\u6001\u7801\u4E0E\u4E1A\u52A1\u9519\u8BEF\u7801\u539F\u6837\u900F\u51FA\u7ED9 Agent\uFF0C\u4E0D\u518D\u53EA\u5269\u4E00\u53E5\u6587\u672C\n- \u8D85\u5927\u5F85\u5BA1\u5199\u5165\u7684\u9884\u89C8\u6309\u4E0A\u9650\u622A\u65AD\uFF1A\u5DEE\u5F02\u5F39\u7A97\u9876\u90E8\u660E\u793A\u672A\u9884\u89C8\u5230\u7684\u90E8\u5206\uFF0C\u91C7\u7EB3\u524D\u9700\u4E8C\u6B21\u786E\u8BA4\u624D\u843D\u76D8\u5B8C\u6574\u5185\u5BB9\uFF0C\u5BA1\u6279\u8BB0\u5F55\u6807\u8BB0\u9884\u89C8\u88AB\u622A\u65AD\n- \u5C40\u90E8\u4FEE\u6539\u4E0E\u5C5E\u6027\u66F4\u65B0\u4EE5\u843D\u76D8\u90A3\u4E00\u523B\u7684\u5F53\u524D\u5185\u5BB9\u4E3A\u57FA\u7EBF\u91CD\u7B97\uFF0C\u5E76\u53D1\u7F16\u8F91\u4E0D\u4F1A\u88AB\u65E7\u526F\u672C\u8986\u76D6\uFF0C\u56DE\u9000\u524D\u7684\u5FEB\u7167\u4E5F\u53D6\u5F53\u524D\u5185\u5BB9\n- \u5F85\u5BA1\u5199\u5165\u6302\u8D77\u65F6\u6309\u5E93\u5185\u5B9E\u9645\u72B6\u6001\u5224\u5B9A\u76EE\u6807\u662F\u5426\u5B58\u5728\uFF0C\u5DF2\u5B58\u5728\u7684\u7A7A\u6587\u4EF6\u4E0D\u518D\u88AB\u5F53\u6210\u300C\u5FC5\u987B\u4E0D\u5B58\u5728\u300D\u800C\u65E0\u6CD5\u91C7\u7EB3\n- \u6570\u636E\u6587\u4EF6\u635F\u574F\u65F6\u4E0D\u518D\u7528\u7A7A\u5E93\u8986\u76D6\uFF1A\u574F\u6587\u4EF6\u6539\u540D\u4FDD\u7559\u3001\u5199\u5165\u6682\u505C\u3001\u63D2\u4EF6\u7167\u5E38\u542F\u52A8\u5E76\u7ED9\u51FA\u300C\u91CD\u7F6E\u4E3A\u65B0\u5E93 / \u4ECE\u5907\u4EFD\u6062\u590D\u300D\u4E24\u4E2A\u51FA\u53E3\uFF1B\u6682\u505C\u671F\u95F4\u4E0D\u518D\u751F\u6210\u5907\u4EFD\uFF0C\u4E5F\u4E0D\u4F1A\u6E05\u6389\u78C1\u76D8\u4E0A\u53EF\u7528\u7684\u65E7\u5907\u4EFD\n- \u4ECE\u5907\u4EFD\u6062\u590D\u6570\u636E\u540E\u4E0D\u518D\u590D\u6D3B\u78C1\u76D8\u4E0A\u5DF2\u4E0D\u5B58\u5728\u7684\u5FEB\u7167\u4E0E\u65E9\u5DF2\u5904\u7406\u5B8C\u7684\u5F85\u5BA1\u5199\u5165\n- \u5BFC\u51FA\u4ECA\u65E5\u6218\u62A5\u4E0D\u518D\u53D7 Agent\u300C\u5141\u8BB8\u8BFB\u53D6\u300D\u5F00\u5173\u9650\u5236\n- \u70ED\u529B\u56FE\u5207\u6362\u6307\u6807\u4E0D\u518D\u6539\u5199\u8BBE\u7F6E\u91CC\u7684\u9ED8\u8BA4\u6307\u6807\n- \u901F\u8BB0\u6F2B\u6B65\u7684\u5173\u8054\u5EA6\u5206\u8BCD\u8986\u76D6\u6269\u5C55\u533A\u751F\u50FB\u5B57\uFF0C\u4E0E\u68C0\u7D22\u548C\u5B57\u6570\u7EDF\u8BA1\u540C\u53E3\u5F84\n- \u5386\u53F2\u91CD\u5EFA\u53EA\u8865\u9F50\u7A7A\u7684\u5206\u5E03\u5B57\u6BB5\u3001\u4E0D\u8986\u76D6\u5DF2\u6709\u8BA1\u6570\uFF0C\u5355\u6B21\u5199\u5165\u8BCD\u6570\u5C01\u9876\u4E0E\u5B9E\u65F6\u7EDF\u8BA1\u540C\u53E3\u5F84\n\n### \u65B0\u589E\n- \u65B0\u589E MCP \u5DE5\u5177 `get_pending_status`\uFF1AAgent \u53EF\u67E5\u81EA\u5DF1\u7684\u5F85\u5BA1\u5199\u5165\u73B0\u5728\u662F\u5F85\u5BA1\u3001\u5DF2\u91C7\u7EB3\u3001\u5DF2\u9A73\u56DE\u8FD8\u662F\u5DF2\u5931\u6548\uFF0C\u53EF\u6309 id \u67E5\u5355\u6761\u6216\u5217\u51FA\u6700\u8FD1\u6761\u76EE\n- \u5199\u5165\u63A5\u53E3\u652F\u6301\u5E42\u7B49\u952E\uFF0CAgent \u91CD\u8BD5\u6216\u91CD\u590D\u63D0\u4EA4\u540C\u4E00\u6761\u5199\u5165\u4E0D\u518D\u91CD\u590D\u843D\u76D8\uFF0C\u4E5F\u4E0D\u4F1A\u591A\u51FA\u4E00\u6761\u5F85\u5BA1\u5199\u5165\n- \u547D\u4EE4\u9762\u677F\u65B0\u589E\u300C\u590D\u5236\u5D4C\u5165\u4EE3\u7801\u300D\u5165\u53E3\uFF0C\u53EF\u76F4\u63A5\u590D\u5236\u70ED\u529B\u56FE\u4E0E\u4ECA\u65E5\u5FEB\u7167\u7684\u4EE3\u7801\u5757\n- \u8BBE\u7F6E\u9875\u65B0\u589E\u8BCA\u65AD\u65E5\u5FD7\u7684\u5F00\u5173\u4E0E\u67E5\u770B\u5165\u53E3\uFF0C\u4E0D\u518D\u53EA\u80FD\u4ECE\u547D\u4EE4\u9762\u677F\u6253\u5F00\n\n### \u6539\u8FDB\n- \u5DE5\u4F5C\u6A21\u5F0F\u300C\u8349\u7A3F\u300D\u6539\u540D\u4E3A\u300C\u4EC5\u65B0\u5EFA\u300D\uFF0C\u6743\u9650\u4E0E\u843D\u76D8\u884C\u4E3A\u4E0D\u53D8\uFF0C\u5404\u6863\u8BF4\u660E\u5199\u6E05\u80FD\u5426\u4FEE\u6539\u5DF2\u6709\u7B14\u8BB0\u3001\u662F\u5426\u76F4\u63A5\u843D\u76D8\n- \u5207\u6362\u5DE5\u4F5C\u6A21\u5F0F\u65F6\u7684\u786E\u8BA4\u6587\u6848\u6309\u5B9E\u9645\u4F1A\u88AB\u91CD\u7F6E\u7684\u6743\u9650\u5F00\u5173\u751F\u6210\uFF0C\u5E76\u8BF4\u660E\u8BE5\u6863\u7684\u771F\u5B9E\u884C\u4E3A\n- \u901F\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u3001\u5F85\u529E\u52FE\u9009/\u59D4\u6D3E/\u8BA4\u9886/\u5B8C\u6210\u4E0E\u9057\u7559\u5F85\u529E\u5FEB\u7167\u8FD9\u7C7B\u6761\u76EE\u5F0F\u5199\u5165\uFF0C\u843D\u76D8\u524D\u4E5F\u4F1A\u5B58\u5FEB\u7167\uFF0C\u73B0\u5728\u90FD\u80FD\u56DE\u9000\n- \u8DE8\u96F6\u70B9\u91C7\u7EB3\u5F85\u5BA1\u5199\u5165\u4ECD\u5199\u56DE\u6302\u8D77\u5F53\u5929\u7684\u65E5\u8BB0\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\uFF0C\u5E76\u6CBF\u7528\u6302\u8D77\u65F6\u7B97\u597D\u7684\u6587\u4EF6\u540D\n- \u91C7\u7EB3\u5F85\u5BA1\u5199\u5165\u540E\u7684\u63D0\u793A\u91CC\u76F4\u63A5\u7ED9\u51FA\u300C\u56DE\u9000\u300D\u5165\u53E3\uFF0C\u672C\u6B21\u6CA1\u5EFA\u5FEB\u7167\u6216\u5FEB\u7167\u5DF2\u88AB\u6E05\u7406\u65F6\u6539\u4E3A\u8BF4\u660E\u65E0\u6CD5\u76F4\u63A5\u56DE\u9000\n- \u53D8\u66F4\u5386\u53F2\u6309\u8BE5\u6B21\u53D8\u66F4\u81EA\u5DF1\u7684\u5FEB\u7167\u56DE\u9000\uFF1B\u5173\u95ED\u300C\u4FEE\u6539\u524D\u5B58\u5FEB\u7167\u300D\u65F6\u4E0D\u518D\u663E\u793A\u6CE8\u5B9A\u5931\u8D25\u7684\u56DE\u9000\u5165\u53E3\n- \u8FDE\u7EED\u5929\u6570\u5728\u770B\u677F\u3001\u6218\u62A5\u5BFC\u51FA\u4E0E Agent \u8BFB\u5230\u7684\u4ECA\u65E5\u72B6\u6001\u91CC\u53E3\u5F84\u4E00\u81F4\uFF0C\u590F\u4EE4\u65F6\u56DE\u62E8\u65E5\u4E0D\u518D\u628A\u540C\u4E00\u5929\u91CD\u590D\u8BA1\u5165\n- \u4E13\u6CE8\u91C7\u96C6\u5F00\u5173\u6210\u4E3A\u552F\u4E00\u603B\u95F8\uFF0C\u5173\u95ED\u540E\u7ACB\u5373\u505C\u6389\u8FDB\u884C\u4E2D\u7684\u4E13\u6CE8\u4E14\u4E0D\u8BB0\u8D26\uFF0C\u91CD\u542F\u4E5F\u4E0D\u4F1A\u628A\u65E7\u4F1A\u8BDD\u8865\u8BB0\u56DE\u6765\n- \u8BED\u4E49\u7D22\u5F15\u7684\u589E\u91CF\u66F4\u65B0\u6539\u4E3A\u6392\u961F\u4E32\u884C\uFF0C\u7B14\u8BB0\u8FDE\u7EED\u6539\u52A8\u65F6\u68C0\u7D22\u7ED3\u679C\u4E0D\u518D\u56E0\u8BCD\u9891\u88AB\u91CD\u590D\u7D2F\u52A0\u800C\u504F\u79BB\n- \u770B\u677F\u5F15\u5BFC\u4E0E\u8BBE\u7F6E\u9875\u5F15\u5BFC\u62C6\u6210\u4E24\u4E2A\u72EC\u7ACB\u5F00\u5173\uFF0C\u5173\u6389\u4E00\u5F20\u4E0D\u518D\u8FDE\u5E26\u53E6\u4E00\u5F20\n- \u753B\u98CE\u547D\u4EE4\u6539\u4E3A\u76F4\u9009\u83DC\u5355\uFF0C\u4E0E\u770B\u677F\u9875\u811A\u4E00\u81F4\uFF0C\u4E0D\u518D\u5FAA\u73AF\u5207\u6362\n- \u65E5\u660E\u7EC6\u8DDF\u968F\u70ED\u529B\u56FE\u6240\u9009\u6307\u6807\uFF0C\u9009\u4E2D\u300C\u4E13\u6CE8\u5206\u949F\u300D\u8FD9\u7C7B\u6307\u6807\u65F6\u4E5F\u80FD\u8BFB\u5230\u5F53\u5929\u6570\u503C\n- \u6D1E\u5BDF\u5361\u7247\u7684\u300C\u6295\u5165\u65F6\u95F4\u300D\u6539\u4E3A\u300C\u6D3B\u8DC3\u4E0E\u4E13\u6CE8\u5408\u8BA1\u300D\uFF0C\u5E76\u8BF4\u660E\u540C\u4E00\u6BB5\u4E13\u6CE8\u53EF\u80FD\u4E24\u8FB9\u90FD\u8BA1\u5165\u3001\u4E0D\u662F\u51C0\u65F6\u957F\n- \u300C\u5355\u6B21\u5199\u5165\u8BCD\u6570\u4E0A\u9650\u300D\u7684\u8BF4\u660E\u5199\u6E05\u53EA\u5F71\u54CD\u4E4B\u540E\u7684\u5199\u5165\uFF0C\u5386\u53F2\u8BB0\u5F55\u4E0D\u4F1A\u91CD\u7B97\n- \u5F85\u5BA1\u4E0E\u53D8\u66F4\u72B6\u6001\u6761\u7684\u7A7A\u72B6\u6001\u6309\u5F53\u524D\u5DE5\u4F5C\u6A21\u5F0F\u8BF4\u660E\u539F\u56E0\uFF0C\u81EA\u52A8\u6267\u884C\u4E0E\u53EA\u8BFB\u6863\u4E0D\u518D\u663E\u793A\u300C\u7B49\u5F85\u4F60\u7684\u5BA1\u67E5\u300D\n\n### \u53D8\u66F4\n- \u672F\u8BED\u7EDF\u4E00\uFF1A\u53D8\u66F4\u65F6\u95F4\u7EBF\u6539\u79F0\u300C\u53D8\u66F4\u8BB0\u5F55\u300D\uFF0C\u82F1\u6587\u754C\u9762\u7684\u91C7\u7EB3\u4E0E\u56DE\u9000\u7EDF\u4E00\u4E3A Approve \u4E0E Revert\n\n### \u6D4B\u8BD5\n- \u65B0\u589E\u5F85\u5BA1\u5355\u6761\u3001\u540C\u6E90\u6279\u91CF\u4E0E\u65F6\u95F4\u7EBF\u53EA\u8BFB\u9884\u89C8\u7684\u622A\u65AD\u6807\u6CE8\u65AD\u8A00\uFF0C\u6D4B\u8BD5\u6869\u8BB0\u5F55\u5DF2\u6784\u9020\u7684\u5F39\u7A97\u4EE5\u4FBF\u6838\u5BF9\u8C03\u7528\u70B9\u4F20\u53C2\n\n### \u5DE5\u7A0B\n- \u5220\u9664\u65E0\u8C03\u7528\u7684 `pendingPreviewAfter`\uFF0Cappend \u6A21\u5F0F\u7684\u6700\u7EC8\u6587\u672C\u4ECD\u7531\u5199\u5165\u5C42\u8FD8\u539F\n\n## [1.6.1] - 2026-12-08\n\n### \u4FEE\u590D\n- \u7A7A\u5185\u5BB9\u7B14\u8BB0\u7684\u56DE\u9000\u526F\u672C\u6309\u5FEB\u7167\u7D22\u5F15\u6807\u8BB0\u53EF\u518D\u6062\u590D\uFF0C\u6062\u590D\u4E0D\u518D\u4E0D\u53EF\u9006\uFF1B\u672A\u767B\u8BB0\u7684\u7A7A\u6587\u4EF6\u4ECD\u6309\u635F\u574F\u4E2D\u6B62\uFF0C\u4E0D\u4F1A\u6E05\u7A7A\u6B63\u6587\n- \u4EFB\u52A1\u7ED3\u679C\u5F15\u7528\u652F\u6301\u975E .md \u8DEF\u5F84\uFF08\u5982 .json \u62A5\u544A\uFF09\uFF0C\u4E0D\u518D\u56E0\u5F3A\u5236 .md \u6269\u5C55\u540D\u5BFC\u81F4\u4EFB\u52A1\u5361\u5728 in-progress\uFF1B\u8D8A\u754C\u4E0E\u7CFB\u7EDF\u76EE\u5F55\u4ECD\u88AB\u62D2\u7EDD\n- \u77E5\u8BC6\u6C89\u6DC0\u7684 folder \u663E\u5F0F\u62D2\u7EDD\u7EDD\u5BF9\u8DEF\u5F84\u4E0E\u76D8\u7B26\uFF0C\u4E0D\u518D\u88AB normalizeFolder \u9759\u9ED8\u6539\u5199\u6210\u5E93\u5185\u76EE\u5F55\n- \u53D1\u7248\u51C6\u5907\u7F3A\u5C11 [Unreleased] \u65F6\u660E\u786E\u5931\u8D25\u5E76\u63D0\u793A\u5148\u8BB0\u5F55\u53D8\u66F4\uFF0C\u4E0D\u518D\u81EA\u52A8\u63D2\u5165\u7A7A\u6BB5\u540E\u88AB verify-release \u4EE5\u7A7A Release Notes \u62E6\u4E0B\n- \u672F\u8BED\u7EDF\u4E00\uFF1A\u5F85\u5BA1\u961F\u5217\u7EDF\u4E00\u4E3A\u300C\u5F85\u5BA1\u5199\u5165\u300D\uFF1B\u5DF2\u843D\u76D8\u4FEE\u6539\u6539\u4E3A\u300C\u4FDD\u7559\u5F53\u524D\u7248\u672C / \u56DE\u9000\u5230\u5199\u5165\u524D\u300D\uFF1B\u7B14\u8BB0\u5FEB\u7167\u7528\u300C\u56DE\u9000\u300D\uFF0Cdata.json \u5386\u53F2\u526F\u672C\u7528\u300C\u5907\u4EFD / \u6062\u590D\u300D\n- \u8BFB\u53D6/\u5199\u5165\u63A5\u53E3\u7684\u9519\u8BEF\u8BED\u4E49\u5BF9\u9F50 HTTP\uFF1A\u7B14\u8BB0\u4E0D\u5B58\u5728\u8FD4\u56DE 404\u3001\u7981\u8BBF\u6807\u7B7E 403\u3001create \u547D\u4E2D\u5DF2\u5B58\u5728 409\uFF0C\u4E0D\u518D\u7EDF\u4E00 500\n- \u8BCA\u65AD\u300C\u590D\u5236\u65E5\u5FD7\u300D\u53EA\u5BFC\u51FA\u5F53\u524D\u5C55\u793A\u7684\u6761\u76EE\u5E76\u6807\u6CE8\u603B\u6570\uFF0C\u672A\u5C55\u793A\u8BB0\u5F55\u4E0D\u518D\u88AB\u9759\u9ED8\u5E26\u8D70\n- \u7B80\u6D01\u6A21\u5F0F\u6536\u8D77\u7684\u9AD8\u7EA7\u8BBE\u7F6E\u9879\u6539\u7528\u7A33\u5B9A\u7684 data-setting-key \u6807\u8BB0\uFF0C\u5207\u6362\u8BED\u8A00\u6216\u6539\u6587\u6848\u540E\u4ECD\u7136\u751F\u6548\n- \u5DE5\u4F5C\u6A21\u5F0F\u4E0E\u6743\u9650\u5F00\u5173\u53D6\u4EA4\u96C6\uFF1A\u672A\u77E5\u6216\u624B\u6539\u7684\u5DE5\u4F5C\u6A21\u5F0F\u5373\u4F7F\u5199\u5165\u5F00\u5173\u4E3A\u5F00\u4E5F\u53EA\u8BFB\u6267\u884C\uFF1B\u52A0\u8F7D\u65F6\u975E\u6CD5\u6863\u4F4D\u56DE\u843D\u53EA\u8BFB\n- \u56DE\u6EDA\u7A7A\u7B14\u8BB0\u7684\u5F85\u5BA1\u9879\u4E0D\u518D\u88AB\u8BEF\u5224\u4E3A\u300C\u76EE\u6807\u5E94\u4E0D\u5B58\u5728\u300D\u800C\u65E0\u6CD5\u91C7\u7EB3\n- `writeDecisions` \u7ED3\u6784\u635F\u574F\u73B0\u5728\u4F1A\u88AB\u8BC6\u522B\uFF0C\u5199\u5165\u6682\u505C\u5E76\u4FDD\u7559\u6062\u590D\u526F\u672C\n- \u8BED\u4E49\u68C0\u7D22\u5728\u6536\u7D27\u7981\u6B62\u6807\u7B7E\u540E\u7ACB\u5373\u6392\u9664\u76F8\u5173\u7B14\u8BB0\uFF1B\u4FEE\u6539\u6807\u7B7E\u8BBE\u7F6E\u65F6\u91CD\u5EFA\u7D22\u5F15\n- Agent \u5199\u5165\u672A\u6536\u5230\u6587\u4EF6\u53D8\u66F4\u4E8B\u4EF6\u65F6\uFF0C\u7A97\u53E3\u7ED3\u7B97\u4E0D\u518D\u628A Agent \u7684\u5185\u5BB9\u8BA1\u6210\u4EBA\u7684\u5199\u4F5C\n- \u7B80\u6D01\u6A21\u5F0F\u9996\u5C4F\u6062\u590D\u663E\u793A\u57FA\u7840\u4E0E\u5907\u4EFD\u5206\u533A\uFF0C\u4E0E\u5F15\u5BFC\u6587\u6848\u4E00\u81F4\uFF1B\u641C\u7D22\u65F6\u4E34\u65F6\u5C55\u5F00\u5168\u90E8\u5206\u533A\u3001\u9690\u85CF\u96F6\u547D\u4E2D\u5206\u533A\u5E76\u63D0\u793A\u65E0\u7ED3\u679C\n- Diff \u4EC5\u5728\u8D85\u5927\u5DEE\u5F02\u964D\u7EA7\u65F6\u63D0\u793A\u300C\u6309\u6574\u6BB5\u53D8\u66F4\u5C55\u793A\u300D\uFF0C\u666E\u901A\u7701\u7565\u672A\u53D8\u66F4\u884C\u4E0D\u518D\u8BEF\u62A5\n- \u5907\u4EFD\u5FEB\u7167\u65F6\u95F4\u5BF9\u635F\u574F\u7684 mtime \u5BB9\u9519\uFF0C\u4E0D\u518D\u629B RangeError\n- \u901F\u8BB0\u9875\u7B7E\u8865\u9F50 tablist/tabpanel\u3001\u65B9\u5411\u952E\u4E0E\u7126\u70B9\u56DE\u5F52\uFF1B\u65F6\u95F4\u7EBF\u5C55\u5F00\u72B6\u6001\u8DE8\u91CD\u7ED8\u4FDD\u7559\n- \u5378\u8F7D\u5411\u5BFC\u7A7A\u72B6\u6001\u6539\u7528\u6B63\u786E\u6837\u5F0F\u7C7B\uFF1B\u590D\u5236\u914D\u7F6E JSON \u751F\u6210\u5931\u8D25\u65F6\u7ED9\u51FA\u63D0\u793A\n- \u5FEB\u7167\u6062\u590D\u5BF9\u7A7A/\u635F\u574F\u5185\u5BB9\u9ED8\u8BA4\u4E2D\u6B62\uFF0C\u7B14\u8BB0\u7EDD\u4E0D\u88AB\u6E05\u7A7A\uFF1B\u521B\u5EFA\u65F6\u767B\u8BB0\u4E3A\u7A7A\u5185\u5BB9\u7684\u5FEB\u7167\uFF08\u5982\u7A7A\u7B14\u8BB0\u7684\u56DE\u9000\u526F\u672C\uFF09\u53EF\u6B63\u5E38\u6062\u590D\uFF1B\u56DE\u9000\u526F\u672C\u521B\u5EFA\u5931\u8D25\u65F6\u4E2D\u6B62\u6062\u590D\uFF0C\u5F53\u524D\u6570\u636E\u4FDD\u6301\u4E0D\u53D8\n- \u786E\u8BA4\u6863\u4E0B\u7684\u5FEB\u7167\u64A4\u9500\u6062\u590D\u54C8\u5E0C\u590D\u9A8C\uFF0C\u91C7\u7EB3\u524D\u7528\u6237\u7F16\u8F91\u4E86\u76EE\u6807\u7B14\u8BB0\u4E5F\u80FD\u88AB\u68C0\u6D4B\uFF0C\u4E0D\u4F1A\u88AB\u65E7\u5FEB\u7167\u8986\u76D6\n- MCP \u8DEF\u5F84\u5B88\u536B\u6309\u540E\u7AEF\u540C\u53E3\u5F84\u5F52\u4E00\u5316\u540E\u518D\u6821\u9A8C\uFF0C\u5408\u6CD5\u7684\u524D\u5BFC\u659C\u6760\u8DEF\u5F84\u4E0D\u518D\u88AB\u8BEF\u6740\uFF1Bget_change_timeline \u7684 path \u8FC7\u6EE4\u4E32\u653E\u884C\n- \u5BA1\u6279\u5F39\u7A97\u5728\u6E32\u67D3\u5C42\u88C1\u526A\u516C\u5171\u524D\u540E\u7F00\uFF0C\u8D85\u957F\u6587\u4EF6\u53EA\u5C55\u793A\u53D8\u66F4\u70B9\u524D\u540E\u5404 40 \u884C\uFF0C\u907F\u514D\u9010\u884C\u521B\u5EFA DOM \u51BB\u7ED3\n- \u6240\u6709\u76EE\u5F55\u8F93\u5165\u7EDF\u4E00\u8D70 validateFolderInput\uFF0C\u62D2\u7EDD\u7EDD\u5BF9\u8DEF\u5F84\u3001\u53CD\u659C\u6760\u3001`.`/`..` \u4E0E\u5C3E\u90E8\u70B9\n- \u4E00\u952E\u914D\u7F6E\u4FDD\u5B58\u5931\u8D25\u65F6\u4E0D\u518D\u8BEF\u62A5\u300C\u5DF2\u81EA\u52A8\u542F\u7528\u672C\u5730 API\u300D\uFF0C\u5E76\u628A\u5185\u5B58\u5F00\u5173\u56DE\u9000\n- `list("today")`/`list("overdue")` \u4E0E `listGrouped` \u540C\u53E3\u5F84\u6392\u9664\u65E0\u65E5\u671F\u7B14\u8BB0\uFF0C\u4E0D\u518D\u4EA7\u751F\u5047\u903E\u671F\n- CJK \u5B57\u6570\u6539\u7528 Unicode \u811A\u672C\u5C5E\u6027\u8986\u76D6\u5168\u90E8\u6269\u5C55\u533A\uFF1B\u589E\u91CF\u7D22\u5F15\u8BFB\u5931\u8D25\u56DE\u9000\u6587\u6863\u6570\uFF1BCSV \u8F6C\u4E49\u8986\u76D6\u524D\u5BFC\u7A7A\u767D\n- \u7248\u672C\u540C\u6B65\u3001MCP \u5192\u70DF\u3001\u6253\u5305\u811A\u672C\u6539\u4E3A\u76F8\u5BF9\u811A\u672C\u81EA\u8EAB\u89E3\u6790\uFF0C\u4ED3\u5E93\u5916\u8C03\u7528\u4E5F\u53EF\u6B63\u5E38\u5DE5\u4F5C\uFF1B\u6253\u5305\u5148\u6821\u9A8C\u518D\u6E05\u7406\n- \u4E25\u683C\u7AEF\u53E3\u89E3\u6790\uFF08\u62D2\u7EDD 0x/1e \u7B49\u5199\u6CD5\uFF09\uFF1B\u679A\u4E3E\u53C2\u6570\u663E\u5F0F\u4F20 null \u62A5\u9519\uFF0C\u9690\u5F0F\u5FC5\u586B\u4E32\u62D2\u7EDD\u7A7A\u4E32\n- MCP \u6865\u63A5\u5BF9\u58F0\u660E\u4E2D\u7684\u679A\u4E3E\u4E0E\u9690\u5F0F\u5FC5\u586B\u53C2\u6570\u505A\u8FD0\u884C\u65F6\u6821\u9A8C\uFF08search_notes.mode\u3001write_note.action\u3001patch_note.mode/operation\u3001manage_tasks\u3001manage_changes\uFF09\uFF0C\u975E\u6CD5\u503C\u660E\u786E\u62A5\u9519\uFF0C\u4E0D\u518D\u9759\u9ED8\u56DE\u9000\n- MCP \u6865\u63A5\u62E6\u622A path/folder/snapshotId \u7B49\u53C2\u6570\u4E2D\u7684 `..`\u3001\u7EDD\u5BF9\u8DEF\u5F84\u3001\u76D8\u7B26\u4E0E NUL\uFF1Bget_workspace_state \u5355\u6BB5\u5931\u8D25\u53EA\u6807\u8BB0\u8BE5\u6BB5\uFF0C\u5176\u4F59\u72B6\u6001\u7167\u5E38\u8FD4\u56DE\n- \u5FEB\u7167\u6062\u590D\u6309\u5B9E\u9645\u8BFB\u53D6\u7ED3\u679C\u5224\u5B9A\uFF0C\u5FEB\u7167\u7F3A\u5931\u6216\u8BFB\u53D6\u5931\u8D25\u4E00\u5F8B\u4E2D\u6B62\uFF0C\u7EDD\u4E0D\u6E05\u7A7A\u7B14\u8BB0\uFF1B\u6062\u590D\u526F\u672C\u521B\u5EFA\u5931\u8D25\u65F6\u4E2D\u6B62\u6062\u590D\u5E76\u4FDD\u7559\u5F53\u524D\u6570\u636E\uFF0C\u4E0D\u518D\u5728\u6CA1\u6709\u56DE\u9000\u4FDD\u9669\u65F6\u8986\u76D6\n- \u6062\u590D\u64CD\u4F5C\u5FC5\u987B\u5199\u5165\u5BA1\u6279\u51B3\u7B56\uFF0C\u4E0D\u518D\u56E0\u53EF\u9009\u8C03\u7528\u800C\u9759\u9ED8\u7F3A\u5931\u5BA1\u8BA1\u8BB0\u5F55\n- \u91C7\u7EB3\u5199\u5165\u540E\u540C\u6B65\u540C\u6E90\u5F85\u5BA1\u9879\u5931\u8D25\u65F6\u8BB0\u5F55\u8BCA\u65AD\uFF0C\u4E0D\u518D\u4E2D\u65AD\u5BA1\u6279\u51B3\u5B9A\u4E0E\u8C03\u7528\u7ED3\u6848\n- \u8BED\u4E49\u7D22\u5F15\u8DF3\u8FC7\u5355\u7BC7\u8BFB\u53D6\u5931\u8D25\u7684\u7B14\u8BB0\u5E76\u8BB0\u5F55\u8BCA\u65AD\uFF0CIDF \u53EA\u6309\u6210\u529F\u7D22\u5F15\u7684\u7B14\u8BB0\u8BA1\u7B97\n- \u4E00\u952E\u914D\u7F6E\u652F\u6301\u5BA2\u6237\u7AEF\u914D\u7F6E\u6587\u4EF6\u5C1A\u4E0D\u5B58\u5728\u7684\u60C5\u51B5\uFF1B\u56DE\u8BFB\u5185\u5BB9\u65E0\u6CD5\u89E3\u6790\u65F6\u7ED9\u51FA\u660E\u786E\u9519\u8BEF\n- \u77E5\u8BC6\u5206\u7C7B\u6309\u76F8\u5BF9\u77E5\u8BC6\u76EE\u5F55\u7684\u9996\u5C42\u5B50\u76EE\u5F55\u7EDF\u8BA1\uFF1B\u4EFB\u52A1\u903E\u671F\u4E0E\u5199\u4F5C\u70ED\u5EA6\u53EA\u8BA4\u6587\u4EF6\u540D\u4E2D\u7684\u65E5\u671F\uFF0C\u65E5\u671F\u76EE\u5F55\u4E0D\u518D\u9020\u6210\u8BEF\u5224\n- \u5F85\u529E\u5199\u5165\u3001\u8349\u7A3F\u5408\u5E76\u540E\u79FB\u5165\u56DE\u6536\u7AD9\u3001\u590D\u76D8\u6E32\u67D3\u3001\u4EFB\u52A1\u52A0\u8F7D\u3001\u6218\u62A5\u5BFC\u51FA\u5931\u8D25\u5747\u7ED9\u51FA\u53EF\u89C1\u63D0\u793A\uFF0C\u4E0D\u518D\u9759\u9ED8\u5931\u8D25\u6216\u505C\u5728\u52A0\u8F7D\u4E2D\n- \u8BBE\u7F6E\u9875\u76EE\u5F55\u8F93\u5165\u7EDF\u4E00\u6821\u9A8C\uFF08\u62D2\u7EDD\u7EDD\u5BF9\u8DEF\u5F84\u3001\u53CD\u659C\u6760\u3001`.`/`..` \u6BB5\u4E0E\u63A7\u5236\u5B57\u7B26\uFF09\uFF0C\u975E\u6CD5\u7AEF\u53E3\u5728\u5931\u7126\u65F6\u6062\u590D\u4E3A\u5F53\u524D\u503C\n- \u8D21\u732E\u5206\u8BA1\u7B97\u5FC5\u987B\u663E\u5F0F\u4F20\u5165\u8BBE\u7F6E\uFF1BCJK \u5B57\u6570\u7EDF\u8BA1\u8986\u76D6\u6269\u5C55\u533A\u4E0E\u517C\u5BB9\u533A\uFF1BDiff \u589E\u52A0\u5355\u8FB9\u884C\u6570\u4E0A\u9650\uFF0C\u907F\u514D\u8D85\u957F\u6587\u4EF6\u51BB\u7ED3\u5BA1\u6279\u5F39\u7A97\n- \u5BFC\u51FA\u76D0\u6539\u7528 CSPRNG\uFF0C\u4E14\u4E0D\u518D\u968F\u5BA1\u8BA1\u5305\u5BFC\u51FA\uFF1BAgent \u7528\u91CF\u6DD8\u6C70\u6309\u952E\u540D\u5220\u9664\uFF0C\u4E0D\u518D\u8BEF\u5220\u6700\u65B0\u952E\n- MCP \u5192\u70DF\u65B0\u589E\u975E\u6CD5\u679A\u4E3E\u3001\u9690\u5F0F\u5FC5\u586B\u4E0E\u8DEF\u5F84\u7A7F\u8D8A\u65AD\u8A00\n- \u5F85\u5BA1\u5199\u5165\u91C7\u7EB3\u540E\uFF0C\u5BA1\u6279\u51B3\u5B9A\u7684 afterHash \u53D6\u5B9E\u9645\u843D\u76D8\u5185\u5BB9\uFF0C\u9884\u89C8\u622A\u65AD\u4E0D\u518D\u6C61\u67D3\u5BA1\u8BA1\u8BB0\u5F55\n- frontmatter \u66F4\u65B0\u8DF3\u8FC7 undefined \u5B57\u6BB5\uFF0C\u4E0D\u518D\u5199\u51FA `key: undefined` \u7684\u975E\u6CD5\u5C5E\u6027\n- \u8BA4\u9886/\u5B8C\u6210\u901F\u8BB0\u65F6\uFF0C\u901F\u8BB0\u4E0D\u5B58\u5728\u8FD4\u56DE 404\u3001\u975E\u4EFB\u52A1\u901F\u8BB0\u8FD4\u56DE 400\uFF0C\u4E0D\u518D\u4EE5 500 \u8FD4\u56DE\n- \u8BED\u4E49\u7D22\u5F15\u7684\u5411\u91CF\u5316\u9636\u6BB5\u5355\u7BC7\u8BFB\u53D6\u5931\u8D25\u53EA\u8DF3\u8FC7\u8BE5\u6587\u4EF6\uFF0C\u5176\u4F59\u7B14\u8BB0\u4ECD\u8D70 embedding \u7ED3\u679C\n- \u4E00\u952E\u914D\u7F6E\u79FB\u9664 YAML \u6761\u76EE\u9650\u5B9A\u5728 mcp_servers \u6BB5\u5185\uFF0C\u5176\u4ED6\u6BB5\u540C\u540D\u952E\u4E0D\u518D\u8BEF\u5220\uFF1B\u670D\u52A1\u5668 id \u6309\u5B57\u9762\u91CF\u5339\u914D\n- \u5BA2\u6237\u7AEF\u914D\u7F6E\u5907\u4EFD\u8131\u654F\u8986\u76D6\u672A\u52A0\u5F15\u53F7\u7684 `SEDIMENT_TOKEN = value` \u5199\u6CD5\n- \u914D\u7F6E\u5199\u5165\u6309\u4E0B\u6807\u7F29\u8FDB\u5224\u5B9A mcp_servers \u6BB5\u7ED3\u675F\uFF0C\u5D4C\u5957\u7ED3\u6784\u4E0B\u4E0D\u518D\u628A\u5144\u5F1F\u952E\u5E76\u5165\u6216\u541E\u6389\n- \u8BCA\u65AD\u65E5\u5FD7\u901A\u9053\u81EA\u8EAB\u629B\u9519\u4E0D\u518D\u5192\u6CE1\uFF0C\u539F\u59CB\u9519\u8BEF\u7167\u5E38\u5904\u7406\n- \u4E00\u952E\u5B89\u88C5/\u66F4\u65B0 AGENTS.md \u5931\u8D25\u7ED9\u51FA\u63D0\u793A\uFF1B\u5E93\u6839\u540C\u540D\u8DEF\u5F84\u662F\u6587\u4EF6\u5939\u65F6\u7ED9\u51FA\u660E\u786E\u9519\u8BEF\n- frontmatter \u66F4\u65B0\u4EE5 ApiError \u8FD4\u56DE 404/409\uFF0C\u670D\u52A1\u7AEF\u80FD\u6620\u5C04\u4E3A\u6B63\u786E\u72B6\u6001\u7801\n- \u7B14\u8BB0\u8BFB\u53D6\u5931\u8D25\u4E0D\u518D\u628A\u5B57\u6570\u57FA\u7EBF\u6E05\u96F6\uFF0C\u6062\u590D\u540E\u53EA\u7EDF\u8BA1\u771F\u5B9E\u65B0\u589E\n- \u751F\u6210\u5468\u590D\u76D8\u5931\u8D25\u7ED9\u51FA\u63D0\u793A\uFF1B\u5378\u8F7D\u65F6\u505C\u670D\u52A1\u5931\u8D25\u4ECD\u4F1A\u4FDD\u5B58\u6570\u636E\n- \u5378\u8F7D\u5BA2\u6237\u7AEF\u65F6\u7F3A\u5C11\u8DEF\u5F84\u5206\u9694\u7B26\u4E0D\u518D\u8BEF\u5220\u7236\u76EE\u5F55\n- \u5DE5\u4F5C\u6A21\u5F0F\u672A\u77E5\u503C\u65F6\u6309\u6700\u5C0F\u6743\u9650\u5904\u7406\uFF0C\u4E0D\u518D\u9ED8\u8BA4\u5F00\u653E\u5199\u5165\n- \u76EE\u5F55\u5F52\u4E00\u5316\u7EDF\u4E00\u53CD\u659C\u6760\u5E76\u89E3\u6790 `.`/`..` \u6BB5\uFF0C\u8BBE\u7F6E\u503C\u65E0\u6CD5\u8D8A\u51FA\u5E93\u6839\uFF1BaddKnowledge \u4ECD\u663E\u5F0F\u62D2\u7EDD\u8D8A\u754C\u5199\u6CD5\n- \u5B8C\u6210 Agent \u4EFB\u52A1\u65F6\u6821\u9A8C\u5E76\u5F52\u4E00\u5316 resultPath\uFF0C\u8D8A\u754C\u8DEF\u5F84\u4E0E\u7CFB\u7EDF\u76EE\u5F55\u88AB\u62D2\n- \u5BA2\u6237\u7AEF\u914D\u7F6E\u4E0D\u662F\u5408\u6CD5 JSON \u65F6\u7ED9\u51FA\u53EF\u64CD\u4F5C\u7684\u4FEE\u590D\u63D0\u793A\uFF0C\u4E0D\u518D\u629B\u88F8\u89E3\u6790\u9519\u8BEF\n\n### \u5DE5\u7A0B\n- \u7248\u672C\u540C\u6B65\u53EA\u66FF\u6362 package-lock \u6839\u5305\u7248\u672C\uFF0C\u4E0D\u518D\u6309\u7F29\u8FDB\u8BEF\u6539\u4F9D\u8D56\u7248\u672C\uFF1B\u540C\u6B65\u811A\u672C\u8DEF\u5F84\u6539\u4E3A\u76F8\u5BF9\u811A\u672C\u81EA\u8EAB\u89E3\u6790\n- \u5355\u6D4B\u675F\u52A0\u8F7D\u5931\u8D25\u7ED9\u51FA\u660E\u786E\u8BCA\u65AD\u5E76\u8FD8\u539F\u6A21\u5757\u52A0\u8F7D\u5668\uFF1B\u6253\u5305\u811A\u672C\u7F3A\u5C11 main.js \u65F6\u63D0\u793A\u5148\u6784\u5EFA\uFF1Bbenchmark \u542F\u7528 `--expose-gc`\n- CI \u4E0E\u53D1\u5E03\u5DE5\u4F5C\u6D41\u589E\u52A0\u5E76\u53D1\u63A7\u5236\u4E0E\u4F5C\u4E1A\u8D85\u65F6\uFF0C\u53D1\u5E03 tag \u7ECF\u73AF\u5883\u53D8\u91CF\u4F20\u9012\u800C\u4E0D\u662F\u76F4\u63A5\u62FC\u5165\u547D\u4EE4\n\n### English\n\n#### Fixes\n- The MCP bridge now validates declared enums and implicit required arguments at runtime (search_notes.mode, write_note.action, patch_note.mode/operation, manage_tasks, manage_changes) and reports invalid values instead of silently falling back.\n- The MCP bridge rejects `..`, absolute paths, drive letters, and NUL bytes in path-like arguments; a failing get_workspace_state section is marked individually while other sections still return.\n- Snapshot restore now aborts when the snapshot is missing or unreadable, never clearing the note; restore also aborts if the recovery copy cannot be written, leaving current data untouched.\n- Restores always record an approval decision instead of silently skipping the audit entry.\n- A failed post-accept sync of related pending writes is logged as a diagnostic without interrupting the decision record or call settlement.\n- The semantic index skips unreadable notes with a diagnostic and computes IDF only from successfully indexed notes.\n- One-click setup now works when the client config file does not exist yet; an unparsable read-back produces a clear error.\n- Knowledge categories are derived from the first subfolder below the knowledge folder; task overdue and writing-heat detection only use the filename date.\n- Todo writes, trashing a merged draft, review rendering, task loading, and report export all surface visible errors instead of failing silently or hanging on "loading".\n- Folder inputs in settings share one validator (absolute paths, backslashes, `.`/`..` segments, and control characters are rejected); an invalid port is restored to the current value on blur.\n- Contribution scoring now requires explicit settings; CJK counting covers extension blocks; diff gains a per-side line cap to avoid freezing the approval dialog.\n- Export salts use a CSPRNG and are no longer shipped inside audit bundles; agent-usage pruning removes the evicted key by name.\n- The MCP smoke test adds assertions for invalid enums, implicit required arguments, and path traversal.\n- Approval decisions now hash the actually landed content, so a truncated preview no longer pollutes the audit record.\n- Frontmatter updates skip `undefined` fields instead of writing an invalid `key: undefined` property.\n- Claiming or completing a missing memo returns 404, and a non-task memo returns 400, instead of 500.\n- A per-file read failure during embedding build skips only that file; the remaining notes still use embedding results.\n- Removing a YAML entry during one-click setup is scoped to the `mcp_servers` section, and server ids are matched literally.\n- Config backup redaction also covers the unquoted `SEDIMENT_TOKEN = value` form.\n- Config writes detect the end of the `mcp_servers` block by indentation, so nested structures no longer swallow sibling keys.\n- A failure inside the diagnostic sink no longer masks the error the caller was handling.\n- Installing or updating AGENTS.md surfaces failures; a folder at that path produces a clear error.\n- Frontmatter updates raise ApiError with 404/409 so the server maps them to the right status codes.\n- A failed note read no longer resets the word-count baseline; later edits count only real additions.\n- Weekly review generation failures are surfaced; a shutdown that fails to stop the server still saves data.\n- Uninstalling the client no longer removes a parent directory when the path has no separator.\n- An unknown work mode falls back to least privilege instead of granting write access.\n- Folder normalization unifies backslashes and resolves `.`/`..` segments so settings cannot escape the vault root; addKnowledge still rejects out-of-bounds inputs explicitly.\n- Completing an agent task validates and normalizes resultPath, rejecting traversal paths and system folders.\n- A client config that is not valid JSON produces an actionable fix hint instead of a raw parse error.\n\n#### Engineering\n- Version sync only rewrites the root package version in package-lock instead of matching by indentation; sync scripts resolve paths relative to themselves.\n- Unit-bundle load failures produce a clear diagnostic and restore the module loader; packaging hints to build first when main.js is missing; benchmark enables `--expose-gc`.\n- CI and release workflows gain concurrency control and job timeouts; the release tag is passed through an environment variable.\n\n## [1.6.0] - 2026-12-04\n\n### \u4FEE\u590D\n- \u5BA1\u8BA1\u4E0E\u56DE\u6EDA\u53EF\u4FE1\uFF1A\u5FEB\u7167\u6309\u7CBE\u786E\u8DEF\u5F84\u5173\u8054\uFF0C\u6062\u590D\u524D\u5148\u4FDD\u5B58\u5F53\u524D\u5185\u5BB9\u5E76\u5199\u5165\u5BA1\u6279\u51B3\u7B56\uFF0C\u6062\u590D\u52A8\u4F5C\u672C\u8EAB\u53EF\u518D\u64A4\u9500\uFF0C\u907F\u514D\u628A\u53E6\u4E00\u7BC7\u7B14\u8BB0\u7684\u5185\u5BB9\u5199\u8FDB\u76EE\u6807\u6587\u4EF6\n- \u5F85\u5BA1\u5199\u5165\u961F\u5217\u6EE1\u65F6\u8FD4\u56DE\u660E\u786E\u7684\u961F\u5217\u5DF2\u6EE1\u9519\u8BEF\uFF0C\u4E0D\u518D\u9759\u9ED8\u4E22\u5F03\u6700\u65E7\u8BB0\u5F55\u3001\u7559\u4E0B\u65E0\u6CD5\u5904\u7406\u7684\u6302\u8D77\u8C03\u7528\n- \u5BA1\u6279\u5F39\u7A97\u53EA\u8BA1\u7B97\u4E00\u6B21\u5DEE\u5F02\u5E76\u5148\u88C1\u526A\u516C\u5171\u524D\u540E\u7F00\uFF0C\u8D85\u5927\u6587\u4EF6\u964D\u7EA7\u4E3A\u6309\u5757\u5C55\u793A\uFF0C\u5927\u7B14\u8BB0\u4E0D\u518D\u5361\u6B7B\n- \u5BA1\u6279\u5F39\u7A97\u4E0E\u51B3\u7B56\u8BB0\u5F55\u8865\u9F50\u54C8\u5E0C\u3001Agent\u3001\u5DE5\u5177\u3001\u65F6\u95F4\u4E0E\u5FEB\u7167\u4FE1\u606F\uFF1B\u5FEB\u7167\u88AB\u4FDD\u7559\u7B56\u7565\u6E05\u7406\u65F6\u7ED9\u51FA\u53EF\u8BFB\u63D0\u793A\n- \u7A7A\u6587\u4EF6\u4E0D\u518D\u88AB\u8BEF\u5224\u4E3A\u65B0\u5EFA\u5BFC\u81F4\u5BA1\u6279\u5FC5\u7136\u5931\u8D25\uFF1B\u6761\u76EE\u5F0F\u5199\u5165\u51BB\u7ED3\u771F\u5B9E\u9884\u89C8\u5185\u5BB9\uFF0C\u4E0D\u518D\u5C55\u793A\u672A\u53C2\u4E0E\u6821\u9A8C\u7684\u54C8\u5E0C\n- \u52A0\u8F7D\u65F6\u88AB\u4E22\u5F03\u7684\u574F\u5BA1\u8BA1\u8BB0\u5F55\u6309\u96C6\u5408\u6C47\u603B\u5199\u8BCA\u65AD\uFF0C\u4E0D\u518D\u9759\u9ED8\u6D88\u5931\n- \u6062\u590D data \u5907\u4EFD\u671F\u95F4\u6682\u505C\u4FDD\u5B58\uFF0C\u907F\u514D\u65E7\u6570\u636E\u8986\u76D6\u521A\u6062\u590D\u7684\u7ED3\u679C\n- \u65F6\u95F4\u7EBF\u6BCF\u6B21\u5BA1\u6279\u53EA\u8BB0\u4E00\u6761\u51B3\u5B9A\u5E76\u7ED1\u5B9A\u672C\u6B21\u5FEB\u7167\uFF0C\u4E0D\u518D\u91CD\u590D\u8BA1\u6570\u6216\u9519\u914D\n- \u5BFC\u51FA\u652F\u6301 workLog \u663E\u5F0F\u5F00\u5173\u3001\u8DEF\u5F84\u54C8\u5E0C\u52A0\u76D0\uFF0C\u5E76\u5BF9 CSV \u56DE\u8F66\u4E0E\u516C\u5F0F\u524D\u7F00\u505A\u8F6C\u4E49\n- \u5173\u95ED\u300C\u5141\u8BB8\u8BFB\u53D6\u300D\u540E\uFF0C\u641C\u7D22\u3001\u5217\u8868\u3001\u6D3B\u52A8\u4E0A\u4E0B\u6587\u7EDF\u4E00\u62D2\u7EDD\uFF1B\u5173\u95ED\u300C\u5141\u8BB8\u65B0\u5EFA\u300D\u540E\uFF0C\u5BF9\u4E0D\u5B58\u5728\u8DEF\u5F84\u7684\u8FFD\u52A0\u4E0E\u8986\u76D6\u9700\u8981\u65B0\u5EFA\u6743\u9650\n- \u76EE\u5F55\u9ED1\u540D\u5355\u62D2\u7EDD\u5C3E\u968F\u70B9/\u7A7A\u683C\u53CA\u63A7\u5236\u4E0E\u53CC\u5411\u5B57\u7B26\uFF1B\u66F4\u65B0 AGENTS.md \u6539\u7528\u65F6\u95F4\u6233\u5907\u4EFD\uFF0C\u5907\u4EFD\u5931\u8D25\u4E0D\u518D\u63D0\u793A\u6210\u529F\n- \u4EE4\u724C\u91CD\u751F\u6210\u589E\u52A0\u786E\u8BA4\uFF0C\u7981\u6B62\u4FDD\u5B58\u7A7A\u4EE4\u724C\uFF0C\u975E\u6CD5\u7AEF\u53E3\u5C31\u5730\u62A5\u9519\uFF1B\u5BA2\u6237\u7AEF\u5378\u8F7D\u589E\u52A0\u786E\u8BA4\uFF0C\u590D\u5236\u914D\u7F6E\u6309\u5BA2\u6237\u7AEF\u751F\u6210\n- Agent \u53EF\u63A7\u5B57\u6BB5\u589E\u52A0\u957F\u5EA6\u9884\u7B97\uFF1B\u53D1\u5E03\u5DE5\u4F5C\u6D41\u56FA\u5B9A action SHA\u3001\u6309\u4F5C\u4E1A\u6700\u5C0F\u6388\u6743\uFF0C\u5E76\u5728\u53D1\u5E03\u524D\u590D\u7528 lint\u3001\u7C7B\u578B\u68C0\u67E5\u3001\u6D4B\u8BD5\u4E0E\u6821\u9A8C\n- \u53D1\u5E03\u6821\u9A8C\u8981\u6C42 changelog \u7AE0\u8282\u81F3\u5C11\u4E00\u6761\u5185\u5BB9\uFF0C\u5E76\u628A MCP \u6865\u63A5\u7EB3\u5165 dist \u5B57\u8282\u6BD4\u5BF9\uFF1BESLint \u8986\u76D6 scripts\u3001tests \u4E0E mcp-server\n- \u5BA1\u6279\u3001\u6062\u590D\u3001\u901F\u8BB0\u7B49\u5F02\u6B65\u64CD\u4F5C\u6210\u529F\u540E\u624D\u5173\u95ED\u5F39\u7A97\uFF0C\u5931\u8D25\u7ED9\u51FA\u63D0\u793A\uFF1B\u5207\u6362\u7B14\u8BB0\u4E0D\u518D\u541E\u6389\u6B63\u5728\u7F16\u8F91\u7684\u901F\u8BB0\n- \u4ECA\u65E5\u5361\u7684\u5F85\u5BA1\u3001\u91C7\u7EB3\u3001\u9A73\u56DE\u4F7F\u7528\u5404\u81EA\u8BA1\u6570\uFF1BDiff \u53CC\u680F\u6539\u4E3A\u9010\u884C\u5BF9\u9F50\uFF0C\u5E76\u8865\u9F50\u6765\u6E90\u4FE1\u606F\u4E0E\u53EF\u8BBF\u95EE\u72B6\u6001\n- \u4E0A\u624B\u5F15\u5BFC\u5728\u5C1A\u65E0 Agent \u8C03\u7528\u65F6\u663E\u793A\uFF1B\u5065\u5EB7\u68C0\u67E5\u5FBD\u7AE0\u8865\u9F50\u80CC\u666F\u4E0E\u590D\u9009\u6846\u6807\u7B7E\n- \u91CD\u5EFA\u5386\u53F2\u4E0D\u518D\u628A\u53EA\u6709 Agent \u5199\u5165\u7684\u65E5\u5B50\u4F2A\u9020\u6210\u4EBA\u5DE5\u5199\u4F5C\uFF1BAI \u5199\u5165\u6309\u771F\u5B9E\u589E\u91CF\u7EDF\u8BA1\n- `reviewedChanges` \u6539\u7528\u6BCF\u6B21\u8C03\u7528\u7684 `reviewKey`\uFF0C\u540C\u6BEB\u79D2\u540C\u8DEF\u5F84\u7684\u8C03\u7528\u4E0D\u518D\u5171\u7528\u7ED3\u6848\u72B6\u6001\uFF0C\u65E7\u6570\u636E\u52A0\u8F7D\u65F6\u81EA\u52A8\u8865\u5199\n- \u8DE8\u5348\u591C\u52FE\u9009\u65E5\u8BB0\u5F85\u529E\u8BA1\u5165\u65E5\u8BB0\u6240\u5C5E\u65E5\u671F\uFF1B\u901F\u8BB0\u5148\u5199\u65E5\u8BB0\u6210\u529F\u518D\u5165\u5E93\uFF1B\u6279\u91CF\u9A73\u56DE\u5206\u522B\u7EDF\u8BA1\u6210\u529F\u4E0E\u5931\u8D25\n- streak \u6539\u7528\u6D3B\u8DC3\u5929\u5224\u5B9A\uFF1B\u65E5\u671F\u683C\u5F0F\u5316\u652F\u6301\u4E0D\u8865\u96F6 `M/D`\uFF1B\u8BBF\u95EE\u63A7\u5236\u8DEF\u5F84\u7EDF\u4E00\u5927\u5C0F\u5199\uFF1B\u8BCA\u65AD\u6309\u5206\u7C7B\u4FDD\u5E95\u4FDD\u7559\n\n### \u65B0\u589E\u4E0E\u6539\u8FDB\n- \u5BA1\u6838\u9875\u7B7E\u4E0E\u961F\u5217\u7EDF\u4E00\u547D\u540D\uFF08\u5BA1\u6838 / \u6C89\u6DC0\u8349\u7A3F / \u5F85\u5BA1\u6279\u5199\u5165 / \u53D8\u66F4\u8BB0\u5F55\uFF09\uFF0C\u672F\u8BED\u8868\u4E0E AGENTS.md \u540C\u6B65\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u652F\u6301\u6309\u5199\u5165\u94FE\u5206\u7EC4\u3001\u6309\u65E5\u671F\u5206\u7EC4\u4E0E\u65F6\u95F4\u8303\u56F4\u7B5B\u9009\uFF0C\u53EF\u5C55\u5F00\u5DEE\u5F02\u4E0E\u5FEB\u7167\u5BF9\u6BD4\n- \u8BBE\u7F6E\u9875\u65B0\u589E\u641C\u7D22\uFF1B\u7B80\u5355/\u5168\u90E8\u5207\u6362\u53EA\u5207\u6362\u6837\u5F0F\uFF0C\u4E0D\u518D\u6574\u9875\u91CD\u5EFA\uFF0C\u6EDA\u52A8\u4F4D\u7F6E\u4FDD\u7559\n- \u6709\u5F85\u5BA1\u5199\u5165\u65F6\u770B\u677F\u76F4\u8FBE\u5BA1\u6838\u9875\uFF1B\u9875\u7B7E\u8865\u5145 roving tabindex \u4E0E aria \u5C5E\u6027\n- \u901F\u8BB0\u7B5B\u9009\u8F93\u5165\u9632\u6296\uFF1B\u626B\u63CF\u7F13\u5B58\u7CBE\u786E\u5931\u6548\uFF1B\u65F6\u95F4\u7EBF\u4E00\u6B21\u6784\u5EFA\u4E8B\u4EF6\u96C6\u5E76\u6309\u8DEF\u5F84\u7D22\u5F15\u5FEB\u7167\uFF1B\u4EFB\u52A1\u626B\u63CF\u5E76\u53D1\u4E0A\u9650\n\n### \u6D4B\u8BD5\n- \u65B0\u589E\u65F6\u95F4\u7EBF\u5206\u7EC4\u4E0E\u65F6\u95F4\u8303\u56F4\u3001\u65E5\u671F\u89E3\u6790\u3001\u8DE8\u5348\u591C\u4EFB\u52A1\u3001\u5BA1\u67E5\u952E\u8FC1\u79FB\u7B49\u5355\u6D4B\n- \u786E\u8BA4\u6A21\u5F0F\u6D4B\u8BD5\u6539\u7528\u771F\u5B9E Store\uFF1BModal stub \u8865\u9F50 `containerEl`\uFF1BMCP smoke \u589E\u52A0\u771F\u5B9E `tools/call`\n- verify-release \u6821\u9A8C MCP \u6865\u63A5\u6E90\u7801\u9010\u5B57\u8282\u4E00\u81F4\n\n### English\n\n#### Fixes\n- Trustworthy audit and rollback: snapshots are matched by exact path, the current content is saved before a restore, every restore is recorded as an approval decision, and the restore itself can be undone\u2014no more writing another note\'s content into the target file.\n- When the pending-write queue is full, return an explicit queue-full error instead of silently dropping the oldest entry and leaving an unhandleable held call.\n- The approval dialog computes the diff once, trims common prefixes/suffixes first, and falls back to block-level rendering for very large files, so reviewing large notes no longer hangs.\n- The approval dialog and decision records now show hash, agent, tool, time, and snapshot; missing snapshots due to retention produce a readable notice.\n- Empty existing files are no longer mistaken for new files (which made approval always fail); entry-based writes freeze real preview content and stop showing a hash that was never verified.\n- Malformed audit records dropped at load are summarized into one diagnostic instead of silently disappearing.\n- Saving is paused while a data backup is being restored, so stale in-memory data cannot overwrite the restored result.\n- Each approval produces exactly one timeline decision bound to its own snapshot, with no duplicates or mismatches.\n- Exports support an explicit work-log switch, salted path hashes, and CSV escaping for carriage returns and formula prefixes.\n- Disabling "allow read" now blocks search, listing, and active-context too; disabling "allow create" requires create permission for appends/overwrites of non-existent paths.\n- The folder denylist rejects trailing dots/spaces and control/bidi characters; updating AGENTS.md uses timestamped backups and no longer reports success when the backup fails.\n- Token regeneration asks for confirmation, empty tokens are rejected, and invalid ports are reported inline; client uninstall asks for confirmation and copied config matches the selected client.\n- Agent-controlled fields now have length budgets; the release workflow pins action SHAs, uses least-privilege jobs, and reuses lint, typecheck, tests, and verification before publishing.\n- Release verification requires a non-empty changelog section and byte-compares the MCP bridge in dist; ESLint now covers scripts, tests, and mcp-server.\n- Approval, restore, and quick-memo dialogs close only after success and report failures; switching notes no longer discards a memo being edited.\n- The today card shows separate pending/approved/rejected counts; the diff view aligns rows line by line and includes source info and accessible states.\n- The onboarding guide appears when no agent calls exist yet; health-check badges have backgrounds and checkbox labels.\n- Rebuilding history no longer fabricates human writing for agent-only days; AI writing is counted by real increments.\n- `reviewedChanges` now uses a per-call `reviewKey`; calls with the same millisecond and path no longer share one review state, and legacy data is backfilled on load.\n- Checking off a task in a past daily note credits that note\'s date; memos are saved to the daily note before being stored; batch rejection reports success and failure counts separately.\n- Streaks use the active-day rule; date formats support unpadded `M/D`; access-control paths compare case-insensitively; diagnostics keep a per-category floor.\n\n#### Added and improved\n- Unified naming for the review tab and queues (Review / Drafts / Pending writes / Change log), with the glossary and AGENTS.md synced.\n- The change timeline groups by write chain and date, supports time-range filtering, and expands diffs and snapshot comparisons.\n- Settings search; the simple/all switch only toggles styles instead of rebuilding the page, preserving scroll position.\n- The dashboard opens the review tab when pending writes exist; tabs gained roving tabindex and ARIA attributes.\n- Debounced memo filtering, precise scan-cache invalidation, a single timeline event build with path-indexed snapshots, and a concurrency cap for task scanning.\n\n#### Tests\n- Added tests for timeline grouping and time ranges, date parsing, cross-midnight tasks, and review-key migration.\n- Confirm-mode tests now use the real Store; the Modal stub provides `containerEl`; MCP smoke performs a real `tools/call`.\n- verify-release checks that the MCP bridge source matches byte for byte.\n\n## [1.5.4] - 2026-12-04\n\n### \u91CD\u6784\n- \u6309\u300C\u7EAF\u51FD\u6570\u4F18\u5148\u300D\u62C6\u5206\u4E94\u4E2A\u8D85\u957F\u6587\u4EF6\uFF0C\u539F\u6709\u5BFC\u5165\u8DEF\u5F84\u4E0E\u516C\u5171\u5BFC\u51FA\u4FDD\u6301\u517C\u5BB9\uFF1A\n  - `i18n.ts` \u7684\u82F1\u6587\u8BCD\u5178\u79FB\u5165 `i18n/dict-en.ts`\uFF0C`t()` / `tf()` \u5B9E\u73B0\u4E0D\u53D8\n  - `store.ts` \u7684\u6570\u636E\u6821\u9A8C\u4E0E\u6E05\u6D17\u79FB\u5165 `data/store-sanitize.ts`\n  - `insights.ts` \u62C6\u51FA\u56FE\u8868\u3001\u6458\u8981\u3001\u5E74\u5EA6\u753B\u50CF\u4E09\u4E2A\u5B50\u6A21\u5757\n  - `agent.ts` \u62C6\u51FA\u516C\u5171\u6587\u6848\u3001\u5F85\u5BA1\u5199\u5165\u3001\u8349\u7A3F\u4E0E\u65F6\u95F4\u7EBF\u56DB\u4E2A\u5B50\u6A21\u5757\n  - `settings-tab.ts` \u62C6\u51FA\u7EAF\u51FD\u6570\u3001\u5206\u533A\u4E0A\u4E0B\u6587\u4E0E\u516D\u4E2A\u5206\u533A\u6A21\u5757\uFF0C\u8BBE\u7F6E\u9879\u4E0E\u6E32\u67D3\u987A\u5E8F\u4E0D\u53D8\n- \u8BBE\u7F6E\u9875\u7EDF\u4E00\u8D70\u7EAF\u51FD\u6570\uFF1A\u5DE5\u4F5C\u6A21\u5F0F\u5207\u6362\u91CD\u7F6E\u6743\u9650\u3001\u65E5\u671F\u683C\u5F0F\u3001\u5907\u4EFD\u4EFD\u6570\u4E0E\u7AEF\u53E3\u6821\u9A8C\u4E0D\u518D\u5404\u5199\u4E00\u4EFD\u5206\u53C9\u903B\u8F91\n- \u5F85\u5BA1\u5199\u5165\u7684\u5931\u6548\u9879\u4E0E\u540C\u6E90\u5B50\u884C\u5408\u5E76\u4E3A\u540C\u4E00\u5957\u6E32\u67D3\uFF0C\u72EC\u7ACB\u9879\u4E0E\u5B50\u884C\u7684\u6837\u5F0F\u5DEE\u5F02\u4FDD\u6301\u539F\u6837\n\n### \u6D4B\u8BD5\n- \u65B0\u589E\u8BBE\u7F6E\u9875\u7EAF\u51FD\u6570\u5355\u6D4B\uFF1A\u4E09\u6863\u5DE5\u4F5C\u6A21\u5F0F \xD7 \u4E94\u4E2A\u6743\u9650\u5F00\u5173\uFF08\u5220\u9664\u59CB\u7EC8\u5173\u95ED\uFF09\u3001\u65E5\u671F\u5360\u4F4D\u7B26\u3001\u5907\u4EFD\u4EFD\u6570\u4E0E\u7AEF\u53E3\u89E3\u6790\u7684\u8FB9\u754C\u8F93\u5165\n- \u65B0\u589E\u4E0A\u624B\u5F15\u5BFC\u53EF\u89C1\u6027\u5355\u6D4B\uFF1A\u53EA\u6709\u7A7A\u5E93\u4E14\u672A\u5173\u95ED\u65F6\u663E\u793A\uFF0C\u5173\u95ED\u540E\u7A7A\u5E93\u4E5F\u4E0D\u518D\u663E\u793A\n\n### \u4FEE\u590D\n- \u62C6\u5206\u540E\u8865\u9F50 `insights` / `agent` \u7684\u539F\u6709\u516C\u5171\u5BFC\u51FA\uFF0C\u65E2\u6709\u5F15\u7528\u4E0D\u53D7\u5F71\u54CD\uFF1B\u7AEF\u53E3\u8BBE\u7F6E\u590D\u7528\u7EDF\u4E00\u6821\u9A8C\u51FD\u6570\n- \u4E0A\u624B\u5F15\u5BFC\u53EF\u5173\u95ED\uFF1A\u7A7A\u5E93\u770B\u677F\u7684\u300C\u5F00\u59CB\u4F7F\u7528 Sediment\u300D\u4E0E\u8BBE\u7F6E\u9875\u7684\u300C\u9996\u6B21\u4F7F\u7528\u68C0\u67E5\u300D\u5171\u7528\u5173\u95ED\u72B6\u6001\u5E76\u6301\u4E45\u5316\uFF0C\u8BBE\u7F6E\u9875\u4FDD\u7559\u300C\u91CD\u65B0\u663E\u793A\u4E0A\u624B\u5F15\u5BFC\u300D\u5165\u53E3\n\n### \u6587\u6863\n- `lint-i18n` \u7684\u63D0\u793A\u4E0E\u6CE8\u91CA\u6539\u4E3A\u6307\u5411 `src/i18n/dict-en.ts`\uFF0C\u5E76\u66F4\u65B0\u62C6\u5206\u540E\u8FC7\u65F6\u7684\u6587\u4EF6\u8DEF\u5F84\u8BF4\u660E\n- \u65B0\u589E\u793E\u533A\u534F\u4F5C\u6587\u4EF6\uFF1A\u53CC\u8BED issue \u6A21\u677F\uFF08\u7F3A\u9677 / \u529F\u80FD\u5EFA\u8BAE / \u8054\u7CFB\u5165\u53E3\uFF09\u3001PR \u6A21\u677F\u3001`SECURITY.md` \u4E0E `CONTRIBUTING.md`\uFF1BREADME \u589E\u52A0 Star / Discussions \u53CD\u9988\u5165\u53E3\n\n### English\n\n#### Refactor\n- Split five oversized files with a pure-function-first approach; existing import paths and public exports remain compatible:\n  - Moved the English dictionary from `i18n.ts` to `i18n/dict-en.ts`; `t()` / `tf()` behavior is unchanged.\n  - Moved data validation and sanitization from `store.ts` to `data/store-sanitize.ts`.\n  - Split `insights.ts` into chart, summary, and yearly-profile modules.\n  - Split `agent.ts` into shared copy, pending writes, drafts, and timeline modules.\n  - Split `settings-tab.ts` into pure helpers, section context, and six section modules; settings and render order are unchanged.\n- Unified settings rendering through pure functions: work-mode permission resets, date formats, backup counts, and port validation no longer have separate branching logic.\n- Pending writes now render stale entries and same-source child rows through one path; standalone and child-row styling is unchanged.\n\n#### Tests\n- Added unit tests for settings pure functions: three work modes \xD7 five permission toggles (delete always off), date placeholders, and boundary inputs for backup counts and port parsing.\n- Added a visibility test for the onboarding guide: shown only for an empty vault when not dismissed; stays hidden for an empty vault after dismissal.\n\n#### Fixes\n- Restored the original public exports from `insights` / `agent` after the split so existing imports are unaffected; port settings now reuse the shared validator.\n- The onboarding guide can be dismissed: the empty-vault dashboard "Start with Sediment" card and the Settings "First-use check" banner share a persisted dismissed state, and Settings keeps a "Show getting-started guide" entry.\n\n#### Docs\n- Updated `lint-i18n` messages and comments to point at `src/i18n/dict-en.ts`, and refreshed outdated file paths after the split.\n- Added community collaboration files: bilingual issue templates (bug / feature / contact links), a PR template, `SECURITY.md`, and `CONTRIBUTING.md`; README now includes a Star / Discussions feedback entry.\n\n## [1.5.3] - 2026-12-02\n\n### \u4FEE\u590D\n- \u6982\u89C8\u5361\u59CB\u7EC8\u6309\u8D21\u732E\u5206\u805A\u5408\u3001\u53D6\u533A\u95F4\u952E\uFF0C\u6807\u7B7E\u4E0E\u6570\u5B57\u4E00\u81F4\uFF08\u6B64\u524D\u8BEF\u6309\u70ED\u529B\u56FE\u6307\u6807\u6C42\u548C\uFF09\n- \u6D3B\u8DC3\u65E5\u4E0D\u8DB3\u65F6\u56FE\u8868\u7F29\u5230\u6700\u8FD1 14 \u5929\uFF0C\u526F\u6807\u9898\u8FFD\u52A0\u300C\u805A\u7126\u6700\u8FD1 N \u5929\u300D\uFF0C\u4E0D\u518D\u4E0E\u300C\u8FD1\u4E00\u5E74\u300D\u77DB\u76FE\n- Agent \u5F85\u529E\u53E3\u5F84\u7EDF\u4E00\uFF1A\u5FBD\u7AE0\u3001\u6458\u8981\u3001\u4EFB\u52A1\u5217\u8868\u5171\u7528 `isAgentTodoMemo`\uFF0C\u6392\u9664\u5DF2\u5F52\u6863\u9879\n- \u77E5\u8BC6\u5E93\u73B0\u72B6\u5361\u8865\u300C\u672A\u6807\u72B6\u6001\u300D\u8BA1\u6570\u4E0E\u8BF4\u660E\uFF0C\u4E0D\u518D\u9759\u9ED8\u541E\u6389\u65E2\u975E\u8349\u7A3F\u4E5F\u975E\u5DF2\u91C7\u7EB3\u7684\u7B14\u8BB0\n- \u76EE\u5F55\u7EDF\u8BA1\u91CC\u642C\u8FC1\u524D\u7684\u65E7\u8DEF\u5F84\u6807\u6CE8\u300C\uFF08\u5DF2\u79FB\u8D70\uFF09\u300D\uFF0C\u4E0D\u5192\u9669\u91CD\u6620\u5C04\u5386\u53F2\u6570\u636E\n- \u6458\u8981\u4E0E\u5730\u5C42\u8865\u53E3\u5F84\u8BF4\u660E\uFF1A\u65B0\u589E\u8BCD/\u8D21\u732E\u5206\u53EA\u542B\u4EBA\u5DE5\u5199\u4F5C\uFF0CAI \u5199\u53E6\u5217\u5730\u5C42\uFF1BAI \u5199\u6309\u63D0\u4EA4\u7D2F\u8BA1\uFF0C\u8986\u76D6\u5F0F\u91CD\u5199\u4F1A\u91CD\u590D\u8BA1\n- \u5927\u6BB5\u6355\u83B7\u53E3\u5F84\u7EDF\u4E00\uFF1A\u65B0\u5EFA\u4E0E\u7F16\u8F91\u8DEF\u5F84\u5747\u6309 \u2265200 \u8BCD\u624D\u8BA1\u4E3A\u300C\u6355\u83B7\u300D\n- \u5468\u590D\u76D8\u5728\u8C03\u7528/\u5BA1\u6279\u6D41\u6C34\u8FBE\u5230 500 \u6761\u4E0A\u9650\u65F6\u63D0\u793A\u300C\u66F4\u65E9\u8BB0\u5F55\u53EF\u80FD\u672A\u8BA1\u5165\u300D\n- \u4FEE\u6B63\u8DE8\u5E74\u671F\u95F4 `#todo 12-01` \u6D4B\u8BD5\u7684\u65F6\u95F4\u70B8\u5F39\uFF08\u6309\u987A\u5EF6\u8BED\u4E49\u8BA1\u7B97\u671F\u671B\uFF09\n\n### English\n\n#### Fixes\n- Overview cards now always aggregate by contribution score and use interval keys, so labels and numbers match (previously they summed heatmap metrics by mistake).\n- When there are too few active days, charts shrink to the latest 14 days and the subtitle adds "Focused on the last N days", no longer contradicting "Last year".\n- Unified the Agent-todo definition: badges, summaries, and task lists share `isAgentTodoMemo` and exclude archived items.\n- Added an "unmarked status" count and explanation to the knowledge-base status card; notes that are neither drafts nor accepted are no longer silently dropped.\n- In folder statistics, legacy paths from before migration are marked "(moved)" instead of being remapped onto historical data.\n- Clarified the scope of summaries and strata: new words / contribution scores include human writing only; AI writing is listed separately in strata. AI writing is counted per commit, so overwrite-style rewrites are counted repeatedly.\n- Unified the long-capture definition: both new-note and edit paths count as a "capture" only at \u2265200 words.\n- Weekly reviews now warn that "earlier records may not be included" when the call/approval log reaches the 500-entry cap.\n- Fixed the date-dependent `#todo 12-01` test around the new year (expectations now follow rollover semantics).\n\n## [1.5.2] - 2026-12-01\n\n### \u4FEE\u590D\n- \u6D45\u8272\u4E3B\u9898\u4E0B\u9875\u7B7E\u6587\u5B57\u6539\u7528\u6B63\u6587\u8272\uFF0C\u9009\u4E2D\u6001\u6539\u4E3A\u6D45\u7D2B\u67D4\u5E95 + \u6DF1\u7D2B\u8FB9\u6846\uFF0C\u5F85\u5BA1\u5FBD\u7AE0\u6539\u4E3A\u6DF1\u8272\u6587\u5B57 + \u4E3B\u8272\u6D45\u5E95\uFF0C\u5BF9\u6BD4\u5EA6\u8FBE\u6807\n\n## [1.5.1] - 2026-12-01\n\n### \u5B89\u5168\n- \u672C\u5730 API \u9274\u6743\u5931\u8D25\u8FDE\u7EED 5 \u6B21\u540E\u4E34\u65F6\u9501\u5B9A 60 \u79D2\uFF1B\u8BCA\u65AD\u65E5\u5FD7\u4E0D\u518D\u8BB0\u5F55\u6765\u6E90\u5730\u5740\uFF0C\u8BF7\u6C42\u5904\u7406\u5931\u8D25\u53EA\u8BB0\u9519\u8BEF\u6D88\u606F\n- \u5907\u4EFD\u76EE\u5F55\u62D2\u7EDD `.` / `..` \u8DEF\u5F84\u6BB5\uFF1B\u6062\u590D\u5907\u4EFD\u65F6\u6821\u9A8C\u8F6F\u94FE\u771F\u5B9E\u8DEF\u5F84\uFF0C\u7981\u6B62\u8BFB\u53D6\u5E93\u5916\u6587\u4EF6\n- \u654F\u611F\u4E32\u8131\u654F\u4E0D\u518D\u8DF3\u8FC7 4 \u4E2A\u5B57\u7B26\u4EE5\u4E0B\u7684\u77ED\u5BC6\u94A5\n\n### \u6539\u8FDB\n- \u77E5\u8BC6\u6C89\u6DC0\u5217\u8868\u626B\u63CF\u52A0 5 \u79D2\u7F13\u5B58\uFF1B\u901F\u8BB0\u5199\u5165\u540E\u53EA\u5237\u65B0\u5217\u8868\u5E76\u56DE\u5230\u8F93\u5165\u6846\n- Agent \u5F85\u529E\u8BA4\u9886 / \u5B8C\u6210\u6539\u4E3A\u5C31\u5730\u66F4\u65B0\uFF0C\u4E0D\u518D\u6574\u9875\u91CD\u5EFA\n- \u7F16\u8F91\u4F1A\u8BDD\u8BB0\u5F55\u6539\u4E3A\u4E0D\u53EF\u53D8\u66F4\u65B0\uFF0C\u907F\u514D\u5E76\u53D1\u7F16\u8F91\u7ADE\u4E89\n\n### \u4FEE\u590D\n- \u81EA\u52A8\u5907\u4EFD\u6539\u4E3A\u7B49\u5F85\u843D\u76D8\u5B8C\u6210\u518D\u7EE7\u7EED\uFF0C\u4E0D\u518D\u4E0E\u4E0B\u4E00\u6B21\u4FDD\u5B58\u5E76\u53D1\n- \u540C\u6E90\u6279\u91CF\u91C7\u7EB3\uFF1Astale \u8C41\u514D\u6E05\u7406\u79FB\u5165 `finally`\uFF0Crebase \u5931\u8D25\u4E5F\u4E0D\u4F1A\u8BA9\u5144\u5F1F\u9879\u6C38\u4E45\u7ED5\u8FC7\u68C0\u6D4B\n- \u5F85\u5BA1\u5199\u5165 id \u6539\u7528\u52A0\u5BC6\u968F\u673A\u6570\uFF0C\u907F\u514D\u78B0\u649E\u4E0E\u53EF\u9884\u6D4B\n- \u901F\u8BB0\u5199\u65E5\u8BB0\u6539\u7528 `vault.process`\uFF0C\u8FDE\u7EED\u5199\u5165\u4E0D\u518D\u4E92\u76F8\u8986\u76D6\uFF1B\u65E0\u951A\u70B9\u56DE\u9000\u5339\u914D\u6BD4\u5BF9\u6574\u4E2A Callout\uFF0C\u907F\u514D\u540C\u4E00\u5206\u949F\u9996\u884C\u76F8\u540C\u7684\u6761\u76EE\u88AB\u8BEF\u6539\n- \u5F85\u529E\u626B\u63CF\u7F13\u5B58\u628A\u6587\u4EF6\u5927\u5C0F\u7EB3\u5165 key\uFF1B\u300C\u4ECA\u65E5\u300D\u4F5C\u7528\u57DF\u5728\u6570\u636E\u5C42\u8FC7\u6EE4\u5DF2\u5B8C\u6210\u9879\uFF1B\u5F85\u5BA1\u5206\u9875\u56DE\u9000\u4E0D\u518D\u88AB\u5F3A\u5236\u4FDD\u7559 20 \u6761\n- \u77E5\u8BC6\u6C89\u6DC0\u91CD\u590D\u6E32\u67D3\uFF1Arender \u524D\u79FB\u9664\u65E7\u5361\u7247\n- \u6279\u91CF\u91C7\u7EB3\u9884\u68C0\u79FB\u9664\uFF1A\u6BCF\u6761\u91C7\u7EB3\u7531 `approvePendingWrite` \u72EC\u7ACB\u590D\u9A8C\u951A\u70B9\u4E0E\u5185\u5BB9\u54C8\u5E0C\uFF0C\u5355\u6761\u951A\u70B9\u5931\u6548\u4E0D\u518D\u5BFC\u81F4\u6574\u6279\u62D2\u7EDD\uFF0C\u5931\u8D25\u9879\u72EC\u7ACB\u5199\u5165 failed \u5217\u8868\u4F9B\u9010\u6761\u5904\u7406\n\n## [1.5.0] - 2026-12-01\n\n### \u5B89\u5168\n- \u5143\u6570\u636E\u4E0E\u56FE\u8C31\u53EA\u8BFB\u63A5\u53E3\u8865\u7981\u6B62\u6807\u7B7E\u95E8\u7981\uFF0C\u56FE\u8C31\u90BB\u5C45\u4E5F\u6309\u6807\u7B7E\u4E0E\u8BBF\u95EE\u6A21\u5F0F\u8FC7\u6EE4\uFF0C\u9632\u6B62\u88AB\u7981\u7B14\u8BB0\u6CC4\u9732\u7ED3\u6784\u4FE1\u606F\n- JSON \u5BA2\u6237\u7AEF `.bak` \u5907\u4EFD\u540C\u6837\u8131\u654F\uFF1B\u4FDD\u5B58\u70B9\u5FEB\u7167\u7ACB\u5373\u6DF1\u62F7\u8D1D\uFF1B`agent` / `tool` / \u5BA1\u6279\u8BB0\u5F55\u4E0E\u5907\u4EFD\u5168\u6587\u515C\u5E95\u8131\u654F\n- \u9ED8\u8BA4\u7EDF\u8BA1\u5BFC\u51FA\u5BF9 `folderWords` \u76EE\u5F55\u540D\u505A\u77ED\u54C8\u5E0C\uFF0C\u5151\u73B0\u300C\u8DEF\u5F84\u5DF2\u79FB\u9664\u300D\u58F0\u660E\n- \u786E\u8BA4\u6863\u4E0B\u7684\u64A4\u9500\u5199\u5165\u6539\u4E3A\u6302\u8D77\u5BA1\u6279\uFF1B\u5907\u4EFD\u6E05\u7406\u53EA\u8BA4\u63D2\u4EF6\u751F\u6210\u7684\u4E25\u683C\u547D\u540D\uFF0C\u4E0D\u518D\u8BEF\u5220\u7528\u6237\u81EA\u6709 `data-*.json`\n\n### \u4FEE\u590D\n- \u540C\u6E90\u6279\u91CF\uFF1A\u628A\u8981\u6C42\u76EE\u6807\u4E0D\u5B58\u5728\u7684\u5199\u5165\u62C6\u51FA\u6279\u91CF\uFF1B\u91C7\u7EB3\u524D\u5168\u91CF\u9884\u68C0\u951A\u70B9\uFF0C\u5931\u8D25\u6574\u4F53\u62D2\u7EDD\uFF0C\u4E0D\u7559\u4E2D\u95F4\u6001\n- \u9A73\u56DE\u4E0E\u5728\u9014\u91C7\u7EB3\u7684\u7ADE\u6001\uFF1A\u91C7\u7EB3\u8FC7\u7A0B\u4E2D\u62D2\u7EDD\u9A73\u56DE\uFF0C\u907F\u514D\u5DF2\u9A73\u56DE\u5185\u5BB9\u4ECD\u843D\u76D8\n- \u591A\u5F85\u529E\u81EA\u52A8\u5B8C\u6210\u6539\u4E3A\u9010\u7EA7\u5411\u4E0A\u56DE\u6EAF\uFF0C\u4E09\u7EA7\u6E05\u5355\u4E5F\u80FD\u5168\u94FE\u8DEF\u52FE\u9009\n- \u6821\u9A8C\u65F6\u95F4\u8F93\u5165\uFF08`25:99` \u88AB\u5FFD\u7565\uFF09\uFF0C\u300C\u665A\u4E0A12\u70B9\u300D\u4FEE\u6B63\u4E3A 00:00\uFF1BURL \u5192\u53F7\u4E0D\u518D\u8BEF\u5224\u4E3A\u7236\u5B50\u5206\u9694\u7B26\n- \u540C\u6587\u4EF6\u88AB\u91CD\u590D\u5217\u4E3E\u6216\u6E32\u67D3\u65F6\u53BB\u91CD\uFF1B\u5F85\u5BA1\u7EC4\u5934\u6279\u91CF\u64CD\u4F5C\u9650\u5236\u5728\u5F53\u524D\u5206\u9875\u53EF\u89C1\u9879\n- \u77E5\u8BC6\u6C89\u6DC0\u5206\u7C7B\u6309\u76F8\u5BF9\u76EE\u5F55\u53D6\u7B2C\u4E00\u6BB5\uFF0C\u4E0D\u518D\u6052\u4E3A `knowledge`\n- \u7F29\u8FDB\u5C42\u7EA7\u53EA\u7B97\u5217\u8868\u7B26\u53F7\u4E4B\u524D\u7684\u7A7A\u767D\uFF1B`snapshot(opts.date)` \u7684\u7B5B\u9009\u4E0E\u843D\u76D8\u4F7F\u7528\u540C\u4E00\u65E5\u671F\n- \u756A\u8304\u949F\u810F\u65F6\u95F4\u6233\u4E0D\u518D\u8865\u8BB0\u5230 1970 \u5E74\uFF1B\u6D45\u8272\u4E3B\u9898 active \u80F6\u56CA\u6539\u7528\u6DF1\u5B57 + \u67D4\u5E95\uFF0C\u70ED\u529B\u683C\u70B9\u51FB\u6709\u660E\u786E\u9009\u4E2D\u6001\n- `setPlaceholder` \u4E2D\u6587\u7EB3\u5165\u7FFB\u8BD1\u4E0E lint \u8986\u76D6\uFF1B\u901F\u8BB0\u64CD\u4F5C\u6309\u94AE\u952E\u76D8\u805A\u7126\u65F6\u53EF\u89C1\n\n## [1.4.6] - 2026-12-01\n\n### \u5B89\u5168\n- \u5E93\u5185\u5907\u4EFD\u4E0E\u6062\u590D\u526F\u672C\u4E0D\u518D\u5199\u5165\u8BBF\u95EE\u4EE4\u724C\uFF1B\u6062\u590D\u6570\u636E\u65F6\u56DE\u586B\u5F53\u524D\u4EE4\u724C\uFF0C\u4E14\u53EA\u8986\u76D6\u6570\u636E\u57DF\u3001\u4E0D\u56DE\u6EDA\u5F53\u524D\u8BBE\u7F6E\n- \u79FB\u9664 `window.Sediment` \u5168\u5C40\u5199\u5165\u9762\uFF1B\u5BA2\u6237\u7AEF `.bak` \u5907\u4EFD\u8131\u654F\uFF0C\u5E76\u5728\u8BBE\u7F6E\u9875\u63D0\u793A\u4EE4\u724C\u7B49\u540C\u5BC6\u7801\n- `obsidian://sediment` \u5199\u5165\u9ED8\u8BA4\u5173\u95ED\uFF0C\u9650\u5236\u5355\u6761 2000 \u5B57\uFF0C\u4EC5 `open=1` \u624D\u6253\u5F00\u9762\u677F\n- \u7B26\u53F7\u94FE\u63A5\u68C0\u67E5\u8986\u76D6\u65B0\u5EFA\u6587\u4EF6\u573A\u666F\uFF1A\u7236\u76EE\u5F55\u8F6F\u94FE\u6307\u5411\u5E93\u5916\u540C\u6837\u62D2\u7EDD\n\n### \u6539\u8FDB\n- \u5F85\u529E\u626B\u63CF\u6309\u8DEF\u5F84\u4E0E mtime \u7F13\u5B58\uFF0C\u8BED\u4E49\u7D22\u5F15\u6539\u4E3A\u5355\u6587\u4EF6\u589E\u91CF\u66F4\u65B0\uFF0C\u5927\u5E93\u4EA4\u4E92\u66F4\u6D41\u7545\n- \u770B\u677F\u5F85\u529E\u6309\u65E5\u671F\u56FA\u5B9A\u6392\u5E8F\uFF0C\u8D85 30 \u6761\u53EF\u5C55\u5F00\uFF1B\u5F85\u5BA1\u6570\u7EDF\u4E00\u4E3A 20 \u6761\u5206\u9875\uFF1B\u5F85\u5BA1\u9A73\u56DE\u589E\u52A0\u4E8C\u6B21\u786E\u8BA4\n- \u9875\u7B7E / \u65F6\u95F4\u8303\u56F4 / \u6307\u6807\u9009\u4E2D\u6001\u6539\u4E3A\u6DF1\u8272\u6587\u5B57 + \u67D4\u5E95\uFF0C\u4E3B\u6309\u94AE\u767D\u5B57\u5BF9\u6BD4\u5EA6\u8FC7 AA\n- \u901F\u8BB0 `#todo` \u652F\u6301\u7236\u9879\u72EC\u5360\u4E00\u884C + \u9879\u76EE\u7B26\u53F7\u5B50\u9879\u7684\u591A\u884C\u5199\u6CD5\uFF0C\u5FEB\u6377\u6309\u94AE\u63D2\u5165\u53EF\u76F4\u63A5\u6539\u5199\u7684\u6837\u4F8B\n- \u591A\u5F85\u529E\u7684\u6700\u540E\u4E00\u4E2A\u5B50\u9879\u5B8C\u6210\u65F6\u81EA\u52A8\u52FE\u9009\u7236\u9879\uFF0C\u65E0\u9700\u518D\u70B9\u4E00\u6B21\n- \u540C\u6E90\u6279\u91CF\u9884\u89C8\u6309\u771F\u5B9E\u91C7\u7EB3\u987A\u5E8F\u53E0\u52A0\u6DF7\u5408\u5199\u5165\uFF0C\u4E0D\u518D\u53EA\u663E\u793A\u5355\u6761\u5DEE\u5F02\n\n### \u4FEE\u590D\n- \u975E\u6CD5\u65E5\u671F\u56DE\u9000\u4ECA\u5929\uFF1B`3.5 \u5C0F\u65F6` \u4E0D\u518D\u88AB\u8BEF\u62C6\u6210\u7F16\u53F7\u9879\uFF1B\u6807\u9898\u5339\u914D\u4E0D\u518D\u547D\u4E2D `###` \u5B50\u6807\u9898\n- \u52FE\u9009\u5F85\u529E\u524D\u590D\u9A8C\u884C\u6587\u672C\uFF0C\u907F\u514D\u884C\u53F7\u6F02\u79FB\u52FE\u9519\u884C\uFF1B\u975E\u65E5\u8BB0\u7B14\u8BB0\u7684 `#task` \u8FDB\u5165\u300C\u672A\u5B89\u6392\u300D\u800C\u975E\u5047\u903E\u671F\n- \u901F\u8BB0\u63D0\u4EA4 / \u8D34\u56FE\u8865\u9519\u8BEF\u5904\u7406\u4E0E\u56FE\u7247\u767D\u540D\u5355\uFF1B\u65E5\u8BB0\u683C\u5F0F\u542B `/` \u65F6\u9010\u7EA7\u5EFA\u76EE\u5F55\n- \u884C\u53F7\u975E\u6CD5\u8FD4\u56DE 400 \u800C\u975E 500\uFF1B\u8865\u9F50\u82F1\u6587\u6F0F\u8BD1\u5E76\u6269\u5C55 i18n lint \u8986\u76D6\u9762\n- \u5F85\u529E\u5B57\u53F7\u3001\u7126\u70B9\u6001\u3001\u903E\u671F\u6807\u8BB0\u4E0E CSS \u6B7B\u89C4\u5219\u6E05\u7406\uFF0C\u53BB\u6389\u5168\u5361\u78E8\u7802\u4EE5\u63D0\u5347\u6027\u80FD\n\n## [1.4.5] - 2026-11-30\n\n### \u4FEE\u590D\n- \u6279\u91CF\u91C7\u7EB3\u540C\u6E90 patch \u65F6\u8C41\u514D\u843D\u76D8\u89E6\u53D1\u7684 stale \u6807\u8BB0\uFF0C\u6D88\u9664\u91C7\u7EB3\u540E\u6B8B\u7559\u7684\u300C\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8\u300D\u5E7D\u7075\u9879\n\n## [1.4.4] - 2026-11-30\n\n### \u6539\u8FDB\n- \u4ECA\u65E5\u9875\u9996\u5C4F\u6307\u6807\u6539\u4E3A Agent \u89C6\u89D2\uFF1A\u8C03\u7528\u6B21\u6570\u3001\u5F85\u5BA1/\u91C7\u7EB3/\u9A73\u56DE\u3001AI \u5199\u5165\u5B57\u6570\u4E0E\u5BA1\u6279\u5B8C\u6210\u7387\uFF0C\u4E0D\u518D\u4EE5\u4EBA\u7C7B\u5199\u4F5C\u5B57\u6570\u4E3A\u4E3B\u6307\u6807\n- \u672C\u5468\u590D\u76D8\u6539\u4E3A Agent \u590D\u76D8\uFF1A\u6309 agent \u805A\u5408\u8C03\u7528\u3001AI \u5B57\u6570\u3001\u91C7\u7EB3/\u9A73\u56DE\u4E0E\u5F85\u5BA1\u79EF\u538B\uFF1B\u4FDD\u7559\u300C\u6211\u7684\u8BA4\u8BC6/\u4E0B\u4E00\u6B65\u884C\u52A8\u300D\u624B\u5199\u533A\n\n## [1.4.3] - 2026-11-27\n\n### \u6539\u8FDB\n- \u5F85\u5BA1\u5199\u5165\u7684\u300C\u9884\u89C8\u5E76\u5BA1\u6279\u300D\u5F39\u7A97\u653E\u5927\uFF0C\u4E24\u680F\u66F4\u5BBD\u3001\u53EF\u89C6\u533A\u57DF\u66F4\u9AD8\n- \u9884\u89C8\u652F\u6301\u300C\u5DEE\u5F02 / \u6E32\u67D3\u9884\u89C8\u300D\u5207\u6362\uFF1A\u5DEE\u5F02\u4FDD\u7559\u9010\u884C\u9AD8\u4EAE\u4E0E\u884C\u53F7\uFF0C\u6E32\u67D3\u9884\u89C8\u5C55\u793A Markdown \u6700\u7EC8\u6392\u7248\u6548\u679C\n\n## [1.4.2] - 2026-11-26\n\n### \u6539\u8FDB\n- \u300CAgent \u53D8\u66F4\u5BA1\u67E5\u300D\u5361\u7247\u660E\u786E\u63D0\u793A\u5DF2\u5BA1\u67E5\u9879\u4EC5\u4E3A\u53D8\u66F4\u8BB0\u5F55\u3001\u65E0\u9700\u5904\u7406\uFF0C\u5FBD\u7AE0\u60AC\u505C\u4E5F\u7ED9\u51FA\u8BF4\u660E\uFF0C\u907F\u514D\u8BEF\u89E3\u4E3A\u5F85\u529E\n\n## [1.4.1] - 2026-11-26\n\n### \u4FEE\u590D\n- \u300CAgent \u53D8\u66F4\u5BA1\u67E5\u300D\u6539\u4E3A\u6700\u8FD1\u53D8\u66F4\u5217\u8868\uFF1A\u5DF2\u91C7\u7EB3/\u5DF2\u5BA1\u67E5\u7684\u5199\u5165\u4ECD\u4FDD\u7559\u300C\u5DEE\u5F02\u300D\u300C\u6062\u590D\u300D\u5165\u53E3\uFF0C\u53EA\u662F\u6807\u4E3A\u5DF2\u5BA1\u67E5\u4E14\u4E0D\u8BA1\u5165\u5F85\u5BA1\u5FBD\u7AE0\uFF0C\u4E0D\u518D\u9700\u8981\u4E8C\u6B21\u70B9\u51FB\n\n## [1.4.0] - 2026-11-26\n\n### \u4FEE\u590D\n- \u91C7\u7EB3\u5F85\u5BA1\u5199\u5165\u540E\u81EA\u52A8\u5C06\u5173\u8054\u8C03\u7528\u6807\u8BB0\u4E3A\u5DF2\u5BA1\u67E5\uFF0C\u786E\u8BA4\u6A21\u5F0F\u4E0B\u4E0D\u518D\u9700\u8981\u5728\u300C\u53D8\u66F4\u5BA1\u67E5\u300D\u91CC\u4E8C\u6B21\u70B9\u51FB\n- \u4FEE\u6B63\u5F85\u5BA1\u5199\u5165\u5373\u65F6\u5237\u65B0\u4E0E\u8C03\u7528\u6302\u8D77\u7684\u987A\u5E8F\uFF0C\u907F\u514D\u6302\u8D77\u4E2D\u7684\u8C03\u7528\u77ED\u6682\u51FA\u73B0\u5728\u300C\u53D8\u66F4\u5BA1\u67E5\u300D\n\n## [1.3.9] - 2026-11-26\n\n### \u4FEE\u590D\n- \u5F85\u5BA1\u5199\u5165\u65B0\u589E/\u79FB\u9664\u65F6\u89E6\u53D1\u754C\u9762\u8F6F\u5237\u65B0\uFF0C\u300C\u786E\u8BA4\u540E\u5199\u5165\u300D\u6A21\u5F0F\u4E0B Agent \u5199\u5165\u80FD\u7ACB\u5373\u5728\u770B\u677F\u51FA\u73B0\uFF0C\u65E0\u9700\u5207\u6362\u6807\u7B7E\u6216\u7B49\u5F85\u5176\u5B83\u5237\u65B0\n\n## [1.3.8] - 2026-11-26\n\n### \u4FEE\u590D\n- \u77E5\u8BC6\u7B14\u8BB0 `source` \u4E3A\u81EA\u5B9A\u4E49\u503C\uFF08\u5982\u6765\u6E90\u6587\u6863\u5217\u8868\uFF09\u65F6\u4E0D\u518D\u8BEF\u62A5\u300C\u6765\u6E90\u672A\u767B\u8BB0\u300D\n- \u300C\u6807\u8BB0\u4E3A\u4EBA\u5DE5\u300D\u524D\u6821\u9A8C\u5DF2\u6709\u6765\u6E90\uFF0C\u907F\u514D\u8986\u76D6\u7B14\u8BB0\u539F\u6709\u7684 `source` \u4FE1\u606F\n\n## [1.3.7] - 2026-11-25\n\n### \u4FEE\u590D\n- \u5F85\u5BA1\u5199\u5165\u7684\u542F\u52A8\u5BF9\u8D26\u63A8\u8FDF\u5230 Obsidian \u6587\u4EF6\u7D22\u5F15\u5C31\u7EEA\u540E\u6267\u884C\uFF0C\u4FEE\u590D\u91CD\u542F\u65F6\u628A\u76EE\u6807\u4ECD\u5B58\u5728\u7684\u5F85\u5BA1\u9879\u8BEF\u6807\u4E3A\u300C\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8\u300D\u7684\u95EE\u9898\n- \u5931\u6548\u5F85\u5BA1\u9879\u65B0\u589E\u300C\u91CD\u65B0\u68C0\u67E5\u300D\u64CD\u4F5C\uFF1A\u76EE\u6807\u4ECD\u5728\u4E14\u5185\u5BB9\u4E0E beforeHash \u4E00\u81F4\u65F6\u53EF\u5C31\u5730\u6062\u590D\uFF0C\u65E0\u9700\u8BA9 Agent \u91CD\u53D1\n\n## [1.3.6] - 2026-11-24\n\n### \u4FEE\u590D\n- \u5FEB\u7167\u6587\u4EF6\u540D\u6821\u9A8C\u653E\u884C\u4E2D\u6587\u3001\u7A7A\u683C\u4E0E\u5E38\u89C1\u6807\u70B9\uFF0C\u4FEE\u590D\u4E2D\u6587\u8DEF\u5F84\u7B14\u8BB0\u7684\u300C\u5DEE\u5F02\u5BF9\u6BD4\u300D\u5DE6\u680F\u7A7A\u767D\u3001\u5168\u90E8\u7B97\u4F5C\u65B0\u589E\u884C\u7684\u95EE\u9898\uFF1B\u540C\u65F6\u4FEE\u590D\u8FD9\u7C7B\u5FEB\u7167\u65E0\u6CD5\u901A\u8FC7\u300C\u91C7\u7528\u5907\u4EFD\u300D\u6062\u590D\uFF08\u8BEF\u62A5\u300C\u975E\u6CD5\u5FEB\u7167\u6587\u4EF6\u540D\u300D\uFF09\n\n## [1.3.5] - 2026-11-24\n\n### \u4FEE\u590D\n- \u901F\u8BB0 / \u770B\u677F ribbon \u56FE\u6807\u6539\u7528 `revealLeaf` \u6FC0\u6D3B\u89C6\u56FE\uFF0C\u4FEE\u590D\u53F3\u4FA7\u680F\u5904\u4E8E\u6298\u53E0\u72B6\u6001\u65F6\u70B9\u51FB\u56FE\u6807\u300C\u6CA1\u53CD\u5E94\u300D\u7684\u95EE\u9898\uFF08\u624B\u5DE5\u5B89\u88C5\u7684\u65B0\u5E93\u66F4\u5BB9\u6613\u89E6\u53D1\uFF09\n\n## [1.3.4] - 2026-11-24\n\n### \u6539\u8FDB\n- `release:prepare` \u5728 CHANGELOG \u7F3A\u5C11 `[Unreleased]` \u6807\u9898\u65F6\u81EA\u52A8\u63D2\u5165\u7A7A\u6BB5\u518D\u5B9A\u7A3F\uFF0C\u907F\u514D\u4E0A\u6B21\u53D1\u7248\u540E\u65B0\u589E commit \u5374\u672A\u5199 CHANGELOG \u65F6\u53D1\u7248\u5931\u8D25\n\n## [1.3.3] - 2026-11-24\n\n### \u6539\u8FDB\n- \u52A0\u5165 `.gitattributes` \u7EDF\u4E00 LF \u884C\u5C3E\uFF0C\u907F\u514D Windows \u4E0E Linux CI \u4E4B\u95F4\u7684\u884C\u5C3E\u5DEE\u5F02\u5BFC\u81F4\u6784\u5EFA\u540E tree \u53D8\u810F\u3001CI \u6821\u9A8C\u5931\u8D25\n\n## [1.3.2] - 2026-11-23\n\n### \u53D8\u66F4\n- \u4ECA\u65E5\u9875\u300C\u667A\u80FD\u4F53\u5DE5\u4F5C\u65E5\u5FD7\u300D\u7A7A\u5361\u6539\u7528\u7D27\u51D1\u7A7A\u72B6\u6001\u6837\u5F0F\uFF08`sd-card-empty`\uFF09\uFF0C\u4E0E\u667A\u80FD\u4F53\u5DE5\u574A\u7684\u5BA1\u6838\u5361\u4FDD\u6301\u4E00\u81F4\u3002\n- \u4FEE\u590D\u53D1\u5E03\u6807\u7B7E\u5E26 `v` \u524D\u7F00\u5BFC\u81F4\u793E\u533A\u76EE\u5F55\u65E0\u6CD5\u5339\u914D\u7248\u672C\u7684\u95EE\u9898\uFF1A\u53D1\u5E03\u5DE5\u4F5C\u6D41\u53EA\u5BF9\u7EAF\u6570\u5B57 tag \u751F\u6210 Release\uFF0C`release-prepare` \u4E0E `verify-release` \u5F3A\u5236\u62D2\u7EDD `v` \u524D\u7F00\u3002\n\n## [1.3.1] - 2026-11-23\n\n### \u6539\u8FDB\n- AGENTS.md \u5185\u5D4C\u89C4\u5219\u8865\u5168\u4E3A\u4E0E `examples/AGENTS.md` \u5B8C\u6574\u7248\u4E00\u81F4\uFF08\u542B confirm \u6302\u8D77\u8BED\u4E49/pendingId\u3001\u8DEF\u5F84\u767D\u540D\u5355\u3001\u63D0\u793A\u8BCD\u6CE8\u5165\u8B66\u544A\u3001\u975E\u6C99\u7BB1\u58F0\u660E\u3001\u5DE5\u5177\u901F\u67E5\u8868\uFF09\uFF1B\u65B0\u589E\u5355\u6D4B\u6821\u9A8C\u4E24\u8005\u6B63\u6587\u4E00\u81F4\n- \u8BBE\u7F6E\u9875\u300C\u4E00\u952E\u5B89\u88C5 AGENTS.md\u300D\u5728\u6587\u4EF6\u5DF2\u5B58\u5728\u65F6\u63D0\u4F9B\u300C\u66F4\u65B0\u89C4\u5219\u300D\u6309\u94AE\uFF0C\u8986\u76D6\u524D\u81EA\u52A8\u5907\u4EFD\u4E3A `.bak`\n- \u6574\u7406\u53D1\u5E03\u4EA7\u7269\uFF1A`dist/` \u4E0D\u518D\u5165\u5E93\uFF08\u6539\u4E3A .gitignore\uFF09\uFF0CCI tree-clean \u68C0\u67E5\u540C\u6B65\u8C03\u6574\uFF1B\u4FEE\u6B63\u5185\u7F6E\u5B89\u88C5\u8BF4\u660E\u91CC\u8FC7\u65F6\u7684\u300C\u624B\u52A8\u590D\u5236 mcp-server/index.mjs\u300D\u6B65\u9AA4\u2014\u2014\u6865\u63A5\u811A\u672C\u73B0\u7531\u4E00\u952E\u914D\u7F6E\u81EA\u52A8\u843D\u76D8\u3002\u5B89\u88C5\u4ECD\u652F\u6301 BRAT \u4E0E\u624B\u5DE5\u4E09\u4EF6\u5957\u4E24\u79CD\u65B9\u5F0F\n\n## [1.3.0] - 2026-11-23\n\n### \u6539\u8FDB\n- \u54C1\u724C\u547D\u540D\u7EDF\u4E00\uFF1A\u79FB\u9664\u9057\u7559\u7684 Pulse \u547D\u540D\uFF0C`PulseData`/`PulseSettings`/`PulseSettingTab` \u6539\u4E3A `Sediment*`\uFF0CUI \u6587\u6848\u53BB\u6389\u300C\u8109\u51B2\u300D\n- confirm \u6863\u6709\u5F85\u5BA1\u5199\u5165\u65F6\u4E3B\u52A8\u5F39\u901A\u77E5\uFF1B\u91CD\u5EFA\u5386\u53F2\u7EDF\u8BA1\u4F1A\u62A5\u544A\u8BFB\u53D6\u5931\u8D25\u7684\u7B14\u8BB0\u6570\n- MCP \u9A73\u56DE\u56DE\u6267\uFF1A\u9A73\u56DE\u539F\u56E0\uFF08user_rejected/stale\uFF09\u5199\u5165\u53D8\u66F4\u65F6\u95F4\u7EBF\uFF0CAgent \u53EF\u901A\u8FC7 `get_change_timeline` \u67E5\u8BE2\u7ED3\u679C\n\n### \u5B89\u5168\u52A0\u56FA\n- HTTP \u54CD\u5E94\u52A0 `Cache-Control: no-store` \u5E76\u6821\u9A8C Host/Origin \u4EC5\u56DE\u73AF\u6765\u6E90\uFF1B\u9274\u6743\u5931\u8D25\u65F6\u6392\u7A7A POST \u8BF7\u6C42\u4F53\n- frontmatter \u503C\u53BB\u6362\u884C\u9632\u6CE8\u5165\uFF1B\u64A4\u9500\u64CD\u4F5C\u4E5F\u6821\u9A8C\u7981\u6B62\u6807\u7B7E\u5E76\u8BB0\u5BA1\u8BA1\u8DEF\u5F84\n- \u5BA2\u6237\u7AEF\u914D\u7F6E\u539F\u5B50\u5199\u5165 + \u56DE\u8BFB\u6821\u9A8C + `.bak` \u6743\u9650\u6536\u7D27\uFF1B`safeAgentPath` \u589E\u52A0\u7B26\u53F7\u94FE\u63A5\u5E93\u5916\u8FB9\u754C\u68C0\u67E5\uFF1B\u5907\u4EFD\u7ED1\u5B9A\u4FDD\u5B58\u70B9\u5FEB\u7167\n\n### \u5B89\u5168\n- \u4FEE\u590D\u6743\u9650\u7ED5\u8FC7\uFF1A`get_active_context` \u73B0\u5728\u4E0E\u5176\u4ED6\u8BFB\u63A5\u53E3\u540C\u53E3\u5F84\u6821\u9A8C\u767D\u540D\u5355\u4E0E\u7981\u6B62\u6807\u7B7E\uFF1B\u9ED1/\u767D\u540D\u5355\u76EE\u5F55\u6BD4\u8F83\u6539\u4E3A\u5927\u5C0F\u5199\u4E0D\u654F\u611F\uFF08\u517C\u5BB9 Windows NTFS\uFF09\uFF1B\u5199\u8DEF\u5F84\u4E5F\u68C0\u67E5\u76EE\u6807\u6587\u4EF6\u7684\u7981\u6B62\u6807\u7B7E\n- \u8BCA\u65AD\u4E0E\u5DE5\u5177\u6D41\u6C34\u843D\u76D8\u524D\u7528\u4EE4\u724C\u8131\u654F\uFF1B\u8BBF\u95EE\u4EE4\u724C\u5FC5\u987B\u7528 CSPRNG \u751F\u6210\uFF08\u62FF\u4E0D\u5230\u5219\u62A5\u9519\uFF0C\u4E0D\u518D\u964D\u7EA7\u5230\u53EF\u9884\u6D4B\u968F\u673A\uFF09\uFF0C\u8BBE\u7F6E\u9875\u6539\u4E3A\u5BC6\u7801\u6846 + \u663E\u793A\u5207\u6362\n- \u5FEB\u7167\u6062\u590D\u6587\u4EF6\u540D\u52A0\u767D\u540D\u5355\u6821\u9A8C\uFF0C\u963B\u6B62\u8DEF\u5F84\u7A7F\u8D8A\uFF1Bdata.json \u6570\u7EC4\u5143\u7D20\u52A0\u8F7D\u65F6\u9010\u9879\u6821\u9A8C\uFF0C\u7578\u5F62\u6761\u76EE\u88AB\u8FC7\u6EE4\u800C\u975E\u8BA9\u4E0B\u6E38\u629B 500\n- \u4E00\u952E\u914D\u7F6E\u5BA2\u6237\u7AEF\u540E\u82E5\u672C\u5730 API \u672A\u542F\u7528\u5219\u81EA\u52A8\u6253\u5F00\uFF0C\u907F\u514D MCP \u5BA2\u6237\u7AEF\u8FDE\u4E0D\u4E0A\n\n### \u6539\u8FDB\n- \u4E00\u952E\u8FC1\u79FB\u8865\u9F50\u4E24\u4E2A\u7F3A\u53E3\uFF1A\u8FC1\u79FB\u540E\u81EA\u52A8\u540C\u6B65 Obsidian \u6838\u5FC3\u300C\u65E5\u8BB0\u300D\u63D2\u4EF6\u76EE\u5F55\uFF08\u4EC5\u5F53\u5B83\u4ECD\u6307\u5411\u65E7\u76EE\u5F55\u65F6\u6539\u5199\uFF0C\u5931\u8D25\u964D\u7EA7\u4E3A\u624B\u52A8\u63D0\u9192\uFF09\uFF1B\u65B0\u589E\u300C\u64A4\u9500\u8FC1\u79FB\u300D\u6309\u94AE\uFF0C\u53EF\u628A\u76EE\u5F55\u642C\u56DE\u65E7\u4F4D\u7F6E\u5E76\u8FD8\u539F\u63D2\u4EF6\u8DEF\u5F84\u4E0E\u8BBE\u7F6E\uFF0C\u8BB0\u5F55\u6301\u4E45\u5316\u5728 data.json\uFF0C\u90E8\u5206\u5931\u8D25\u65F6\u4FDD\u7559\u4EE5\u4FBF\u91CD\u8BD5\n- \u5F85\u5BA1\u5199\u5165\u7684\u91C7\u7EB3/\u9A73\u56DE\u6C38\u4E45\u8BB0\u5165\u53D8\u66F4\u65F6\u95F4\u7EBF\uFF0C\u53EF\u8FFD\u6EAF\u3001\u53EF\u67E5\u8BE2\uFF1B\u65B0\u589E\u300C\u4E00\u952E\u5B89\u88C5 AGENTS.md\u300D\u628A\u62A4\u57CE\u6CB3\u4ECE\u624B\u52A8\u7EA6\u5B9A\u53D8\u6210\u4EA7\u54C1\u5165\u53E3\n- \u4EE3\u7801\u7ED3\u6784\uFF1A\u62C6\u51FA `errors.ts` \u6253\u7834 api\u2194api-review \u5FAA\u73AF\u4F9D\u8D56\uFF1B\u62BD\u51FA\u5DE5\u4F5C\u6A21\u5F0F\u6807\u7B7E/\u63D2\u4EF6\u76EE\u5F55\u5224\u65AD/getFullPath \u7B49\u91CD\u590D\u903B\u8F91\uFF1B\u62C6\u5206\u770B\u677F\u4E0E\u8BBE\u7F6E\u9875\u7684\u5927\u6E32\u67D3\u51FD\u6570\n- AgentApi \u6309\u804C\u8D23\u62C6\u6210 6 \u4E2A mixin \u6A21\u5757\uFF08queries / note-queries / note-writes / patch / tasks / knowledge\uFF09\uFF0C`api.ts` \u4ECE ~1250 \u884C\u964D\u5230 ~540 \u884C\uFF0C\u5BF9\u5916 API \u4E0E\u884C\u4E3A\u5B8C\u5168\u4E0D\u53D8\n\n### \u6587\u6863\n- \u66F4\u65B0 manifest/package \u63CF\u8FF0\u4E3A\u300C\u672C\u5730\u4F18\u5148\u3001\u53EF\u5BA1\u8BA1\u7684 AI \u5199\u5165\u5C42\u300D\uFF0C\u4E0E\u4EA7\u54C1\u5B9A\u4F4D\u4E00\u81F4\uFF1B\u6E05\u7406 CHANGELOG \u4E2D\u5931\u6548\u7684\u6587\u6863\u5F15\u7528\n\n### \u6D4B\u8BD5\n- \u5355\u6D4B\u4ECE 229 \u589E\u81F3 256\uFF1A\u8986\u76D6\u6743\u9650\u7ED5\u8FC7\u3001\u4EE4\u724C\u8131\u654F\u3001\u6570\u7EC4\u6821\u9A8C\u3001\u5FEB\u7167\u6062\u590D\u3001\u9A73\u56DE\u7559\u75D5\u3001\u65E5\u8BB0\u540C\u6B65\u3001\u65E7\u76EE\u5F55\u8FC1\u79FB\u3001\u5065\u5EB7\u626B\u63CF\u3001\u5BFC\u51FA\u51B2\u7A81\u3001\u914D\u7F6E\u79FB\u9664\u7B49\n\n## [1.2.9] - 2026-11-22\n\n### \u53D8\u66F4\n- \u667A\u80FD\u4F53\u5DE5\u574A\u7684\u56DB\u5F20\u5BA1\u6838\u5361\uFF08\u8349\u7A3F / \u5F85\u5BA1\u5199\u5165 / \u53D8\u66F4\u5BA1\u67E5 / Agent \u5F85\u529E\uFF09\u6539\u4E3A\u59CB\u7EC8\u663E\u793A\uFF1A\u961F\u5217\u4E3A\u7A7A\u65F6\u5C55\u793A\u7D27\u51D1\u7A7A\u72B6\u6001\u5361\uFF0C\u4E0D\u518D\u6574\u5361\u9690\u85CF\uFF0C\u907F\u514D\u300C\u6CA1\u6570\u636E\u5C31\u4EC0\u4E48\u90FD\u4E0D\u663E\u793A\u300D\u7684\u7A81\u5140\u611F\u3002\n\n## [1.2.8] - 2026-11-22\n\n### \u4FEE\u590D\n- Hermes Agent \u63A2\u6D4B\u8DEF\u5F84\uFF1AWindows \u4E0B\u6539\u7528 `%LOCALAPPDATA%\\hermes\\config.yaml`\uFF08\u6B64\u524D\u9519\u8BEF\u5730\u63A2\u6D4B Roaming \u4E0E `~/.hermes`\uFF0C\u5BFC\u81F4\u672C\u673A\u5DF2\u5B89\u88C5\u5374\u68C0\u6D4B\u4E0D\u5230\uFF09\uFF1BPOSIX \u4ECD\u7528 `~/.hermes/config.yaml`\u3002\n\n## [1.2.7] - 2026-11-22\n\n### \u65B0\u589E\n- \u4E00\u952E\u914D\u7F6E\u65B0\u589E 4 \u79CD\u5BA2\u6237\u7AEF\uFF1AClaude Code\uFF08JSON\uFF09\u3001OpenAI Codex\uFF08TOML\uFF09\u3001Hermes Agent\uFF08YAML\uFF09\u3001VS Code / Copilot\uFF08JSON\uFF09\uFF0C\u5171\u652F\u6301 14 \u79CD\u3002\u65B0\u589E\u683C\u5F0F\u9002\u914D\u5C42\u4EE5\u7EAF\u6587\u672C\u65B9\u5F0F upsert TOML/YAML \u7684 MCP \u6BB5\uFF0C\u4E0D\u5F15\u5165\u65B0\u4F9D\u8D56\u3002\n- \u8BBE\u7F6E\u9875\u5BA2\u6237\u7AEF\u5217\u8868\u6539\u4E3A\u300C\u5DF2\u68C0\u6D4B\u5230\u7684\u4F18\u5148\u663E\u793A + \u672A\u68C0\u6D4B\u5230\u7684\u6298\u53E0\u5C55\u793A\u300D\uFF0C\u59CB\u7EC8\u53EF\u89C1\u5B8C\u6574\u652F\u6301\u8303\u56F4\u3002\n\n## [1.2.6] - 2026-11-22\n\n### \u4FEE\u590D\n- \u7A7A\u5E93\u5F15\u5BFC\u7B2C\u4E00\u6B65\u8865\u5145\u660E\u786E\u8BBE\u7F6E\u8DEF\u5F84\uFF1B\u9875\u811A\u4E0E\u70ED\u529B\u56FE\u6298\u53E0\u6761\u7684\u95F4\u8DDD\u5FAE\u8C03\u3002\n- \u6709\u7B14\u8BB0\u4F46\u7EDF\u8BA1\u6570\u636E\u4E3A\u7A7A\u65F6\uFF08\u5982\u91CD\u88C5\u63D2\u4EF6\u540E\uFF09\u663E\u793A\u6062\u590D\u63D0\u793A\uFF0C\u907F\u514D\u8BEF\u4EE5\u4E3A\u7EDF\u8BA1\u635F\u574F\u3002\n\n## [1.2.5] - 2026-11-22\n\n### \u53D8\u66F4\n- \u754C\u9762/\u4FE1\u606F\u67B6\u6784\u8C03\u6574\uFF1A\u4ECA\u65E5\u9875\u65B0\u589E\u5BA1\u8BA1\u6458\u8981\u6761\u5E76\u628A\u5DEE\u5F02\u5316\u4FE1\u53F7\u524D\u7F6E\uFF1B\u7A7A\u5E93\u65F6\u663E\u793A\u4E09\u6B65\u5F15\u5BFC\u5361\u800C\u975E\u7A7A\u767D\u7EDF\u8BA1\uFF1B\u7EDF\u8BA1\u9875\u5C42\u7EA7\u4ECE\u4E09\u5C42\u538B\u5230\u4E24\u5C42\uFF08\u8109\u51B2\u6982\u89C8\u5E76\u5165\u5730\u5C42\u3001\u5E74\u5EA6\u753B\u50CF\u5B50\u9875\u7B7E\u63D0\u4E3A\u4E00\u7EA7\uFF09\uFF1B\u8FDE\u63A5\u72B6\u6001\u5361\u5F52\u5165\u667A\u80FD\u4F53\u5DE5\u574A\uFF1B\u52A8\u4F5C\u6309\u94AE\u52A0\u8DF3\u8F6C\u63D0\u793A\uFF1B\u300C\u91CD\u7ED8\u770B\u677F\u300D\u6539\u4E3A\u300C\u5237\u65B0\u89C6\u56FE\u300D\u3002\n- \u667A\u80FD\u4F53\u5DE5\u574A\u5BA1\u6838\u961F\u5217\u603B\u89C8\u6761\u5E38\u9A7B\uFF0C\u907F\u514D 0\u21921 \u9879\u65F6\u7684\u9AD8\u5EA6\u8DF3\u52A8\u3002\n- CSS \u8865\u9F50\u53D8\u91CF\u4F53\u7CFB\uFF1A\u65B0\u589E\u95F4\u8DDD\u9636\u68AF\u4E0E\u8BED\u4E49\u8272\u53D8\u91CF\uFF0C\u786C\u7F16\u7801\u989C\u8272\u6536\u655B\u5230 5 \u5904\u5B9A\u4E49\u3002\n\n## [1.2.4] - 2026-11-22\n\n### \u53D8\u66F4\n- \u5DE5\u7A0B\u5DE5\u5177\u94FE\u5347\u7EA7\uFF1A\u63A5\u5165 `eslint-plugin-obsidianmd` \u672C\u5730\u590D\u73B0\u5BA1\u6838\u5668\u89C4\u5219\uFF08\u4E0D\u518D\u7B49\u5916\u90E8\u5BA1\u6838\u624D\u53D1\u73B0\uFF09\uFF1BESLint 9 \u6241\u5E73\u914D\u7F6E + typescript-eslint 8\uFF0CCI \u589E\u52A0 `npm audit --omit=dev` \u751F\u4EA7\u4F9D\u8D56\u6F0F\u6D1E\u626B\u63CF\u3002\n- \u65B0\u589E `npm run check` \u805A\u5408\u5168\u90E8\u6821\u9A8C\uFF0C`audit:prod` \u5355\u72EC\u626B\u751F\u4EA7\u4F9D\u8D56\u3002\n\n## [1.2.3] - 2026-11-22\n\n### \u6587\u6863\n- \u65B0\u589E `examples/AGENTS.md` \u6A21\u677F\uFF1A\u544A\u8BC9\u7F16\u7801 Agent \u4E00\u5F8B\u901A\u8FC7 MCP \u5199\u5165\u3001confirm \u6863\u7B49\u5F85\u4EBA\u5DE5\u5BA1\u6279\u3001\u4E0D\u8981\u628A\u4EE4\u724C\u5199\u8FDB\u7B14\u8BB0\uFF1B\u4E2D\u82F1\u6587 README \u660E\u786E\u5EFA\u8BAE\u628A\u5B83\u590D\u5236\u5230\u5E93\u6839\u76EE\u5F55\u4F5C\u4E3A `AGENTS.md`\u3002\n\n## [1.2.2] - 2026-11-22\n\n### \u4FEE\u590D\n- \u4E13\u6CE8\u8BA1\u65F6\u591A\u5B9E\u4F8B\u8BEF\u5224\u540E\u4E0D\u518D\u5361\u6B7B\uFF1A\u63D0\u793A\u6587\u6848\u7ED9\u51FA\u6062\u590D\u8DEF\u5F84\uFF0C\u77E5\u8BC6\u5730\u5C42\u9875\u6309\u94AE\u53D8\u4E3A\u300C\u63A5\u7BA1\u4E13\u6CE8\u8BA1\u65F6\u300D\uFF0C\u4E5F\u53EF\u4ECE `start()` / `toggle()` \u76F4\u63A5\u63A5\u7BA1\u3002\n- \u6240\u6709\u7528\u6237\u53EF\u89C1\u6587\u6848\u4E2D\u7684\u300C\u756A\u8304\u949F\u300D\u7EDF\u4E00\u4E3A\u300C\u4E13\u6CE8\u8BA1\u65F6 / \u4E13\u6CE8\u300D\uFF0C\u4E0E 1.2.1 \u7684\u5B9A\u4F4D\u8C03\u6574\u4FDD\u6301\u4E00\u81F4\u3002\n\n## [1.2.1] - 2026-11-22\n\n### \u53D8\u66F4\n- \u756A\u8304\u949F\u91CD\u65B0\u5B9A\u4F4D\u4E3A\u300C\u4E13\u6CE8\u65F6\u957F\u91C7\u96C6\u300D\uFF1A\u5165\u53E3\u4ECE\u4ECA\u65E5\u9875\u4E3B\u64CD\u4F5C\u884C\u79FB\u5230\u77E5\u8BC6\u5730\u5C42\u9875\uFF0C\u6309\u94AE\u7A7A\u95F2\u65F6\u663E\u793A\u300C\u5F00\u59CB\u4E13\u6CE8\uFF08\u8BB0\u5165\u7EDF\u8BA1\uFF09\u300D\uFF1B\u65B0\u589E `focusTrackingEnabled` \u8BBE\u7F6E\uFF08\u9ED8\u8BA4\u5F00\uFF09\uFF0C\u5173\u95ED\u540E\u4E0D\u663E\u793A\u6309\u94AE\u4E14\u5730\u5C42\u4E13\u6CE8\u5C42\u4E3A 0\u3002\u4E13\u6CE8\u6570\u636E\u4ECD\u53EA\u5199\u5165\u5F53\u65E5\u7EDF\u8BA1\u4E0E\u5BFC\u51FA\uFF0C\u4E0D\u8FDB\u5165\u53D8\u66F4\u65F6\u95F4\u7EBF\u3002\n\n### \u4FEE\u590D\n- \u5904\u7406 Obsidian \u5BA1\u6838\u5668\u544A\u8B66\uFF1A\u6062\u590D Node \u6A21\u5757\u7C7B\u578B\u5316\u5C01\u88C5\u6D88\u9664 `no-unsafe-*`\uFF1B\u79FB\u9664 `AgentApi` \u7684\u7C7B/\u63A5\u53E3\u5408\u5E76\uFF0C\u6539\u4E3A\u663E\u5F0F\u59D4\u6258\uFF1B\u8BBE\u7F6E\u9875\u7528 CSS \u7C7B\u66FF\u4EE3\u76F4\u63A5\u6837\u5F0F\u8D4B\u503C\uFF1B\u65F6\u95F4\u7EBF\u7528 `createEl` \u8F85\u52A9\uFF1B`onunload` \u6539\u4E3A\u540C\u6B65\u7B7E\u540D\uFF1B`window.setTimeout` \u8DE8\u7A97\u53E3\u517C\u5BB9\uFF1B\u8DE8\u7A97\u53E3 `instanceof`\u3002\n\n## [1.2.0] - 2026-11-22\n\n### \u65B0\u589E\n- \u4EA7\u54C1\u5B9A\u4F4D\u8C03\u6574\u4E3A\u300C\u672C\u5730\u53EF\u63A7\u7684 AI \u5199\u5165\u5BA1\u8BA1\u5C42\u300D\uFF1AREADME / \u5A01\u80C1\u6A21\u578B / Agent \u63A5\u5165\u793A\u4F8B\u91CD\u5199\uFF0C\u660E\u786E\u4E0E\u4F1A\u8BDD\u5185 diff \u7C7B\u5DE5\u5177\u7684\u5DEE\u5F02\u3002\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\uFF1A\u5408\u5E76\u8C03\u7528\u6D41\u6C34\u3001\u5F85\u5BA1\u5199\u5165\u3001\u5BA1\u6279\u51B3\u5B9A\u4E0E\u6587\u4EF6\u6865\u51B3\u7B56\uFF0C\u5F62\u6210\u53EF\u68C0\u7D22\u3001\u53EF\u8FC7\u6EE4\u7684\u5BA1\u8BA1\u4E8B\u4EF6\u6D41\u3002\n- \u5BA1\u8BA1\u5305\u5BFC\u51FA\uFF08JSON / CSV\uFF0C\u9ED8\u8BA4\u8131\u654F\uFF09\u3002\n- MCP \u65B0\u589E\u53EA\u8BFB\u5DE5\u5177 `get_change_timeline`\uFF0813 \u2192 14 \u5DE5\u5177\uFF0C`AGENT_API_VERSION` \u4FDD\u6301 1\uFF09\u3002\n- \u65B0\u589E `examples/`\uFF1AClaude Code skill\u3001OpenCode / Cursor \u914D\u7F6E\u7247\u6BB5\u4E0E\u5A01\u80C1\u6A21\u578B\u6587\u6863\u3002\n\n### \u53D8\u66F4\n- \u5BA1\u6279\u51B3\u5B9A\u8BB0\u5F55\u65F6\u95F4\u6233\uFF0C\u517C\u5BB9\u8BFB\u53D6\u65E7\u7684\u5B57\u7B26\u4E32\u683C\u5F0F\u3002\n- \u70ED\u529B\u56FE / \u901F\u8BB0 / \u756A\u8304\u949F\u7B49\u964D\u7EA7\u4E3A\u914D\u5957\u89C6\u56FE\uFF0C\u5B9E\u9A8C\u6027\u529F\u80FD\u9ED8\u8BA4\u5173\u95ED\u4E14\u4E0D\u518D\u4F5C\u4E3A\u4E3B\u5356\u70B9\u5BA3\u4F20\u3002\n- \u8BBE\u7F6E\u9875\u65B0\u589E\u300C\u7B80\u6D01 / \u5168\u90E8\u300D\u8BE6\u7565\u5207\u6362\uFF1A\u9ED8\u8BA4\u53EA\u663E\u793A\u7EA6 12 \u9879\u5BA1\u8BA1\u6838\u5FC3\u8BBE\u7F6E\uFF0C\u7EDF\u8BA1\u6743\u91CD\u3001\u68C0\u7D22\u589E\u5F3A\u4E0E\u5B9E\u9A8C\u6027\u9009\u9879\u6536\u8FDB\u300C\u5168\u90E8\u8BBE\u7F6E\u300D\uFF1B\u6240\u6709\u5B57\u6BB5\u4E0E\u5DF2\u6709\u8BBE\u7F6E\u503C\u4FDD\u7559\u3002\n- \u53D8\u66F4\u65F6\u95F4\u7EBF\u9ED8\u8BA4\u53EA\u663E\u793A\u5199\u5165\u76F8\u5173\u4E8B\u4EF6\u5E76\u6BCF\u9875 20 \u6761\uFF0C\u53EF\u52FE\u9009\u300C\u5305\u542B\u53EA\u8BFB\u8C03\u7528\u300D\u4E0E\u300C\u663E\u793A\u66F4\u591A\u300D\u3002\n\n## [1.1.1] - 2026-11-21\n\n### \u4FEE\u590D\n- \u751F\u6210\u6587\u4EF6\u7EDF\u4E00\u6309 LF \u5199\u51FA\uFF1A\u4FEE\u590D Windows \u4E0A\u56FA\u5316 CRLF \u5BFC\u81F4 Linux CI \u6784\u5EFA\u4EA7\u7269\u4E0E\u4ED3\u5E93\u4E0D\u4E00\u81F4\u3001dirty-tree \u6821\u9A8C\u5931\u8D25\u7684\u95EE\u9898\u3002\n\n### \u53D8\u66F4\n- \u4EE3\u7801\u7ED3\u6784\u6574\u7406\uFF08\u4E0D\u5F71\u54CD\u529F\u80FD\uFF09\uFF1A`version-bump.mjs` \u5F52\u4F4D\u5230 `scripts/`\uFF1B`tracker.ts` \u4ECE\u5355\u6587\u4EF6\u76EE\u5F55\u5E73\u94FA\u5230 `src/`\uFF1B`AgentApi` \u7684\u7EAF\u51FD\u6570\u4E0E\u5BA1\u6838\u961F\u5217\u5206\u522B\u62BD\u5230 `api-helpers.ts` / `api-review.ts`\uFF1B\u5355\u6D4B\u62C6\u4E3A `tests/suites/` \u56DB\u7EC4\u5E76\u5171\u4EAB `tests/helpers.ts`\u3002\n\n## [1.1.0] - 2026-11-21\n\n### \u4FEE\u590D\n- \u786E\u8BA4\uFF08confirm\uFF09\u6863\uFF1A\u4EBA\u5DE5\u5BA1\u6279\u7684\u9884\u89C8\u4E0E\u843D\u76D8\u5185\u5BB9\u7ED1\u5B9A\uFF08\u6302\u8D77\u65F6\u8BB0\u5F55 `before` \u7684 SHA-256\uFF0C\u91C7\u7EB3\u524D\u590D\u9A8C\uFF1B\u76EE\u6807\u5728\u6302\u8D77\u540E\u88AB\u4FEE\u6539\u6216\u62A2\u5148\u521B\u5EFA\u5219\u62D2\u7EDD\u91C7\u7EB3\uFF09\uFF0C\u5E76\u628A\u300C\u4FEE\u6539\u300D\u4E8B\u4EF6\u7EB3\u5165\u5931\u6548\u5224\u5B9A\u3002\n- \u672C\u5730 API\uFF1A\u6BCF\u6B21\u8BF7\u6C42\u4F7F\u7528\u72EC\u7ACB\u7684\u5199\u4E0A\u4E0B\u6587\uFF0C\u675C\u7EDD\u5E76\u53D1\u8BF7\u6C42\u4E32 agent / \u5F85\u5BA1 id\uFF1B\u540C\u4E00\u5F85\u5BA1\u9879\u5E76\u53D1\u91C7\u7EB3\u53EA\u843D\u76D8\u4E00\u6B21\u3002\n- \u6570\u636E\u5B58\u50A8\uFF1A\u4FDD\u5B58\u4E32\u884C\u5316 + \u5931\u8D25\u9000\u907F\u91CD\u8BD5\uFF0C\u5907\u4EFD\u6587\u4EF6\u540D\u52A0\u79D2/\u6BEB\u79D2/\u968F\u673A\u540E\u7F00\u907F\u514D\u5E76\u53D1\u8986\u76D6\uFF0C\u6062\u590D\u524D\u7B49\u5F85\u5728\u9014 IO \u7ED3\u675F\uFF1B\u63D2\u4EF6\u5378\u8F7D\u65F6\u5148\u5173 HTTP \u518D\u51B2\u5237\u4FDD\u5B58\u3002\n- \u672C\u5730 API\uFF1AGET \u4E0E\u5931\u8D25\u54CD\u5E94\uFF08401/400/413/404/500\uFF09\u4E0D\u518D\u5199\u5BA1\u8BA1\u6D41\u6C34\uFF1BHTTP \u670D\u52A1\u914D\u7F6E\u53D8\u66F4\u4E32\u884C\u5316\uFF0C\u5173\u95ED\u65F6\u4E3B\u52A8\u65AD\u5F00 keep-alive \u8FDE\u63A5\u3002\n- Agent \u53D8\u66F4\u5BA1\u67E5\uFF1A\u65E0\u65E7\u5FEB\u7167\u7684\u65B0\u5EFA\u7C7B\u5199\u5165\u4E5F\u63D0\u4F9B\u300C\u6807\u8BB0\u5DF2\u5BA1\u67E5\u300D\uFF0C\u5FBD\u7AE0\u4E0D\u518D\u53EA\u589E\u4E0D\u51CF\u3002\n- \u6743\u9650\u95E8\u7981\uFF1A`claimAgentTask` / `completeAgentTask` \u63A5\u5165 confirm \u6302\u8D77\uFF1B`addKnowledge` \u6700\u7EC8\u8DEF\u5F84\u7EDF\u4E00\u8FC7 `safeAgentPath`\uFF1B\u5F85\u5BA1\u91CD\u653E\u6539\u4E3A\u8FD0\u884C\u65F6\u6821\u9A8C\u53C2\u6570\uFF0C\u635F\u574F\u8BB0\u5F55\u8FD4\u56DE 400 \u800C\u975E 500\u3002\n\n### \u6539\u8FDB\n- \u6027\u80FD\uFF1A\u4ECA\u65E5\u9875\u5F85\u529E\u4E00\u6B21\u5168\u5E93\u626B\u63CF\u5206\u7EC4\uFF0C\u5DE5\u574A\u5FBD\u7AE0/\u8349\u7A3F/\u6765\u6E90\u5361\u5171\u7528\u626B\u63CF\u7F13\u5B58\uFF0C\u5BA1\u6838\u5217\u8868\u5FEB\u7167\u6279\u91CF\u5217\u4E3E\uFF0C\u70ED\u529B\u56FE tooltip \u7F13\u5B58\uFF1B\u81EA\u52A8\u5237\u65B0\u4E0D\u518D\u6253\u65AD\u8F93\u5165\u3002\n- \u5B9E\u9A8C\u6027\u529F\u80FD\uFF1A\u6708\u76F8\u65E5\u5386\u3001\u901F\u8BB0\u6F2B\u6B65\u3001\u6708\u62A5\u6D77\u62A5\u3001\u591A\u753B\u98CE\u5207\u6362\u6536\u8FDB\u8BBE\u7F6E\u5206\u533A\uFF0C\u9ED8\u8BA4\u5173\u95ED\u3002\n- \u7EDF\u8BA1\u53E3\u5F84\uFF1A\u660E\u786E\u8D21\u732E\u5206\u5C01\u9876\u3001\u7C98\u8D34\u8BCD\u6570\u3001\u6D3B\u8DC3\u65F6\u95F4\u4F30\u7B97\u4E0E\u5730\u5C42 AI \u5F52\u5C5E\uFF1B\u65E5\u5747\u6309\u6709\u8BB0\u5F55\u5929\u6570\u8BA1\u7B97\u3002\n- \u5DE5\u7A0B\uFF1Aopen full TypeScript strict\u3001\u6D4B\u8BD5\u72EC\u7ACB typecheck\u3001ESLint/stylelint \u4E0E\u53D1\u5E03\u6821\u9A8C\u8FDB\u5165 CI\uFF1B\u79FB\u9664\u6E90\u7801\u6587\u672C grep \u5F0F\u4F2A\u6D4B\u8BD5\u3002\n\n## [1.0.11] - 2026-11-21\n\n### \u4FEE\u590D\n- \u770B\u677F\u5F85\u529E\u53EA\u626B\u63CF\u65E5\u8BB0\u76EE\u5F55\u4E0E\u5E26 `#task` / `#todo` \u7684\u7B14\u8BB0\uFF1B\u6A21\u677F\u548C\u77E5\u8BC6\u7B14\u8BB0\u91CC\u7684\u9A8C\u6536\u6E05\u5355\u3001\u5B8C\u6210\u6807\u51C6\u4E0D\u518D\u88AB\u8BEF\u5F53\u6210\u5F85\u529E\uFF0C\u907F\u514D\u540C\u4E00\u4EFD\u68C0\u67E5\u9879\u53CD\u590D\u51FA\u73B0\u5728\u4ECA\u65E5/\u9057\u7559\u3002\n- \u786E\u8BA4\uFF08confirm\uFF09\u6A21\u5F0F\uFF1A\u6302\u8D77\u5199\u5165\u4E0D\u518D\u91CD\u590D\u8BA1\u5165\u53D8\u66F4\u5BA1\u67E5\uFF1B\u91C7\u7EB3\u540E\u8F6C\u5165\u53D8\u66F4\u5BA1\u67E5\u5E76\u4FDD\u7559\u56DE\u6EDA\u5165\u53E3\uFF0C\u9A73\u56DE\u540E\u79FB\u9664\u5BF9\u5E94\u8C03\u7528\u6D41\u6C34\uFF0C\u4E0D\u7559\u300C\u76EE\u6807\u5DF2\u5220\u9664\u300D\u7684\u5E7D\u7075\u5BA1\u8BA1\u884C\u3002\n\n## [1.0.10] - 2026-11-21\n\n### \u4FEE\u590D\n- \u667A\u80FD\u4F53\u5DE5\u574A\uFF1A\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8\u7684\u53D8\u66F4\u8BB0\u5F55\u4E0D\u518D\u9759\u9ED8\u9690\u85CF\uFF0C\u6539\u4E3A\u663E\u793A\u300C\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8\u300D\u5931\u6548\u884C\u5E76\u63D0\u4F9B\u300C\u6807\u8BB0\u5DF2\u5BA1\u67E5\u300D\uFF0C\u9875\u7B7E\u5FBD\u7AE0\u4E0E\u53D8\u66F4\u5217\u8868\u53E3\u5F84\u4E00\u81F4\u3002\n\n## [1.0.9] - 2026-11-21\n\n### \u65B0\u589E\n- \u770B\u677F\u300C\u8FDE\u63A5\u4E0E\u8C03\u7528\u72B6\u6001\u300D\u6539\u4E3A\u6309\u5BA2\u6237\u7AEF\u5C55\u793A\uFF1A\u7D2F\u8BA1\u8C03\u7528\u3001\u8FD1 24 \u5C0F\u65F6\u3001\u8FD1 7 \u5929\u3001\u6700\u8FD1\u8C03\u7528\u65F6\u95F4\u4E0E\u5DE5\u5177\uFF1B\u6700\u8FD1 5 \u5206\u949F\u6709\u8C03\u7528\u65F6\u663E\u793A\u6D3B\u8DC3\u5FBD\u7AE0\u3002\n- \u672A\u5E26\u7F72\u540D\u7684\u8C03\u7528\u7EDF\u4E00\u663E\u793A\u300C\u672A\u7F72\u540D\u5BA2\u6237\u7AEF\u300D\uFF0C\u5DF2\u77E5\u5BA2\u6237\u7AEF id \u6620\u5C04\u4E3A\u53EF\u8BFB\u540D\u79F0\uFF08Qoder\u3001Cursor\u3001Claude Desktop \u7B49\uFF09\u3002\n- \u65B0\u589E\u6309\u5BA2\u6237\u7AEF\u7684\u8C03\u7528\u805A\u5408\u6301\u4E45\u5316\uFF08\u5C0F\u65F6\u6876/\u65E5\u671F\u6876\uFF09\uFF0C\u7D2F\u8BA1\u6570\u4E0E\u957F\u7A97\u53E3\u4E0D\u518D\u53D7 500 \u6761\u8C03\u7528\u6D41\u6C34\u4E0A\u9650\u5F71\u54CD\uFF1B\u65E7\u6570\u636E\u5347\u7EA7\u65F6\u6309\u73B0\u6709\u6D41\u6C34\u4E00\u6B21\u6027\u91CD\u5EFA\u3002\n- \u72B6\u6001\u5361\u6BCF 30 \u79D2\u539F\u5730\u5237\u65B0\u6D3B\u8DC3\u5FBD\u7AE0\u4E0E\u7A97\u53E3\u8BA1\u6570\uFF0C\u4E0D\u6574\u9875\u91CD\u7ED8\u3001\u4E0D\u6253\u65AD\u6EDA\u52A8\u3002\n\n### \u5BA1\u6838\u6574\u6539\n- \u65B0\u589E\u7C7B\u578B\u5316 Node \u5305\u88C5\u5C42 `src/utils/node.ts`\uFF1A`fs`/`os`/`http`/`crypto` \u53EA\u7ECF\u8BE5\u5C42\u8C03\u7528\uFF0C\u5BA1\u6838\u5668\u4E0D\u518D\u628A Node \u5185\u7F6E\u6A21\u5757\u5224\u4E3A `any`\uFF0C`no-unsafe-*` \u544A\u8B66\u6E05\u96F6\u3002\n- `tsconfig` \u7684 `lib` \u63D0\u5347\u5230 `ES2020` \u5E76\u5F00\u542F `strictBindCallApply`\uFF0C\u6D88\u9664 `trimEnd`/`flat`/`flatMap` \u4E0E `bind` \u76F8\u5173\u7684\u8BEF\u62A5\u3002\n- \u6D6E\u52A8\u7A97\u53E3\u517C\u5BB9\uFF1A\u63D0\u793A\u6846\u4E0E\u6D77\u62A5\u7ED8\u5236\u6539\u7528 `ownerDocument`\uFF0C\u4E0D\u518D\u4F9D\u8D56\u5168\u5C40 `document`\u3002\n- \u5B57\u7B26\u4E32\u8F6C\u6362\u6539\u4E3A\u663E\u5F0F `typeof` \u5224\u5B9A\uFF0C\u6D88\u9664 `no-base-to-string`\u3002\n- \u8BBE\u7F6E\u9875\u5237\u65B0\u7EDF\u4E00\u8D70\u79C1\u6709 `renderSettings()`\uFF0C\u7C7B\u5185\u4E0D\u518D\u53CD\u590D\u8C03\u7528\u5DF2\u5F03\u7528\u7684 `display()`\u3002\n- \u751F\u6210\u6587\u4EF6 `src/changelog.ts`\u3001`src/agent/bridge-source.ts` \u7EB3\u5165\u7248\u672C\u5E93\uFF0C\u5BA1\u6838\u68C0\u51FA\u65E0\u9700\u5148\u6784\u5EFA\u5373\u53EF\u5B8C\u6574\u5BA1\u9605\u3002\n- CHANGELOG \u5386\u53F2\u6761\u76EE\u79FB\u9664\u914D\u7F6E\u76EE\u5F55\u540D\u786C\u7F16\u7801\uFF0C\u907F\u514D `hardcoded-config-path` \u544A\u8B66\u3002\n\n## [1.0.8] - 2026-11-21\n\n### \u5BA1\u6838\u6574\u6539\n- \u6E05\u7406\u81EA\u52A8\u5BA1\u6838\u7684\u4EE3\u7801\u536B\u751F\u544A\u8B66\uFF1A\u5220\u9664\u672A\u4F7F\u7528\u7684\u5BFC\u5165\u4E0E\u53D8\u91CF\uFF0C\u7528\u7C7B\u578B\u8C13\u8BCD\u66FF\u4EE3\u591A\u4F59\u65AD\u8A00\uFF0C\u7B14\u8BB0\u94FE\u63A5\u8BFB\u53D6\u7EDF\u4E00\u8D70 `frontmatterOf`\uFF0C\u672C\u5730 API \u670D\u52A1\u5668\u53E5\u67C4\u6539\u7528 `ReturnType<typeof createServer>`\u3002\n- README \u4E0E\u4E2D\u6587 README \u8865\u5145\u884C\u4E3A\u62AB\u9732\uFF1A\u770B\u677F\u7EDF\u8BA1\u4EC5\u5728\u672C\u5730\u679A\u4E3E\u5E93\u5185\u7B14\u8BB0\u8DEF\u5F84\u4E0E\u5143\u6570\u636E\uFF0C\u4E0D\u4E0A\u4F20\uFF1B\u526A\u8D34\u677F\u5199\u5165\u53EA\u53D1\u751F\u5728\u70B9\u51FB\u300C\u590D\u5236\u300D\u65F6\u3002\n\n## [1.0.7] - 2026-11-21\n\n### \u4E0A\u67B6\u53CD\u9988\n- \u4E3B `README.md` \u6539\u4E3A\u7EAF\u82F1\u6587\u6587\u6863\uFF0C\u5B8C\u6574\u4E2D\u6587\u8BF4\u660E\u79FB\u5230 `README.zh-CN.md`\uFF0C\u4E24\u4EFD\u6587\u4EF6\u9876\u90E8\u4E92\u94FE\uFF1B\u4FEE\u590D\u81EA\u52A8\u5BA1\u6838\u300CREADME \u4E0D\u542B\u82F1\u6587\u300D\u7684\u8BEF\u5224\u3002\n- \u7248\u672C\u5FBD\u7AE0\u540C\u6B65\u4E0E\u53D1\u5E03\u6821\u9A8C\u540C\u65F6\u8986\u76D6\u4E24\u4EFD README\uFF0C\u5355\u6D4B\u65B0\u589E\u300C\u4E3B README \u4E0D\u5F97\u542B\u4E2D\u6587\u5B57\u9762\u91CF\u300D\u65AD\u8A00\u3002\n\n### \u5BA1\u6838\u6574\u6539\n- \u79FB\u9664\u5168\u90E8 `innerHTML` / `insertAdjacentHTML` \u5199\u5165\uFF1A\u56FE\u8868\u3001\u6A2A\u5E45\u3001\u70ED\u529B\u56FE\u4E0E\u63D0\u793A\u6539\u7528 `createEl`/`createDiv` \u4E0E\u53D7\u4FE1\u4EFB SVG \u63D2\u5165\u51FD\u6570\u3002\n- \u7528 Obsidian \u539F\u751F\u786E\u8BA4\u5F39\u7A97\u66FF\u6362\u5168\u90E8 `window.confirm`\uFF0C\u53D6\u6D88\u65F6\u6062\u590D\u6309\u94AE\u4E0E\u4E0B\u62C9\u6846\u72B6\u6001\u3002\n- \u79FB\u9664 `require()` \u52A8\u6001\u52A0\u8F7D\uFF1A`fs`/`os`/`http`/`crypto` \u6539\u4E3A\u9759\u6001\u5BFC\u5165\uFF0C\u5220\u9664 `builtin-modules` \u4F9D\u8D56\u5E76\u663E\u5F0F\u58F0\u660E Node \u5916\u90E8\u6A21\u5757\u3002\n- \u4E0D\u518D\u786C\u7F16\u7801\u914D\u7F6E\u76EE\u5F55\u540D\uFF1A\u6062\u590D\u526F\u672C\u3001\u5907\u4EFD\u76EE\u5F55\u4E0E Agent \u8DEF\u5F84\u4FDD\u62A4\u7EDF\u4E00\u4F7F\u7528 `Vault#configDir`\u3002\n- \u5220\u9664\u6587\u4EF6\u6539\u7528 `FileManager.trashFile()`\uFF0C\u901F\u8BB0\u8349\u7A3F\u6539\u7528 `App#loadLocalStorage`/`saveLocalStorage`\uFF0C\u5185\u8054\u6837\u5F0F\u6539\u7528 `setCssStyles()`\u3002\n- \u8BBE\u7F6E\u9875\u6807\u9898\u6539\u7528 `Setting#setHeading()`\uFF0C\u6E05\u7406\u672A\u4F7F\u7528\u53D8\u91CF\u3001\u5197\u4F59\u65AD\u8A00\u4E0E\u6B63\u5219\u8F6C\u4E49\u3002\n- \u6E05\u7406 CSS \u5BA1\u6838\u8B66\u544A\uFF1A\u79FB\u9664\u91CD\u590D\u7684 `background` \u56DE\u9000\u3001\u53BB\u6389\u5168\u90E8 `!important`\uFF08\u6539\u4E3A\u66F4\u5177\u4F53\u7684\u6309\u94AE\u9009\u62E9\u5668\uFF09\u3001\u79FB\u9664\u90E8\u5206\u652F\u6301\u7684 `text-decoration-color`\uFF1B\u70ED\u529B\u56FE\u6708\u4EFD\u8F68\u9053\u6539\u7528\u683C\u5B50\u5C3A\u5BF8\u53D8\u91CF\uFF0C\u8C03\u6574\u683C\u5B50\u5927\u5C0F\u65F6\u6807\u7B7E\u4ECD\u5BF9\u9F50\u3002\n- `minAppVersion` \u63D0\u5347\u5230 `1.8.7`\uFF0C\u4E0E\u4E0A\u8FF0 API \u7684\u6700\u4F4E\u7248\u672C\u8981\u6C42\u5BF9\u9F50\u3002\n\n## [1.0.6] - 2026-11-21\n\n### \u4E0A\u67B6\u53CD\u9988\n- \u79FB\u9664 OpenCode \u7248\u672C\u547D\u4EE4\u63A2\u6D4B\uFF1A\u63D2\u4EF6\u4E0D\u518D\u8C03\u7528\u5B50\u8FDB\u7A0B\u6A21\u5757\uFF1B\u65B0\u914D\u7F6E\u7EDF\u4E00\u6309 OpenCode v2 \u5E03\u5C40\u5199\u5165\uFF0C\u5DF2\u6709\u914D\u7F6E\u4ECD\u6309\u5F62\u72B6\u5224\u5B9A v1/v2\u3002\n- README \u660E\u786E Node `fs` \u7684\u7528\u9014\u8FB9\u754C\uFF08MCP \u5BA2\u6237\u7AEF\u914D\u7F6E\u3001\u63D2\u4EF6\u5185\u6865\u63A5\u811A\u672C\u3001\u5FEB\u7167\u76EE\u5F55\uFF09\uFF0C\u5E76\u58F0\u660E\u4E0D\u6267\u884C shell \u547D\u4EE4\u3002\n\n## [1.0.5] - 2026-11-21\n\n### \u4E0A\u67B6\u53CD\u9988\n- Release \u8D44\u4EA7\u53EA\u4FDD\u7559 Obsidian \u4F1A\u4E0B\u8F7D\u7684 `main.js`\u3001`manifest.json`\u3001`styles.css`\uFF1B\u4E0D\u518D\u4E0A\u4F20 `mcp-server/index.mjs` \u4E0E\u6574\u5305 zip\u3002\n- \u53D1\u5E03\u5DE5\u4F5C\u6D41\u4E3A\u4E09\u4E2A\u8D44\u4EA7\u751F\u6210 GitHub build provenance attestations\uFF08`actions/attest@v4`\uFF09\u3002\n- README \u624B\u52A8\u5B89\u88C5\u6539\u4E3A\u4E0B\u8F7D\u4E09\u4E2A\u6587\u4EF6\uFF1BAgent \u6865\u63A5\u811A\u672C\u4ECD\u7531\u63D2\u4EF6\u5728\u914D\u7F6E\u65F6\u5199\u5165\u3002\n\n## [1.0.4] - 2026-11-21\n\n### \u4E0A\u67B6\u51C6\u5907\n- `manifest.json` \u6807\u8BB0 `isDesktopOnly: true`\uFF1A\u4E00\u952E\u914D\u7F6E\u3001\u5FEB\u7167\u4E0E\u5378\u8F7D\u4F9D\u8D56 Node \u6587\u4EF6\u7CFB\u7EDF\u4E0E\u5B50\u8FDB\u7A0B\uFF0C\u79FB\u52A8\u7AEF\u4E0D\u518D\u5B89\u88C5\u3002\n- README \u8865\u5145\u7F51\u7EDC\u4F7F\u7528\u4E0E\u5E93\u5916\u6587\u4EF6\u8BBF\u95EE\u62AB\u9732\uFF1A\u672C\u5730 Agent API \u4EC5\u76D1\u542C `127.0.0.1`\u3001Ollama \u8D70\u672C\u673A\u56DE\u73AF\u5E76\u53EF\u56DE\u9000\u3001\u5BA2\u6237\u7AEF\u914D\u7F6E\u8BFB\u5199\u4F4D\u4E8E\u7528\u6237\u4E3B\u76EE\u5F55/APPDATA\u3001\u65E0\u9065\u6D4B\u4E0E\u4E91\u4E0A\u4F20\u3002\n- \u53D1\u5E03\u6807\u7B7E\u6539\u7528\u4E0D\u5E26 `v` \u524D\u7F00\u7684\u7248\u672C\u53F7\uFF0C\u6EE1\u8DB3\u793E\u533A\u76EE\u5F55\u7684 Release \u7248\u672C\u5339\u914D\uFF1B\u53D1\u5E03\u5DE5\u4F5C\u6D41\u540C\u65F6\u63A5\u53D7 `v*` \u4E0E\u6570\u5B57\u5F00\u5934\u6807\u7B7E\u3002\n\n## [1.0.3] - 2026-11-21\n\n### \u4FEE\u590D\n- \u300C\u4E00\u952E\u8FC1\u79FB\u300D\u5728\u76EE\u6807 `Sediment/` \u5C1A\u672A\u521B\u5EFA\u65F6\u5931\u8D25\uFF1AObsidian \u7684 rename \u4E0D\u4F1A\u81EA\u52A8\u521B\u5EFA\u76EE\u6807\u76EE\u5F55\uFF0C\u73B0\u5728\u79FB\u52A8\u524D\u9010\u7EA7\u8865\u5EFA\u76EE\u6807\u76EE\u5F55\uFF08\u542B\u5D4C\u5957\u5B50\u76EE\u5F55\uFF09\u3002\n- \u5FEB\u901F\u91CD\u5F00 Obsidian \u65F6\u756A\u8304\u949F\u88AB\u8BEF\u5224\u4E3A\u300C\u53E6\u4E00\u5B9E\u4F8B\u6B63\u5728\u4F7F\u7528\u300D\u800C\u7981\u7528\uFF1A\u6B63\u5E38\u5173\u7A97/\u91CD\u8F7D\u4F1A\u5199\u540C\u6B65\u91CA\u653E\u6807\u8BB0\uFF0C\u4E0B\u6B21\u542F\u52A8\u7ACB\u5373\u63A5\u7BA1\uFF1B\u771F\u6B63\u591A\u5F00\u4E0E\u5D29\u6E83\u6B8B\u7559\u4ECD\u7531\u5FC3\u8DF3\u7A97\u53E3\u4FDD\u62A4\u3002\n\n## [1.0.2] - 2026-11-21\n\n### \u65B0\u589E\n- \u5F85\u5BA1\u5199\u5165\u5931\u6548\u68C0\u6D4B\uFF1A\u76EE\u6807\u88AB\u5220\u9664/\u79FB\u52A8\u540E\u6807\u8BB0 stale\uFF08\u542F\u52A8\u5BF9\u8D26 + \u5220\u9664/\u91CD\u547D\u540D\u5373\u65F6\u6807\u8BB0 + \u91C7\u7EB3\u524D\u590D\u9A8C\uFF09\uFF0C\u5931\u6548\u9879\u53EA\u5141\u8BB8\u9A73\u56DE\u540E\u7531 Agent \u91CD\u53D1\u3002\n- \u770B\u677F\u300C\u77E5\u8BC6\u5E93\u73B0\u72B6\u300D\u5361\uFF1A\u5B9E\u65F6\u626B\u63CF\u77E5\u8BC6\u5E93\u603B\u91CF\u3001\u5F85\u5BA1\u8349\u7A3F\u3001\u5DF2\u91C7\u7EB3\u3001\u6765\u6E90\u672A\u767B\u8BB0\uFF0C\u4E0E\u5386\u53F2\u6D3B\u52A8\u7EDF\u8BA1\u53E3\u5F84\u4E92\u8865\u3002\n- Agent \u5728\u77E5\u8BC6\u5E93\u76EE\u5F55\u65B0\u5EFA\u7B14\u8BB0\u81EA\u52A8\u767B\u8BB0 `source: agent` \u7B49\u6765\u6E90\u5C5E\u6027\uFF1B\u5DE5\u574A\u65B0\u589E\u300C\u6765\u6E90\u672A\u767B\u8BB0\u300D\u5361\uFF0C\u53EF\u4E00\u952E\u6807\u8BB0\u4E3A\u4EBA\u5DE5\u6765\u6E90\u3002\n- \u7B14\u8BB0\u5065\u5EB7\u5EA6\u6269\u4E3A\u516D\u9879\uFF1A\u65B0\u589E\u8349\u7A3F\u6EDE\u7559\uFF0814 \u5929\uFF09\u3001\u7591\u4F3C\u91CD\u590D\u6807\u9898\u3001\u7A7A\u58F3\u7B14\u8BB0\u3002\n- \u5468\u590D\u76D8\u3001\u77E5\u8BC6\u7B14\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u3001\u5065\u5EB7\u4EFB\u52A1\u4E0E\u68C0\u7D22\u6807\u9898\u652F\u6301\u82F1\u6587\u8F93\u51FA\u3002\n- \u53EF\u9009 Ollama embedding \u8BED\u4E49\u68C0\u7D22\uFF08\u9ED8\u8BA4\u5173\u95ED\uFF0C\u4E0D\u53EF\u7528\u81EA\u52A8\u56DE\u9000 TF-IDF\uFF09\uFF1B\u8BBE\u7F6E\u65B0\u589E\u300C\u68C0\u7D22\u589E\u5F3A\u300D\u5206\u533A\u3002\n- \u793E\u533A\u5E02\u573A\u63D0\u4EA4\u6E05\u5355\u6539\u4E3A\u672C\u5730\u7EF4\u62A4\uFF08\u4E0D\u5165\u5E93\uFF09\uFF0Cmanifest \u63CF\u8FF0\u6539\u82F1\u6587\u3002\n- \u6587\u4EF6\u6865\uFF08\u5B9E\u9A8C\uFF0C\u9ED8\u8BA4\u5173\u95ED\uFF09\uFF1A\u975E MCP \u667A\u80FD\u4F53\u53EF\u628A `write_note` / `patch_note` / `add_knowledge` \u63D0\u6848\u5199\u5165\u63D2\u4EF6\u76EE\u5F55 `bridge/proposals/`\uFF0C\u5BFC\u5165\u5DE5\u574A\u5F85\u5BA1\u961F\u5217\uFF1B\u91C7\u7EB3/\u9A73\u56DE\u7ED3\u679C\u5199\u5165 `bridge/decisions/` \u4F9B\u667A\u80FD\u4F53\u8F6E\u8BE2\u3002\u73B0\u6709 MCP \u901A\u9053\u4E0E\u5DE5\u5177\u4E0D\u53D8\u3002\n\n### \u6539\u8FDB\n- \u7EDF\u8BA1\u53E3\u5F84\u533A\u7684 5 \u9879\u6743\u91CD\u6536\u8FDB\u300C\u9AD8\u7EA7\u6743\u91CD\u300D\u6298\u53E0\u533A\uFF0C\u5C01\u9876\u4E24\u9879\u4FDD\u6301\u53EF\u89C1\u3002\n- \u4E94\u9879\u9ED8\u8BA4\u76EE\u5F55\u7EDF\u4E00\u6536\u8FDB `Sediment/`\uFF08\u65E5\u8BB0\u3001\u590D\u76D8\u3001Agent \u65E5\u5FD7\u3001\u77E5\u8BC6\u6C89\u6DC0\u3001\u5907\u4EFD\uFF09\uFF0C\u907F\u514D\u4E0E\u5E93\u5185\u65E2\u6709\u76EE\u5F55\u649E\u540D\uFF1B\u8BBE\u7F6E\u9875\u65B0\u589E\u300C\u65E7\u7248\u76EE\u5F55\u8FC1\u79FB\u300D\u6309\u94AE\uFF0C\u6309\u6587\u4EF6\u9010\u4E2A\u79FB\u52A8\u5E76\u4FDD\u7559 Obsidian \u94FE\u63A5\uFF0C\u51B2\u7A81\u76EE\u5F55\u6574\u4F53\u8DF3\u8FC7\u3001\u5931\u8D25\u81EA\u52A8\u56DE\u6EDA\uFF0C\u4EC5\u8FC1\u79FB\u4ECD\u662F\u65E7\u9ED8\u8BA4\u503C\u7684\u76EE\u5F55\u3002\n\n## [1.0.1] - 2026-11-20\n\n### \u6539\u8FDB\n- \u53D1\u5E03\u6D41\u6C34\u7EBF\u5347\u7EA7 Node 22 \u8FD0\u884C\u65F6\uFF1Acheckout v7\u3001setup-node v7\u3001action-gh-release v3\uFF08v3 \u4EC5\u8FD0\u884C\u65F6\u8FC1\u79FB\uFF0C\u8F93\u5165\u4E0D\u53D8\uFF09\uFF0C\u6D88\u9664 GitHub Actions Node 20 \u5F03\u7528\u8B66\u544A\n- CI \u6784\u5EFA Node 18\uFF08\u5DF2 EOL\uFF09\u5347\u7EA7 22 LTS\n\n## [1.0.0] - 2026-11-21\n\n### \u65B0\u589E\n- OpenCode \u4E00\u952E\u914D\u7F6E v1/v2 \u53CC\u5E03\u5C40\u9002\u914D\uFF1A\u6309\u914D\u7F6E\u5F62\u72B6\u5224\u5B9A\uFF08v1 \u76F4\u6302\u6761\u76EE\u4F18\u5148\uFF0C\u5176\u6B21 mcp.servers\uFF09\uFF0C\u5F62\u72B6\u65E0\u7EBF\u7D22\u65F6\u6309\u672C\u673A OpenCode \u7248\u672C\u63A2\u6D4B\uFF0C\u63A2\u6D4B\u5931\u8D25\u9ED8\u8BA4 v2\uFF1B\u5199\u5165\u539F\u751F\u7ED3\u6784\uFF08type:local + command \u6570\u7EC4 + environment\uFF09\uFF0Cv2 \u7528\u5BF9\u8C61 timeout\u3001v1 \u7528 enabled + \u6570\u5B57 timeout\n- \u914D\u7F6E\u8FC1\u79FB\u81EA\u6108\uFF1A\u5199\u5165 v2 \u65F6\u6E05\u7406 v1 \u76F4\u6302\u6B8B\u7559\uFF0C\u5199\u5165 v1 \u65F6\u6E05\u7406 servers \u5185\u65E7\u6761\u76EE\u5E76\u79FB\u9664\u7A7A servers \u952E\uFF0C\u907F\u514D\u65E7\u7248\u8BEF\u8BFB\n- Windsurf Next \u5BA2\u6237\u7AEF\u5019\u9009\uFF08~/.codeium/windsurf-next/mcp_config.json\uFF09\n- \u4E00\u952E\u914D\u7F6E\u5355\u5143\u6D4B\u8BD5 +12\uFF08\u5E03\u5C40\u5224\u5B9A\u3001\u53CC\u5E03\u5C40\u5199\u5165\u3001\u8FC1\u79FB\u6E05\u7406\u3001\u6865\u63A5\u590D\u7528\u3001\u7247\u6BB5\u8F93\u51FA\u3001\u5019\u9009\u8DEF\u5F84\uFF09\uFF1B\u53E6\u52A0\u5BA1\u6838\u884C\u53EF\u8BFB\u6027\u4E0E\u6062\u590D\u5165\u53E3\u8FC1\u79FB\u56DE\u5F52 2 \u9879\uFF0C\u5168\u91CF 153 \u9879\n\n### \u6539\u8FDB\n- \u6570\u636E\u5FEB\u7167\u6062\u590D\u5217\u8868\u4ECE\u667A\u80FD\u4F53\u5DE5\u574A\u632A\u5230\u8BBE\u7F6E\u9875\u5907\u4EFD\u5206\u533A\uFF08\u4FDD\u7559\u4EFD\u6570\u4E0B\u65B9\uFF09\uFF0C\u5DE5\u574A\u56DE\u5F52\u7EAF\u5BA1\u6838\u961F\u5217\uFF08\u8349\u7A3F/\u5F85\u5BA1\u5199\u5165/\u53D8\u66F4\u5BA1\u67E5/Agent \u5F85\u529E\uFF09\uFF1B\u6062\u590D\u5B89\u5168\u6D41\u7A0B\u4E0D\u53D8\uFF1A\u4E8C\u6B21\u786E\u8BA4\u2192\u6062\u590D\u526F\u672C\u2192\u683C\u5F0F\u6821\u9A8C\u2192\u5199\u56DE\u91CD\u8F7D\n\n### \u4FEE\u590D\n- OpenCode \u4E00\u952E\u914D\u7F6E\u4E0D\u751F\u6548\uFF1A\u6B64\u524D\u5BF9\u6240\u6709\u5BA2\u6237\u7AEF\u5199 Claude \u98CE\u683C\u6761\u76EE\uFF08command \u5B57\u7B26\u4E32 + args\uFF09\uFF0COpenCode v1/v2 \u5747\u4E0D\u8BC6\u522B\uFF1B\u73B0\u6309\u5BA2\u6237\u7AEF\u539F\u751F schema \u5199\u5165\uFF0C\u5B9E\u6D4B `opencode mcp list` \u8FDE\u63A5\u6210\u529F\n- Cline \u914D\u7F6E\u8DEF\u5F84\u4FEE\u6B63\uFF1ACLI \u4E3A ~/.cline/data/settings/cline_mcp_settings.json\uFF0CVS Code \u6269\u5C55\u4E3A globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json\uFF0C\u539F ~/.cline/mcp_settings.json \u4E24\u8005\u7686\u975E\n- Cline \u6761\u76EE\u4E0D\u518D\u5199 timeout\uFF1ACline \u6309\u79D2\u89E3\u91CA\uFF0C\u5199 60000 \u4F1A\u88AB\u8BEF\u8BFB\u4E3A 60000 \u79D2\uFF1B\u5176\u4F59\u5BA2\u6237\u7AEF\u4FDD\u6301 60000 \u6BEB\u79D2\n- \u79FB\u9664\u65E0\u6548\u5019\u9009 ~/.opencode.json\uFF1AOpenCode \u4EFB\u4F55\u7248\u672C\u90FD\u4E0D\u8BFB\u53D6\u8BE5\u4F4D\u7F6E\n- isAgentConfigured \u517C\u5BB9 OpenCode \u53CC\u4F4D\u7F6E\uFF08v1 \u76F4\u6302\u4E0E v2 servers\uFF09\uFF0C\u5DF2\u914D\u7F6E\u72B6\u6001\u4E0D\u518D\u6F0F\u62A5\n- \u5BA1\u6838\u884C\u53EF\u8BFB\u6027\uFF1A\u5BA1\u6279\u6309\u94AE mod-cta \u767D\u5B57\u843D\u6D45\u5E95\uFF08\u5BF9\u6BD4\u5EA6 1.1:1 \u5168\u9690\u5F62\uFF09\u6062\u590D\u5F3A\u8C03\u5E95+\u663E\u5F0F\u5B57\u8272\uFF085.70:1\uFF09\uFF1B\u5F85\u5BA1\u5199\u5165/\u53D8\u66F4\u5BA1\u67E5/\u5FEB\u7167\u6062\u590D\u884C\u4E0D\u518D\u590D\u7528 112px \u5143\u4FE1\u606F\u5217\u4E0E faint 10px\uFF08485px \u5185\u5BB9\u622A\u5230 112px\u30012.85:1\uFF09\uFF0C\u6539\u72EC\u7ACB\u5E03\u5C40\u5360\u6EE1\u5269\u4F59\u5BBD + muted 11px\uFF085.74:1\uFF09+ \u60AC\u505C\u5168\u6587\u63D0\u793A\n\n## [0.9.8] - 2026-11-20\n\n### \u65B0\u589E\n- \u786E\u8BA4\uFF08confirm\uFF09\u5DE5\u4F5C\u6A21\u5F0F\u771F\u5B9E\u751F\u6548\uFF1AAgent \u5199\u8BF7\u6C42\u6302\u8D77\u4E3A\u300C\u5F85\u5BA1\u5199\u5165\u300D\uFF0C\u5728\u667A\u80FD\u4F53\u5DE5\u574A\u9010\u6761\u5DEE\u5F02\u9884\u89C8\u3001\u91C7\u7EB3\u6216\u9A73\u56DE\uFF1B\u76EE\u6807\u6587\u4EF6\u5728\u6302\u8D77\u540E\u88AB\u4FEE\u6539\u65F6\u91C7\u7EB3\u62A5\u7248\u672C\u51B2\u7A81\uFF0C\u907F\u514D\u8986\u76D6\u4EBA\u5DE5\u7F16\u8F91\u3002\u9ED8\u8BA4\u5DE5\u4F5C\u6A21\u5F0F\u5373 confirm\uFF0C\u6B64\u524D\u7248\u672C\u8BE5\u884C\u4E3A\u672A\u843D\u5730\uFF0C\u672C\u7248\u8D77\u5F3A\u5236\u6267\u884C\n- data.json \u6570\u636E\u5FEB\u7167\uFF1A\u5907\u4EFD\u5FEB\u7167\u5217\u8868\u4E0E\u4E00\u952E\u6062\u590D\uFF08\u6062\u590D\u524D\u4E8C\u6B21\u786E\u8BA4\u3001\u81EA\u52A8\u521B\u5EFA\u6062\u590D\u526F\u672C\u3001\u5931\u8D25\u663E\u8457\u544A\u8B66\uFF09\n- \u77E5\u8BC6\u5730\u5C42\u5256\u9762\u4E3B\u89C6\u56FE\uFF1A\u4EBA/AI/\u4EFB\u52A1/\u4E13\u6CE8\u6309\u6708\u5806\u53E0\u6210\u5730\u5C42\u6A2A\u622A\u9762\uFF0C\u70ED\u529B\u56FE\u964D\u4E3A\u9644\u5C5E\u89C6\u56FE\n- Agent \u9875\u7B7E\u5F85\u5BA1\u6570\u91CF\u5FBD\u7AE0\uFF08\u8349\u7A3F+\u53D8\u66F4+\u5F85\u5BA1\u5199\u5165\u4E4B\u548C\uFF0C\u4E3A 0 \u4E0D\u663E\u793A\uFF09\n- \u4E00\u952E\u914D\u7F6E\u81EA\u6108\uFF1A\u5E93\u5185\u65E7\u7248\u6865\u63A5\u811A\u672C\u81EA\u52A8\u5237\u65B0\u4E3A\u63D2\u4EF6\u5185\u5D4C\u7248\u672C\uFF0C\u534F\u8BAE\u5347\u7EA7\u540E\u65E0\u9700\u624B\u5DE5\u6E05\u7406\n\n### \u6539\u8FDB\n- Agent \u6743\u9650\u95E8\u7981\u7EDF\u4E00\uFF1A\u9ED1\u540D\u5355/\u767D\u540D\u5355/\u64CD\u4F5C\u6743\u9650\u6536\u655B\u5230 access.ts \u5355\u4E00\u89C4\u5219\u6E90\uFF0C\u8986\u76D6\u7B14\u8BB0/\u901F\u8BB0/\u59D4\u6258/\u5DE5\u4F5C\u65E5\u5FD7/\u4EFB\u52A1\u5FEB\u7167/\u65E5\u8BB0\u7B49\u5168\u90E8\u5199\u8DEF\u5F84\uFF1B\u4EBA\u7528 UI \u64CD\u4F5C\u4E0D\u53D7 Agent \u95E8\u7981\u5F71\u54CD\n- \u8BBE\u7F6E\u9762\u677F\u6309\u5206\u533A\u91CD\u7EC4\uFF1B\u5207\u6362\u5DE5\u4F5C\u6A21\u5F0F\u63D0\u793A\u5C06\u91CD\u7F6E\u6743\u9650\u5F00\u5173\uFF0C\u6743\u91CD\u8F93\u5165\u9632\u6296\uFF0C\u79FB\u9664\u65E0\u6548\u7684\u300C\u5141\u8BB8\u5220\u9664\u300D\u5F00\u5173\n- i18n \u8865\u9F50\uFF1A\u6A21\u6001\u6846\u3001\u547D\u4EE4\u540D\u3001\u542F\u52A8\u4E0E\u5931\u8D25\u63D0\u793A\u7B49\u5168\u90E8\u8D70\u7FFB\u8BD1\uFF1B\u65B0\u589E CI \u68C0\u67E5\u9632\u6B62\u672A\u7FFB\u8BD1\u4E2D\u6587\u5B57\u9762\u91CF\u518D\u8FDB UI\n- \u56FE\u8868\u53EF\u8BBF\u95EE\u6027\uFF1ASVG \u8F93\u51FA\u8865 role/aria-label\uFF0C\u591A\u5E8F\u5217\u8D8B\u52BF\u56FE\u52A0\u56FE\u4F8B\uFF0C\u70ED\u529B\u56FE\u683C\u5B50\u6539\u7528\u81EA\u5B9A\u4E49 tooltip\n- \u672C\u5730 API \u4F20\u8F93\u52A0\u56FA\uFF1A\u4EE4\u724C\u53EA\u8D70 Authorization \u5934\u5E76\u5E38\u91CF\u65F6\u95F4\u6BD4\u8F83\uFF0C\u8BF7\u6C42\u4F53\u8D85\u9650\u8FD4\u56DE 413\uFF0C\u7578\u5F62 URL \u8FD4\u56DE 400\uFF0C500 \u9519\u8BEF\u4FE1\u606F\u767D\u540D\u5355\u5316\uFF1B\u6865\u63A5\u811A\u672C\u52A0\u8BF7\u6C42\u8D85\u65F6\u3001\u54CD\u5E94\u4F53\u4E0E stdin \u7F13\u51B2\u4E0A\u9650\uFF0C\u7578\u5F62 JSON \u65AD\u5F00\u8FDE\u63A5\n- \u5B58\u50A8\u53EF\u9760\u6027\uFF1A\u52A0\u8F7D\u65F6\u635F\u574F\u5B57\u6BB5\u9632\u62A4\uFF08\u542B\u5F85\u5BA1\u5199\u5165\uFF09\u3001\u4FDD\u5B58\u5931\u8D25\u63D0\u793A\u8282\u6D41\u3001\u5907\u4EFD\u5199\u5165\u5931\u8D25\u4E0D\u518D\u9759\u9ED8\u5F53\u4F5C\u6210\u529F\n- \u756A\u8304\u949F\uFF1A\u591A\u5B9E\u4F8B\u63A5\u7BA1\u3001\u8BA1\u65F6\u6F02\u79FB\u6821\u6B63\u3001\u8DE8\u5929\u7ED3\u7B97\n- \u5173\u952E catch \u70B9\u6539\u7528 logError \u7EDF\u4E00\u8BB0\u5F55\uFF08\u63A7\u5236\u53F0+\u5E26\u4E0A\u9650\u7684\u8BCA\u65AD\u5217\u8868\uFF09\uFF0C\u4E0D\u518D\u9759\u9ED8\u541E\u9519\n- \u53D1\u5E03\u6821\u9A8C\u65B0\u589E README \u7248\u672C\u5FBD\u7AE0\u4E0E versions.json \u7248\u672C\u952E\u65AD\u8A00\n- \u54C1\u724C\u56FE\u6807\u66F4\u65B0\uFF0C\u901F\u8BB0\u89C6\u56FE\u72EC\u7ACB\u56FE\u6807\uFF1B\u6DF1\u8272\u4E3B\u9898\u5BFC\u822A\u4E0E\u6D45\u8272\u4E3B\u9898\u5FBD\u7AE0\u5BF9\u6BD4\u5EA6\u4FEE\u590D\uFF1B\u79FB\u52A8\u7AEF/\u89E6\u63A7\u53EF\u7528\u6027\u6539\u8FDB\n\n### \u4FEE\u590D\n- \u4E00\u952E\u914D\u7F6E\u56DE\u5F52\uFF1A\u9274\u6743\u5347\u7EA7\u540E\u5E93\u5185\u65E7\u6865\u63A5\u4E0E\u65B0\u670D\u52A1\u7AEF\u4E0D\u5339\u914D\u5BFC\u81F4\u5168\u90E8 401\uFF0C\u300C\u91CD\u65B0\u5199\u5165\u300D\u65F6\u81EA\u52A8\u5237\u65B0\u6865\u63A5\n- \u5730\u5C42\u4E13\u6CE8\u5C42\u6539\u6309\u6BCF\u65E5\u4E13\u6CE8\u5206\u949F\u805A\u5408\uFF0C\u65E9\u671F\u6708\u4EFD\u4E0D\u518D\u56E0\u4F1A\u8BDD\u8BB0\u5F55\u622A\u65AD\u800C\u865A\u5047\u5F52\u96F6\n- \u6D1E\u5BDF\u9875\u6B7B\u4EA4\u4E92\u3001aria \u8F6C\u4E49\u3001\u6D77\u62A5\u8DE8\u5E74\u6708\u4EFD\u5FAA\u73AF\u3001\u753B\u5E03\u4E3B\u9898\u8272\u8BFB\u53D6\u7B49\u89C6\u56FE\u95EE\u9898\n- \u901F\u8BB0\u5F39\u7A97\u652F\u6301 Ctrl+Enter \u63D0\u4EA4\u3001\u7A7A\u6587\u672C\u4FDD\u5B58\u63D0\u793A\uFF1B\u4EFB\u52A1\u5B8C\u6210\u6309\u94AE\u9632\u53CC\u51FB\uFF1B\u901F\u8BB0\u957F\u6587\u672C\u884C\u6570\u94B3\u5236\n\n## [0.9.7] - 2026-11-20\n\n### \u6539\u8FDB\uFF08\u4EE3\u7801\u7ED3\u6784\uFF09\n- \u770B\u677F\u4E3B\u89C6\u56FE\u6309\u9875\u7B7E\u62C6\u5206\uFF1A`views/dashboard/sections/` \u4E0B today / insights / agent \u4E09\u4E2A\u6E32\u67D3\u6A21\u5757\uFF0C\u4E3B\u89C6\u56FE\u4ECE ~1300 \u884C\u964D\u5230 523 \u884C\uFF0C\u4EC5\u4FDD\u7559\u751F\u547D\u5468\u671F\u4E0E\u5171\u4EAB\u8F85\u52A9\u65B9\u6CD5\n- \u62BD\u51FA\u7EAF SVG \u56FE\u8868\u51FD\u6570\u5230 `utils/charts.ts`\uFF0C\u770B\u677F\u4E0D\u518D\u5185\u8054\u751F\u6210\u56FE\u8868\u903B\u8F91\n- \u62BD\u51FA Agent \u8BBF\u95EE\u7B56\u7565\u7EAF\u89C4\u5219\u5230 `agent/access.ts`\uFF08\u9ED1\u540D\u5355/\u767D\u540D\u5355/\u64CD\u4F5C\u6743\u9650/\u5206\u7C7B\u63A8\u65AD\uFF09\uFF0C\u53EF\u5355\u6D4B\n- `main.ts` \u7684 16 \u4E2A\u547D\u4EE4\u6CE8\u518C\u62BD\u6210 `registerCommands()`\uFF0C`onload` \u66F4\u6E05\u6670\n- \u7EDF\u4E00\u751F\u6210\u6587\u4EF6\u7B56\u7565\uFF1A`changelog.ts` \u4E0E `bridge-source.ts` \u5747\u7531\u6784\u5EFA\u751F\u6210\u5E76\u52A0\u5165 `.gitignore`\n\n### \u4FEE\u590D\n- \u4FEE\u590D\u7248\u672C\u53F7\u5FBD\u7AE0\u5728\u591A\u6BB5\u7248\u672C\u53F7\u4E0B\u6BCF\u6B21\u6784\u5EFA\u91CD\u590D\u8FFD\u52A0\u5C3E\u53F7\u7684 bug\n- \u5DE6\u4FA7\u529F\u80FD\u680F\u56FE\u6807\u6539\u7528\u65B0\u7684 Sediment \u54C1\u724C\u56FE\u6807\n\n## [0.9.6.1] - 2026-11-20\n\n### \u4FEE\u590D\n- \u901F\u8BB0\u641C\u7D22\u6846\uFF1A\u4FEE\u590D\u8F93\u5165\u65F6\u7ED3\u679C\u88AB\u8FFD\u52A0\u5230\u5217\u8868\u672B\u5C3E\u3001\u8DF3\u5230\u77E5\u8BC6\u533A\u4E0B\u65B9\u7684 bug\uFF1B\u65B0\u589E\u300C\u5339\u914D N \u6761\u300D\u5B9E\u65F6\u8BA1\u6570\uFF0C\u641C\u7D22\u6548\u679C\u53EF\u89C1\n- \u5207\u6362\u9875\u7B7E\u65F6\u6EDA\u52A8\u4F4D\u7F6E\u5F52\u96F6\uFF0C\u907F\u514D\u5185\u5BB9\u88AB\u5438\u9876\u5BFC\u822A\u6321\u4F4F\n- \u6A2A\u5E45\u4E0D\u518D\u88AB\u5438\u9876\u5BFC\u822A\u906E\u76D6\n- \u65B0\u589E Sediment \u5C42\u7406\u54C1\u724C\u56FE\u6807\uFF0C\u63A5\u5165\u5BFC\u822A\u680F\u4E0E\u89C6\u56FE\u56FE\u6807\n\n## [0.9.6] - 2026-11-20\n\n### \u4FEE\u590D\n- Agent \u65F6\u95F4\u663E\u793A\u6539\u4E3A\u672C\u5730\u65F6\u533A\uFF1A\u5DE5\u5177\u8C03\u7528/\u53D8\u66F4\u5BA1\u67E5/\u6700\u8FD1\u8C03\u7528/\u8BCA\u65AD\u65E5\u5FD7\u7684\u65F6\u95F4\u4E0D\u518D\u663E\u793A\u6210 UTC\uFF08\u5982 05:30 \u5B9E\u4E3A\u672C\u5730 13:30\uFF09\uFF0C\u300C\u4ECA\u65E5\u300D\u7EDF\u8BA1\u4E5F\u6309\u672C\u5730\u65E5\u671F\u5224\u5B9A\n- \u9876\u90E8\u5BFC\u822A\u5438\u9876\uFF1A\u4E3B\u5BFC\u822A\u680F\u56FA\u5B9A\u5728\u9876\u90E8\uFF0C\u5B50\u9875\u7B7E\uFF08\u77E5\u8BC6\u5730\u5C42\uFF09\u4E0E\u300C\u4ECA\u65E5\u300D\u64CD\u4F5C\u680F\u9489\u5728\u5176\u4E0B\u65B9\uFF0C\u6EDA\u52A8\u65F6\u59CB\u7EC8\u53EF\u89C1\n- \u5468\u590D\u76D8\u300C\u672A\u5B8C\u6210\u4E8B\u9879\u300D\u53BB\u91CD\uFF1A\u5E26 #to-agent \u7684\u901F\u8BB0\u4E0D\u518D\u540C\u65F6\u51FA\u73B0\u5728\u300C\u901F\u8BB0\u300D\u548C\u300CAgent \u4EFB\u52A1\u300D\u4E24\u5904\n- \u4FEE\u590D\u300C\u8282\u5F8B\u77E9\u9635/\u6D3B\u8DC3\u65F6\u6BB5\u300D\u300C\u5E74\u8F6E/\u6307\u7EB9/\u6708\u76F8\u300D\u9875\u7B7E\u70B9\u51FB\u5931\u6548\uFF1A\u6539\u7528\u5185\u90E8\u5BB9\u5668\u63D2\u5165 SVG\uFF0C\u907F\u514D innerHTML += \u51B2\u6389\u6309\u94AE\u4E8B\u4EF6\n\n## [0.9.5] - 2026-11-20\n\n### \u6539\u8FDB\n- \u77E5\u8BC6\u5730\u5C42\u5206\u9875\u5316\uFF1A\u9876\u90E8\u80F6\u56CA\u6539\u4E3A\u771F\u6B63\u7684\u9875\u7B7E\uFF0C\u4E00\u6B21\u53EA\u663E\u793A\u4E00\u4E2A\u6A21\u5757\uFF08\u8109\u51B2\u6982\u89C8/\u70ED\u529B\u56FE/\u5199\u4F5C\u8D8B\u52BF/\u6295\u5165\u5206\u5E03/\u5E74\u5EA6\u753B\u50CF/\u672C\u5468\u590D\u76D8\uFF09\uFF0C\u4E0D\u518D\u662F\u957F\u9875\u9762\u8DF3\u8F6C\n\n### \u4FEE\u590D\n- \u951A\u70B9/\u5FEB\u6377\u8DF3\u8F6C\u6539\u56DE\u6D4F\u89C8\u5668\u539F\u751F scrollIntoView + CSS scroll-margin\uFF0C\u4FEE\u590D\u300C\u6709\u7684\u8DF3\u6709\u7684\u4E0D\u8DF3\u300D\uFF1B\u7528\u6237\u4E3B\u52A8\u6EDA\u52A8\u65F6\u53D6\u6D88\u6392\u961F\u4E2D\u7684\u6EDA\u52A8\u6062\u590D\uFF0C\u907F\u514D\u4E92\u76F8\u6253\u65AD\n\n## [0.9.4] - 2026-11-20\n\n### \u4FEE\u590D\n- \u300C\u67E5\u770B\u4ECA\u65E5\u4EFB\u52A1\u300D\u300C\u8BB0\u4E00\u6761\u901F\u8BB0\u300D\u6539\u7528\u5E26\u504F\u79FB\u7684\u5E73\u6ED1\u6EDA\u52A8\u5E76\u963B\u6B62 focus \u81EA\u52A8\u8DF3\u5C4F\uFF0C\u4E0D\u518D\u786C\u8DF3\n\n### \u4FEE\u590D\n- \u951A\u70B9\u8DF3\u8F6C\u6309\u5438\u9876\u5BFC\u822A\u9AD8\u5EA6\u7559\u504F\u79FB\uFF0C\u907F\u514D\u76EE\u6807\u6807\u9898\u88AB\u5BFC\u822A\u6761\u76D6\u4F4F\u9020\u6210\u7684\u89C6\u89C9\u8DF3\u52A8\n\n## [0.9.3] - 2026-11-20\n\n### \u4FEE\u590D\n- \u64CD\u4F5C\u540E\u6574\u9875\u91CD\u7ED8\u5BFC\u81F4\u7684\u6EDA\u52A8\u6296\u52A8\uFF1A\u91CD\u7ED8\u65F6\u4FDD\u5B58/\u5EF6\u8FDF\u6062\u590D\u6EDA\u52A8\u4F4D\u7F6E\uFF0C\u5E76\u5728\u540C\u4E00\u9875\u7B7E\u7684\u8F6F\u5237\u65B0\u4E2D\u5173\u95ED\u5361\u7247\u5165\u573A\u52A8\u753B\n\n### \u6539\u8FDB\n- \u65B0\u589E `npm run release:prepare -- X.Y.Z`\uFF1A\u81EA\u52A8\u5B9A\u7A3F CHANGELOG \u7248\u672C\u6807\u9898\u5E76\u66F4\u65B0 package.json \u7248\u672C\u6E90\uFF1BCI \u6253 tag \u65F6\u4E5F\u4F1A\u81EA\u52A8\u6267\u884C\n\n## [0.9.2] - 2026-11-20\n\n### \u4FEE\u590D\n- Agent \u53D8\u66F4\u5BA1\u67E5\u300C\u4FDD\u7559\u5F53\u524D\u5E76\u5173\u95ED\u300D\u73B0\u5728\u4F1A\u8BB0\u5F55\u5BA1\u67E5\u51B3\u5B9A\uFF08kept\uFF09\uFF0C\u8BE5\u53D8\u66F4\u4ECE\u5F85\u5BA1\u5217\u8868\u79FB\u9664\uFF1B\u300C\u91C7\u7528\u5907\u4EFD / \u6062\u590D\u300D\u8BB0\u5F55\u4E3A reverted\n- \u53D8\u66F4\u5BA1\u67E5\u53EA\u5217\u51FA POST \u5199\u64CD\u4F5C\uFF1BGET \u53EA\u8BFB\u8C03\u7528\uFF08\u5982 graph\uFF09\u4E0D\u518D\u51FA\u73B0\u5728\u5F85\u5BA1\u5217\u8868\n\n### \u65B0\u589E\n- MCP \u4E00\u952E\u5378\u8F7D\uFF1A\u8BBE\u7F6E\u9875\u6BCF\u4E2A\u5DF2\u914D\u7F6E\u5BA2\u6237\u7AEF\u52A0\u300C\u5378\u8F7D\u300D\u6309\u94AE\uFF0C\u5E76\u63D0\u4F9B\u300C\u6253\u5F00\u5378\u8F7D\u5411\u5BFC\u300D\uFF1B\u53EA\u79FB\u9664\u5BA2\u6237\u7AEF\u914D\u7F6E\u4E0E\u6865\u63A5\u811A\u672C\uFF0C\u5199\u524D\u5907\u4EFD `.bak`\uFF0C\u4E0D\u52A8\u7B14\u8BB0\u548C\u7EDF\u8BA1\u6570\u636E\n\n### \u6587\u6863\n- README \u8865\u5145\u300C\u5982\u4F55\u627E\u5230 Obsidian \u914D\u7F6E\u76EE\u5F55\u300D\u4E0E zip \u624B\u5DE5\u5B89\u88C5\u6B65\u9AA4\uFF0C\u793A\u4F8B\u8DEF\u5F84\u6539\u4E3A `<vault>` \u901A\u7528\u5199\u6CD5\uFF0C\u5E76\u8BF4\u660E BRAT \u5B89\u88C5\u65F6\u6865\u63A5\u811A\u672C\u7531\u4E00\u952E\u914D\u7F6E\u81EA\u52A8\u843D\u76D8\n\n### \u6539\u8FDB\n- \u65B0\u589E\u5B89\u88C5\u6574\u5305 `dist/sediment/`\uFF1A\u5305\u542B main.js\u3001manifest.json\u3001styles.css\u3001mcp-server/index.mjs \u4E0E\u5B89\u88C5\u8BF4\u660E\uFF1BRelease \u81EA\u52A8\u9644\u52A0 `sediment-vX.Y.Z.zip`\uFF0C\u4E0B\u8F7D\u89E3\u538B\u5373\u53EF\u590D\u5236\n\n### \u6539\u8FDB\n- \u7248\u672C\u53F7\u7EDF\u4E00\u5230 `package.json` \u5355\u4E00\u6E90\uFF1A`version-bump.mjs` \u5728\u6784\u5EFA\u65F6\u540C\u6B65 lockfile\u3001manifest\u3001versions\u3001MCP bridge \u548C README \u5FBD\u7AE0\uFF1B\u53D1\u7248\u53EA\u6539\u4E00\u5904\n\n## [0.9.1] - 2026-11-20\n\n### \u6539\u8FDB\n- Agent \u53D8\u66F4 Diff \u91CD\u505A\uFF1ALCS \u9010\u884C\u6807\u8BB0\u589E\u5220\u3001\u53CC\u680F\u6EDA\u52A8\u8054\u52A8\u3001\u53D8\u5316\u884C\u6570\u7EDF\u8BA1\uFF0C\u53EF\u5728\u5F39\u7A97\u5185\u300C\u91C7\u7528\u5907\u4EFD\uFF08\u64A4\u9500\uFF09\u300D\u6216\u300C\u4FDD\u7559\u5F53\u524D\u300D\n- AI \u6C89\u6DC0\u5BA1\u6838\uFF1A\u663E\u793A\u5F53\u524D\u5DE5\u4F5C\u6A21\u5F0F\uFF0C\u65B0\u589E\u300C\u67E5\u770B\u539F\u6587\u300D\u53EA\u8BFB\u9884\u89C8\uFF0C\u6309\u94AE\u542B\u4E49\u660E\u786E\n- \u5355\u6D4B\u589E\u81F3 41 \u4F8B\uFF08\u9010\u884C Diff\u3001\u5E42\u7B49\u952E\u3001\u5BA1\u8BA1\u8131\u654F\u3001400 \u5929\u6279\u91CF\u6570\u636E\u89C4\u8303\u5316\uFF09\n- \u7EAF\u51FD\u6570\u6027\u80FD\u57FA\u51C6 `npm run test:bench`\uFF1A1k/10k/100k \u5929\u8D21\u732E\u8BA1\u7B97\u7684\u8017\u65F6\u4E0E\u5806\u5185\u5B58\u91CF\u5316\n- Agent \u5B89\u5168\u8F85\u52A9\uFF1A\u5E42\u7B49\u952E `idempotencyKey`\u3001\u5BA1\u8BA1\u8DEF\u5F84\u8131\u654F `redactAuditPath`\u3001\u654F\u611F\u4E32\u66FF\u6362 `redactSecrets`\uFF1B\u5BA1\u8BA1\u65E5\u5FD7\u843D\u76D8\u524D\u8131\u654F\u67E5\u8BE2\u4E32\n- \u77E5\u8BC6\u9875\u6458\u8981\u4F18\u5148 + \u8BE6\u7EC6\u56FE\u8868\u6298\u53E0\u5F00\u5173\uFF1B\u4EBA\u673A\u53CC\u8272\u70ED\u529B\u56FE\u79FB\u5165\u77E5\u8BC6\u9875\n- \u5468\u590D\u76D8\u91CD\u6392\u4E3A\u300C\u7EBF\u7D22\u2014\u6210\u679C\u2014\u884C\u52A8\u2014\u5F52\u6863\u2014\u8BE6\u7EC6\u6570\u636E\u300D\n- \u901F\u8BB0\u4FA7\u680F\u300C\u5168\u90E8 + \u66F4\u591A\u300D\u6B21\u7EA7\u5165\u53E3\uFF0C\u56DE\u987E/\u6F2B\u6B65/\u6807\u7B7E/\u6C89\u6DC0\u6536\u8FDB\u66F4\u591A\u83DC\u5355\n- \u7EDF\u4E00\u641C\u7D22\u5165\u53E3\uFF1A`search_notes` \u540C\u65F6\u68C0\u7D22\u7B14\u8BB0\u3001\u901F\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u548C\u8349\u7A3F\uFF0C\u5E76\u6807\u6CE8\u6765\u6E90\u7C7B\u578B\n- \u9996\u6B21\u4F7F\u7528\u8F7B\u91CF\u4E0A\u4E0B\u6587\u63D0\u793A\uFF0C\u53EF\u5173\u95ED\n- Agent API \u7248\u672C\u58F0\u660E\uFF1A`AGENT_API_VERSION = 1`\uFF0C`/health` \u8FD4\u56DE `agentApiVersion`\uFF0CREADME \u5199\u660E\u517C\u5BB9\u7B56\u7565\n- \u8BCA\u65AD\u65E5\u5FD7\uFF1A\u8BB0\u5F55\u8FC1\u79FB\u3001\u5B89\u5168\u62D2\u7EDD\u3001\u6162\u67E5\u8BE2\u4E0E\u5B58\u50A8\u4E8B\u4EF6\uFF0C\u547D\u4EE4\u300C\u67E5\u770B\u8BCA\u65AD\u65E5\u5FD7\u300D\u53EF\u67E5\u770B\n- \u7EC4\u4EF6\u547D\u540D\u7EDF\u4E00\uFF1A\u6240\u6709 `kp-*` \u524D\u7F00\u6539\u4E3A `sd-*`\uFF0C\u6784\u5EFA\u4E0E 41 \u4F8B\u5355\u6D4B\u901A\u8FC7\n\n## [0.9.0] - 2026-11-20\n\n### \u65B0\u589E\n- \u4ECA\u65E5\u9875\u589E\u52A0\u901F\u8BB0\u3001\u4ECA\u65E5\u4EFB\u52A1\u548C\u5F00\u59CB\u4E13\u6CE8\u5FEB\u6377\u64CD\u4F5C\uFF1B\u7A84\u5C4F\u6539\u4E3A\u7EB5\u5411\u5E03\u5C40\u3002\n- \u8BBE\u7F6E\u65B0\u589E Agent \u5DE5\u4F5C\u6A21\u5F0F\uFF1A\u53EA\u8BFB\u3001\u8349\u7A3F\u3001\u786E\u8BA4\u540E\u5199\u5165\u3001\u81EA\u52A8\u6267\u884C\u3002\n- \u901F\u8BB0\u5361\u7247\u663E\u793A\u672A\u5904\u7406\u3001\u5DF2\u59D4\u6D3E Agent\u3001\u5DF2\u6C89\u6DC0\u6216\u5DF2\u5F52\u6863\u72B6\u6001\u3002\n- \u5FEB\u901F\u901F\u8BB0\u652F\u6301\u8349\u7A3F\u6062\u590D\u3001\u4FDD\u5B58\u4E2D\u3001\u4FDD\u5B58\u6210\u529F\u548C\u4FDD\u5B58\u5931\u8D25\u53CD\u9988\u3002\n\n### \u6539\u8FDB\n- MCP \u5DE5\u5177\u7531\u5206\u6563\u7684\u7EC6\u7C92\u5EA6\u80FD\u529B\u6536\u655B\u4E3A\u4EFB\u52A1\u578B\u5165\u53E3\uFF1B\u65B0\u589E\u53EA\u8BFB\u805A\u5408 `get_workspace_state`\uFF0C\u65E7\u5DE5\u5177\u540D\u5DF2\u5220\u9664\uFF0C\u4E0D\u518D\u4FDD\u7559\u517C\u5BB9\u5165\u53E3\u3002\n- Agent \u9875\u4F18\u5148\u5C55\u793A\u8349\u7A3F\u3001\u4EFB\u52A1\u3001\u53D8\u66F4\u5BA1\u67E5\u548C\u5DE5\u4F5C\u65E5\u5FD7\uFF0C\u8FDE\u63A5\u8BCA\u65AD\u4E0E\u7EDF\u8BA1\u79FB\u81F3\u6B21\u7EA7\u4F4D\u7F6E\u3002\n- \u5F85\u529E\u5361\u7247\u53EF\u76F4\u63A5\u5B8C\u6210\u672C\u5730\u4EFB\u52A1\uFF0C\u4E5F\u53EF\u8BA4\u9886\u6216\u5B8C\u6210 Agent \u4EFB\u52A1\u3002\n- \u77E5\u8BC6\u6982\u89C8\u6295\u5165\u65F6\u95F4\u7531\u771F\u5B9E\u6D3B\u8DC3\u5206\u949F\u4E0E\u4E13\u6CE8\u5206\u949F\u8BA1\u7B97\uFF0C\u4E0D\u518D\u56FA\u5B9A\u663E\u793A\u5360\u4F4D\u6570\u636E\u3002\n- \u770B\u677F\u9875\u7B7E\u3001\u901F\u8BB0\u9875\u7B7E\u8865\u5145\u53EF\u8BBF\u95EE\u6027\u72B6\u6001\uFF1B\u7A84\u5C4F\u9875\u7B7E\u53EF\u6A2A\u5411\u6EDA\u52A8\u3002\n- \u77E5\u8BC6\u65E5\u5FD7\u4E0E\u6C89\u6DC0\u5199\u5165\u7EDF\u4E00\u53D7 Agent \u64CD\u4F5C\u6743\u9650\u548C\u76EE\u5F55\u9650\u5236\u7EA6\u675F\u3002\n- README \u66F4\u65B0 0.9.0\u300112 \u4E2A\u516C\u5F00 MCP \u5DE5\u5177\u5165\u53E3\u3001\u624B\u52A8\u5B89\u88C5\u6587\u4EF6\u548C\u6D4B\u8BD5\u547D\u4EE4\u3002\n\n### \u4FEE\u590D\n- \u8349\u7A3F\u5408\u5E76\u3001\u9A73\u56DE\u548C\u5FEB\u7167\u6062\u590D\u589E\u52A0\u786E\u8BA4\u53CA\u660E\u786E\u53CD\u9988\u3002\n- \u786E\u4FDD\u6570\u636E\u6587\u6863\u3001\u8BBE\u7F6E\u8BF4\u660E\u548C\u5B9E\u9645\u754C\u9762\u80FD\u529B\u4E00\u81F4\u3002\n\n## [0.8.8] - 2026-11-20\n\n### \u65B0\u589E\n- \u53D1\u5E03\u6D41\u6C34\u7EBF\u65B0\u589E\u5B8C\u6574\u56DE\u5F52\u6D4B\u8BD5\u3001\u7248\u672C\u4E00\u81F4\u6027\u6821\u9A8C\u548C\u8131\u654F\u7F3A\u9677\u53CD\u9988\u6A21\u677F\u3002\n- \u8BBE\u7F6E\u65B0\u589E\u7CBE\u7B80\u3001\u6807\u51C6\u3001\u5B8C\u6574\u5E03\u5C40\u5BC6\u5EA6\uFF0C\u4EE5\u53CA\u51CF\u5C11\u52A8\u6001\u6548\u679C\u9009\u9879\u3002\n- \u68C0\u7D22\u7ED3\u679C\u589E\u52A0\u7CBE\u786E\u5339\u914D\u4E0E\u672C\u5730 TF-IDF \u8BED\u4E49\u5339\u914D\u8BF4\u660E\u3002\n\n### \u6539\u8FDB\n- \u672A\u77E5\u6570\u636E\u7248\u672C\u52A0\u8F7D\u65F6\u6682\u505C\u5199\u5165\u5E76\u4FDD\u7559\u6062\u590D\u526F\u672C\uFF1B\u521D\u59CB\u5316\u3001\u8D1F\u503C\u4E0E\u5F02\u5E38\u5B57\u6BB5\u589E\u52A0\u89C4\u8303\u5316\u3002\n- Agent HTTP \u5199\u5165\u6536\u7D27\u6A21\u5F0F\u6821\u9A8C\uFF0C\u8865\u5145\u8DEF\u5F84\u7A7F\u8D8A\u3001\u7CFB\u7EDF\u76EE\u5F55\u3001\u975E\u6CD5 JSON \u548C\u5FC5\u586B\u53C2\u6570\u4FDD\u62A4\u3002\n- \u6587\u4EF6\u4FEE\u6539\u4E8B\u4EF6\u589E\u52A0\u53BB\u6296\uFF0C\u5378\u8F7D\u65F6\u6E05\u7406\u5B9A\u65F6\u5668\uFF0C\u8BED\u4E49\u7D22\u5F15\u5408\u5E76\u5E76\u53D1\u91CD\u5EFA\u3002\n- \u901F\u8BB0\u3001\u5DE5\u4F5C\u65E5\u5FD7\u3001\u5FEB\u7167\u4E0E\u5DE5\u5177\u8C03\u7528\u7B49\u6301\u4E45\u6570\u636E\u589E\u52A0\u4FDD\u7559\u4E0A\u9650\u3002\n- \u4FEE\u6B63 TypeScript \u914D\u7F6E\u4E2D\u7684\u5DF2\u79FB\u9664 `baseUrl` \u548C `node10` \u6A21\u5757\u89E3\u6790\u9009\u9879\u3002\n\n### \u4FEE\u590D\n- \u5B8C\u5584\u5347\u7EA7\u3001\u5378\u8F7D\u3001\u6062\u590D\u548C\u672C\u5730 Agent \u6743\u9650\u8BF4\u660E\u3002\n- \u53D1\u5E03\u6821\u9A8C\u8986\u76D6 package.json\u3001manifest\u3001MCP bridge\u3001CHANGELOG \u4E0E\u53D1\u5E03\u4EA7\u7269\u4E00\u81F4\u6027\u3002\n\n## [0.8.7] - 2026-11-20\n\n### \u4FEE\u590D\n- \u4E00\u952E\u914D\u7F6E Agent \u4E0D\u518D\u5199\u51FA\u4E0D\u5B58\u5728\u7684\u6865\u63A5\u8DEF\u5F84\uFF1A\u5E93\u5185\u7F3A `mcp-server/index.mjs` \u65F6\u7528\u6784\u5EFA\u65F6\u5D4C\u5165\u7684\u6E90\u7801\u81EA\u52A8\u843D\u76D8\uFF08Obsidian \u53EA\u5B89\u88C5\u4E09\u4EF6\u5957\uFF0C\u6B64\u524D\u65B0\u88C5\u7528\u6237\u5FC5\u8E29 MCP \u8FDB\u7A0B\u9000\u51FA\u7801 1\uFF09\n- MCP \u6865\u63A5 `serverInfo` \u7248\u672C\u968F\u63D2\u4EF6\u7248\u672C\u540C\u6B65\uFF08version-bump \u8054\u52A8\uFF09\uFF0C\u4E0D\u518D\u786C\u7F16\u7801\u65E7\u7248\u672C\n\n### \u6539\u8FDB\n- \u53D1\u5E03\u5305\u65B0\u589E `mcp-server/index.mjs`\uFF0C\u624B\u52A8\u5B89\u88C5\u53EF\u76F4\u63A5\u53D6\u7528\u6865\u63A5\u811A\u672C\n- \u5355\u6D4B\u65B0\u589E 2 \u4F8B\uFF1A\u6865\u63A5\u7248\u672C\u4E00\u81F4\u6027\u3001\u7F3A\u5931\u81EA\u52A8\u843D\u76D8\uFF0Binitialize \u63E1\u624B\uFF08\u5171 29 \u4F8B\uFF09\n\n## [0.8.6] - 2026-11-20\n\n### \u6539\u8FDB\n- \u77E5\u8BC6\u5730\u5C42\u7CBE\u7B80\uFF1A13 \u5F20\u5361\u7247\u5408\u5E76\u4E3A 7 \u5F20\uFF0C\u6D88\u9664\u540C\u4E00\u6570\u636E\u7684\u91CD\u590D\u53EF\u89C6\u5316\n  - \u5E74\u8F6E / \u77E5\u8BC6\u6307\u7EB9 / \u6708\u76F8\u65E5\u5386\u5408\u5E76\u4E3A\u300C\u5E74\u5EA6\u753B\u50CF\u300D\u5206\u6BB5\u5207\u6362\u5361\uFF08\u9ED8\u8BA4\u5E74\u8F6E\uFF09\n  - \u79FB\u9664\u88C5\u9970\u6027\u5730\u5E73\u7EBF\u5361\uFF08\u4FE1\u606F\u5DF2\u88AB\u70ED\u529B\u56FE\u4E0E\u8D8B\u52BF\u8986\u76D6\uFF09\n  - \u5199\u4F5C\u6765\u6E90\u5E76\u5165\u300C\u5199\u4F5C\u4E0E\u65F6\u95F4\u8D8B\u52BF\u300D\u7B2C 4 \u4E2A tab\uFF1B\u6D3B\u8DC3\u65F6\u6BB5\u5E76\u5165\u8282\u5F8B\u77E9\u9635\u5361\u5207\u6362\n  - \u6708\u62A5\u6D77\u62A5\u4ECE\u5E38\u9A7B\u5361\u7247\u6539\u4E3A\u9875\u811A\u300C\u6708\u62A5\u300D\u6309\u94AE\u5F39\u7A97\uFF0C\u5BFC\u51FA PNG \u4FDD\u7559\n\n## [0.8.5] - 2026-11-19\n\n### \u4FEE\u590D\n- \u7EDF\u8BA1\u53E3\u5F84\uFF1AAgent \u7ECF API \u5199\u5165\u7684\u5185\u5BB9\u4E0D\u518D\u91CD\u590D\u8BA1\u5165\u4EBA\u7C7B\u5199\u4F5C\u6307\u6807\uFF08\u6765\u6E90\u6807\u8BB0 + \u6291\u5236\u7A97\u53E3\uFF09\uFF0C\u53EA\u8BA1 `aiWordsAdded`\n- \u7B14\u8BB0\u5F52\u5C5E\u65E5\u671F\u4F18\u5148\u8BFB frontmatter \u7684 `created` / `date`\uFF0C\u5BFC\u5165\u7684\u65E7\u7B14\u8BB0\u80FD\u5F52\u5230\u6B63\u786E\u7684\u65E5\u5B50\n- \u8D21\u732E\u5206\u6309\u53EF\u914D\u6743\u91CD\u8BA1\u7B97\u5E76\u652F\u6301\u5355\u65E5\u5C01\u9876\uFF0C\u63D0\u4F9B\u5168\u91CF\u91CD\u7B97\u4E0E\u5168\u5E93\u5386\u53F2\u91CD\u5EFA\u547D\u4EE4\n\n### \u65B0\u589E\n- \u901F\u8BB0\u652F\u6301\u7F16\u8F91 / \u5220\u9664 / \u5F52\u6863\uFF0C\u5E76\u4E0E\u65E5\u8BB0 Callout \u53CC\u5199\u540C\u6B65\n- \u7B14\u8BB0\u5065\u5EB7\u5EA6\u68C0\u67E5\uFF08\u5B64\u513F / \u65AD\u94FE / \u4E45\u672A\u66F4\u65B0\uFF09\uFF0C\u53EF\u4E00\u952E\u8F6C\u4E3A `#to-agent` \u4EFB\u52A1\n- \u6570\u636E\u5BFC\u51FA CSV / JSON\uFF0C\u9ED8\u8BA4\u8131\u654F\uFF08\u4E0D\u542B\u901F\u8BB0\u6B63\u6587\u3001\u6587\u4EF6\u8DEF\u5F84\u4E0E\u4EFB\u4F55\u4EE4\u724C\uFF09\uFF0C\u9700\u663E\u5F0F\u52FE\u9009\u624D\u5305\u542B\n- \u756A\u8304\u949F\u72B6\u6001\u6301\u4E45\u5316\u4E0E\u4F1A\u8BDD\u65E5\u5FD7\n- \u56FE\u8868\u53C2\u7167\u7EBF\uFF08\u5747\u503C / \u76EE\u6807\uFF09\u3001\u540C\u9875\u5237\u65B0\u4FDD\u7559\u6EDA\u52A8\u4F4D\u7F6E\u3001\u6BCF\u9875\u4E3B\u8272\u4E0E\u5361\u7247\u6750\u8D28\u3001\u70ED\u529B\u56FE\u65B9\u5411\u952E\u5BFC\u822A\n- \u754C\u9762\u8BED\u8A00\u5207\u6362\uFF08\u8DDF\u968F\u7CFB\u7EDF / \u4E2D\u6587 / English\uFF09\uFF0C\u8986\u76D6\u547D\u4EE4\u3001\u8BBE\u7F6E\u3001\u901F\u8BB0\u3001\u770B\u677F\u4E0E\u5F39\u7A97\n- \u7EAF\u51FD\u6570\u5355\u5143\u6D4B\u8BD5\u6846\u67B6\uFF08Node \u5185\u7F6E `node:test` + fake obsidian\uFF0C\u65E0\u65B0\u589E\u4F9D\u8D56\uFF09\uFF1A`npm run test:unit`\uFF0C`npm test` \u4E32\u8054\u5355\u6D4B\u4E0E MCP \u5192\u70DF\n\n## [0.8.4] - 2026-11-19\n\n### \u6539\u8FDB\n- \u6570\u636E\u4E0D\u8DB3 14 \u5929\u65F6\u6982\u89C8\u4E0E\u8D8B\u52BF\u56FE\u9ED8\u8BA4\u805A\u7126\u6700\u8FD1 14 \u5929\uFF1B\u6298\u7EBF\u52A0\u9762\u79EF\u6E10\u53D8\u3001\u975E\u96F6\u6563\u70B9\u4E0E\u5CF0\u503C\u6C14\u6CE1\n- \u5E74\u8F6E\u8865\u5168\u4E09\u5C42\u73AF\u5F62\u5E95\u8F68\u300112 \u6708\u523B\u5EA6\u4E0E\u5E74\u4EFD\u6C34\u5370\uFF0C\u5C04\u7EBF\u8BBE\u6700\u5C0F\u957F\u5EA6\n- \u5730\u5E73\u7EBF\u589E\u52A0\u8FDC\u666F\u5C71\u810A\u4E0E\u6C34\u6CE2\u5149\u5F71\n- \u4E09\u5F20\u6298\u7EBF\u56FE\u5408\u5E76\u4E3A\u300C\u5199\u4F5C\u4E0E\u65F6\u95F4\u8D8B\u52BF\u300D\u5206\u6BB5\u63A7\u4EF6\uFF0C\u77E5\u8BC6\u5730\u5C42\u52A0\u5438\u9876\u951A\u70B9\u5BFC\u822A\n- \u6295\u5165\u53BB\u5411\u6539\u4E3A\u6392\u540D\u8FDB\u5EA6\u6761\uFF08\u663E\u793A\u5B8C\u6574\u8DEF\u5F84\u3001\u5360\u6BD4\u4E0E\u5C55\u5F00\uFF09\n- \u8282\u5F8B\u77E9\u9635\u9ED8\u8BA4\u4EC5\u663E\u793A\u6D3B\u8DC3\u65E5\u671F\uFF0C\u7A7A\u884C\u538B\u7F29\u4E3A 4px\n- \u4ECA\u5929\u5361\u7247\u52A0\u76EE\u6807\u8FBE\u6210\u7387\u5706\u73AF\uFF0CAgent \u52A8\u6001\u884C\u5C3E\u663E\u793A\u76EE\u6807\u6587\u4EF6\u540D\uFF0C\u53D8\u66F4\u5BA1\u67E5\u52A0\u64CD\u4F5C\u7C7B\u578B\u5FBD\u7AE0\n\n### \u65B0\u589E\n- Agent \u6743\u9650\uFF1A\u7CFB\u7EDF\u76EE\u5F55\uFF08Obsidian \u914D\u7F6E\u76EE\u5F55\u3001`.git/`\uFF09\u786C\u7F16\u7801\u62E6\u622A\uFF1B\u53EF\u9009\u767D\u540D\u5355\u6A21\u5F0F\u3001\u6309\u64CD\u4F5C\uFF08\u8BFB/\u5EFA/Patch/\u8986\u76D6/\u5220\u9664\uFF09\u5F00\u5173\uFF1B\u4FEE\u6539\u524D\u5FEB\u7167\u5F00\u5173\n- `patch_note` \u65B0\u589E `operation`\uFF08append/prepend/replace/update_frontmatter\uFF09\u3001`dryRun` Diff \u9884\u89C8\u3001`expectedMtime` \u4E50\u89C2\u9501\u3001`diffSummary`\u3001`createdHeading`\n- `replace_block` \u591A\u5904\u5339\u914D\u8FD4\u56DE `AMBIGUOUS_MATCH`\uFF1B\u6807\u9898\u4E0D\u5B58\u5728\u65F6\u81EA\u52A8\u521B\u5EFA\n- \u65B0\u589E MCP \u5DE5\u5177 `list_agent_changes` / `revert_agent_change` \u4E0E\u5BF9\u5E94 HTTP \u63A5\u53E3\uFF0CAgent \u53EF\u81EA\u67E5\u53D8\u66F4\u5E76\u56DE\u6EDA\n\n## [0.8.3] - 2026-11-19\n\n### \u65B0\u589E\n- data.json \u81EA\u52A8\u5907\u4EFD\u5230\u5E93\u5185\u666E\u901A\u6587\u4EF6\u5939\uFF08\u9ED8\u8BA4 `sediment-backup/`\uFF09\uFF0C\u6309\u4EFD\u6570\u4FDD\u7559\uFF1B\u65B0\u589E\u300C\u5907\u4EFD\u7EDF\u8BA1\u6570\u636E\u5230\u5E93\u5185\u300D\u547D\u4EE4\n- Style Settings \u9002\u914D\uFF1A\u53EF\u53EF\u89C6\u5316\u8C03\u8282\u5361\u7247\u5706\u89D2\u3001\u5185\u8FB9\u8DDD\u3001\u6B63\u6587\u5B57\u53F7\u3001\u70ED\u529B\u56FE\u683C\u5B50\u5C3A\u5BF8\n- \u4EE3\u7801\u5757\u5D4C\u5165\uFF1A```sediment-heatmap``` \u4E0E ```sediment-today``` \u53EF\u5199\u8FDB Home.md\n- \u70ED\u529B\u56FE\u5BCC Tooltip\uFF08\u5F53\u5929\u7B14\u8BB0\u6807\u9898\u4E0E\u901F\u8BB0\u6458\u8981\uFF09\u3001\u6700\u957F\u8FDE\u7EED\u5929\u6570\u5FBD\u7AE0\n- \u901F\u8BB0\u5361\u7247 hover \u64CD\u4F5C\u680F\uFF08\u590D\u5236 / \u5206\u4EAB\u56FE / \u8F6C Agent\uFF09\u3001\u53CC\u51FB\u5165\u53E3\u9884\u7559\n- \u901F\u8BB0\u5206\u4EAB\u5361\u4E0E\u300C\u4ECA\u65E5\u6218\u62A5\u300DPNG \u5BFC\u51FA\uFF08\u6781\u7B80 / \u7968\u636E / \u6C34\u58A8\u4E09\u6A21\u677F\uFF09\n- Agent \u53D8\u66F4\u5BA1\u67E5\uFF1A\u6700\u8FD1\u53D8\u66F4\u5217\u8868\u3001\u5907\u4EFD Diff \u5E76\u6392\u5BF9\u6BD4\u3001\u4E00\u952E\u6062\u590D\n\n### \u4FEE\u590D\n- \u5F85\u529E\u6807\u9898\u8FC7\u957F\u65F6\u4E0D\u518D\u6491\u7834\u5361\u7247\uFF0C\u6539\u4E3A\u7701\u7565\u53F7\u622A\u65AD\n- \u4ECA\u65E5\u9875 bento \u5361\u7247\u7B49\u9AD8\u5BF9\u9F50\uFF1BAgent \u52A8\u6001\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\u6539\u4E3A\u5355\u5217\u4FE1\u606F\u6D41\uFF0C\u4E0D\u518D\u6324\u6210\u591A\u5217\u7A84\u6761\n- \u901F\u8BB0\u4FA7\u680F\u6C89\u6DC0\u5217\u8868\u6807\u9898\u5DE6\u5BF9\u9F50\u5E76\u53BB\u6389\u9ED8\u8BA4\u6309\u94AE\u767D\u5E95\u65B9\u5757\uFF0C\u5143\u4FE1\u606F\u66F4\u7D27\u51D1\n\n## [0.8.2] - 2026-11-19\n\n### \u6539\u8FDB\n- \u7ED3\u6784\u6027\u7F8E\u5316\uFF1A\u4ECA\u65E5\u8109\u51B2\u6539\u4E3A bento \u7F51\u683C\uFF08\u4ECA\u65E5/\u901F\u8BB0/\u5F85\u529E/Agent \u52A8\u6001\u9519\u843D\u6392\u5E03\uFF09\uFF0C\u6A2A\u5E45\u52A0\u5929\u7A7A\u6E10\u53D8\u3001\u4E91\u96FE\u3001\u5149\u6655\u4E0E\u9897\u7C92\u8D28\u611F\uFF0C\u4FA7\u680F\u6807\u7B7E\u4E0E\u8F93\u5165\u533A\u7EDF\u4E00\u4E3A\u80F6\u56CA\u5206\u6BB5\u63A7\u4EF6\u4E0E\u5185\u5D4C\u9762\u677F\uFF0C\u4E3B\u8981\u5361\u7247\u91C7\u7528\u53CC\u5C42\u5185\u5D4C\u8D28\u611F\n- \u770B\u677F\u89C6\u89C9\u5347\u7EA7\uFF1A\u7B49\u5BBD\u6570\u5B57\u3001\u66F4\u6E05\u6670\u7684\u6807\u9898\u5C42\u7EA7\u3001\u5217\u8868\u4E24\u680F\u5BF9\u9F50\u4E0E\u60AC\u505C\u53CD\u9988\u3001\u7A7A\u72B6\u6001\u91CD\u505A\u3001\u5361\u7247\u9519\u843D\u5165\u573A\u52A8\u753B\n- `#to-agent` \u901F\u8BB0\u8BB0\u4F4F\u539F\u5F85\u529E\u7684 `sourcePath` / `sourceLine`\uFF0C\u901F\u8BB0\u5361\u7247\u548C\u5F85\u529E\u6A21\u5757\u53EF\u4E00\u952E\u8DF3\u56DE\u539F\u590D\u9009\u6846\u5E76\u5B9A\u4F4D\u884C\u53F7\n- `add_memo` \u652F\u6301\u4F20\u5165\u6765\u6E90\u8DEF\u5F84\u4E0E\u884C\u53F7\n\n## [0.8.1] - 2026-11-19\n\n### \u65B0\u589E\n- \u5F85\u529E\u6A21\u5757\uFF1A\u626B\u63CF vault \u539F\u751F `- [ ]` \u5F85\u529E\uFF0C\u5206\u4ECA\u65E5 / \u9057\u7559 / Agent \u4E09\u7C7B\u5C55\u793A\n- MCP \u5DE5\u5177 `list_tasks` / `complete_task` / `delegate_task` / `snapshot_tasks`\uFF0831 \u4E2A\u5DE5\u5177\uFF09\n- \u547D\u4EE4\u300C\u8BB0\u5F55\u4ECA\u65E5\u9057\u7559\u5F85\u529E\u5230\u65E5\u8BB0\u300D\uFF0C\u6309\u9700\u5199\u5165\uFF0C\u4E0D\u9ED8\u8BA4\u6539\u7B14\u8BB0\n\n### \u6539\u8FDB\n- \u6C89\u6DC0\u5217\u8868\u89C6\u89C9\uFF1A\u53BB\u6389\u6807\u9898\u65E5\u671F\u524D\u7F00\u3001\u5206\u7C7B\u5FBD\u7AE0\u4E0E\u8BA1\u6570\u3001\u76EE\u5F55/\u6807\u7B7E\u5143\u4FE1\u606F\u3001\u60AC\u505C\u9AD8\u4EAE\n\n## [0.8.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u672C\u5730\u8BED\u4E49\u641C\u7D22 `semantic_search`\uFF1ATF-IDF \u5411\u91CF + \u4E2D\u6587\u53CC\u5B57\u5207\u5206 + \u8F7B\u91CF\u540C\u4E49\u8BCD\u6269\u5C55\uFF0C\u6309\u610F\u4E49\u68C0\u7D22\u7B14\u8BB0\uFF0C\u4E0D\u8054\u7F51\u3001\u4E0D\u4E0B\u8F7D\u6A21\u578B\n- \u7D22\u5F15\u5E38\u9A7B\u5185\u5B58\uFF0Cvault \u53D8\u5316\u65F6\u81EA\u52A8\u5931\u6548\u91CD\u5EFA\uFF0C\u5E76\u9075\u5B88\u6587\u4EF6\u5939/\u6807\u7B7E\u9ED1\u540D\u5355\n- AGENTS.md \u5DE5\u4F5C\u6D41\u8865\u5145\u8BED\u4E49\u63A2\u7D22\u6B65\u9AA4\n\n## [0.7.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u8BBE\u7F6E\u9875\u300C\u4E00\u952E\u914D\u7F6E\u667A\u80FD\u4F53\u5BA2\u6237\u7AEF\u300D\uFF1A\u81EA\u52A8\u63A2\u6D4B OpenCode / Qoder / Claude Desktop / Cursor / Cline / Gemini CLI / Windsurf \u7B49\u914D\u7F6E\u6587\u4EF6\n- \u9009\u62E9\u5BA2\u6237\u7AEF\u540E\u4E00\u952E\u5199\u5165 MCP \u914D\u7F6E\uFF08\u81EA\u52A8\u5907\u4EFD\u539F\u6587\u4EF6\u3001\u4FDD\u7559\u5DF2\u6709\u914D\u7F6E\u3001\u590D\u7528\u5DF2\u5B58\u5728\u7684\u6865\u63A5\u8DEF\u5F84\uFF09\n- \u300C\u590D\u5236\u914D\u7F6E JSON\u300D\u6309\u94AE\uFF0C\u4FBF\u4E8E\u624B\u52A8\u7C98\u8D34\n\n## [0.6.0] - 2026-11-19\n\n### \u65B0\u589E\n- P2 UI\uFF1A\u4E09\u6BB5\u5F0F\u4E3B\u770B\u677F\uFF08\u4ECA\u65E5\u8109\u51B2 / \u77E5\u8BC6\u5730\u5C42 / \u667A\u80FD\u4F53\u5DE5\u574A\uFF09\uFF0C\u77E5\u8BC6\u590D\u76D8\u79FB\u5165\u77E5\u8BC6\u5730\u5C42\n- \u667A\u80FD\u4F53\u5DE5\u574A\uFF1A\u8FDE\u63A5\u4E0E\u8C03\u7528\u72B6\u6001\u3001AI \u8349\u7A3F\u5BA1\u6838\u6D41\uFF08\u91C7\u7EB3 / \u5408\u5E76\u5230\u5173\u8054\u7B14\u8BB0 / \u9A73\u56DE\u5220\u9664\uFF09\u3001\u5DE5\u4F5C\u65E5\u5FD7\u5217\u8868\n- \u4EBA\u673A\u53CC\u8272\u70ED\u529B\u56FE\uFF1A\u6309 `aiWordsAdded` \u5360\u6BD4\u7528\u6E10\u53D8\u533A\u5206\u4EBA\u7C7B\u7F16\u8F91\u4E0E AI \u6C89\u6DC0\n- \u4ECA\u65E5\u8109\u51B2\u9875\u65B0\u589E\u5FEB\u901F\u901F\u8BB0\u6846\u4E0E\u300C\u4ECA\u65E5 Agent \u52A8\u6001\u300D\n- \u901F\u8BB0\u4FA7\u680F\u65B0\u589E\u300C\u4E0E\u5F53\u524D\u7B14\u8BB0\u76F8\u5173\u300D\u533A\u5757\uFF0C\u968F\u6253\u5F00\u7684\u6587\u4EF6\u81EA\u52A8\u66F4\u65B0\n\n## [0.5.1] - 2026-11-19\n\n### \u4FEE\u590D\n- `get_active_context` \u5728\u4E3B\u533A\u6253\u5F00\u770B\u677F/\u56FE\u8C31\u65F6\u56DE\u9000\u5230\u6700\u8FD1\u4E00\u4E2A Markdown \u6807\u7B7E\u9875\uFF0C\u4E0D\u518D\u8FD4\u56DE\u7A7A\u7ED3\u679C\n\n## [0.5.0] - 2026-11-19\n\n### \u65B0\u589E\n- P1 \u7CBE\u51C6\u5199\u5165\uFF1A`patch_note`\uFF08\u6309\u6807\u9898/\u6587\u672C\u7247\u6BB5\u5C40\u90E8\u4FEE\u6539\u3001`vault.process` \u539F\u5B50\u5199\u5165\u3001\u5199\u524D\u81EA\u52A8\u5907\u4EFD\u3001`ifMatch` \u7248\u672C\u6821\u9A8C\uFF09\u4E0E `update_frontmatter`\n- `#to-agent` \u4EFB\u52A1\u95ED\u73AF\uFF1A`get_daily_context` \u8FD4\u56DE `agentTasks`\uFF0C\u65B0\u589E `claim_agent_task` / `complete_agent_task`\uFF0C\u72B6\u6001\u4ECE `#to-agent` \u2192 `#agent-in-progress` \u2192 `#agent-done`\n- \u5728 vault \u6839\u76EE\u5F55\u5199\u5165 `AGENTS.md` \u4E09\u9636\u6BB5\u534F\u4F5C\u534F\u8BAE\uFF08\u5F00\u5DE5\u5BF9\u9F50 / \u7CBE\u51C6\u8BFB\u5199 / \u6536\u5DE5\u6C89\u6DC0\uFF09\n- MCP \u5DE5\u5177\u589E\u81F3 26 \u4E2A\n\n## [0.4.0] - 2026-11-19\n\n### \u65B0\u589E\n- P0 \u5DE5\u5177\u5C42\uFF1A`get_active_context`\uFF08\u5F53\u524D\u7B14\u8BB0/\u9009\u4E2D\u6587\u672C/\u5149\u6807\u6BB5\u843D\uFF09\u3001`get_note_metadata`\uFF08\u53EA\u8BFB\u5143\u6570\u636E\u7701 Token\uFF09\u3001`get_graph_neighbors`\uFF08\u51FA\u94FE/\u53CD\u94FE/\u540C\u6807\u7B7E\uFF09\u3001`get_tool_activity`\uFF08\u8C03\u7528\u7EDF\u8BA1\uFF09\n- \u65B0\u589E\u6587\u4EF6\u5939/\u6807\u7B7E\u9ED1\u540D\u5355\uFF0CAgent \u7684\u8BFB\u5199\u4E0E\u641C\u7D22\u5168\u90E8\u53D7\u63A7\n- Agent \u5199\u5165\u7684\u5185\u5BB9\u5355\u72EC\u8BA1\u5165 `aiWordsAdded`\uFF0C\u4E3A\u540E\u7EED\u4EBA\u673A\u53CC\u8272\u70ED\u529B\u56FE\u6253\u57FA\u7840\n- MCP/HTTP \u8C03\u7528\u5BA1\u8BA1\u65E5\u5FD7\uFF08\u9650 500 \u6761\uFF09\uFF0C\u5E76\u8BB0\u5F55\u5BA2\u6237\u7AEF\u540D `AGENT_NAME`\n- AI \u6C89\u6DC0\u7B14\u8BB0\u9ED8\u8BA4\u5E26 `sediment_status: draft`\n\n## [0.3.4] - 2026-11-19\n\n### \u65B0\u589E\n- \u589E\u91CF\u53D8\u66F4\u8BB0\u5F55\uFF1A\u65B0\u589E `CHANGELOG.md`\uFF0C\u6309\u7248\u672C\u5206\u7EC4\u8BB0\u5F55\u65B0\u589E / \u53D8\u66F4 / \u4FEE\u590D\n- \u6784\u5EFA\u65F6\u81EA\u52A8\u540C\u6B65\u5230\u63D2\u4EF6\u5185\uFF0C\u770B\u677F\u9875\u811A\u300C\u66F4\u65B0\u8BB0\u5F55\u300D\u548C\u547D\u4EE4\u300C\u67E5\u770B\u66F4\u65B0\u8BB0\u5F55\u300D\u53EF\u968F\u65F6\u67E5\u770B\n- \u5347\u7EA7\u540E\u81EA\u52A8\u63D0\u793A\u65B0\u7248\u672C\u53F7\n- GitHub Release \u6B63\u6587\u4ECE\u5BF9\u5E94\u7248\u672C\u7684 CHANGELOG \u7AE0\u8282\u81EA\u52A8\u751F\u6210\uFF0C\u53D1\u5E03\u9875\u4E0E\u63D2\u4EF6\u5185\u8BF4\u660E\u4E00\u81F4\n\n## [0.3.3] - 2026-11-19\n\n### \u4FEE\u590D\n- Agent \u901A\u8FC7 MCP \u5199\u5165\u7B14\u8BB0\u540E\uFF0C\u770B\u677F\u4E0E\u901F\u8BB0\u9762\u677F 400ms \u5185\u81EA\u52A8\u5237\u65B0\uFF0C\u4E14\u4E0D\u6E05\u7A7A\u6B63\u5728\u8F93\u5165\u7684\u6587\u5B57\n- \u76D1\u542C create / modify / delete / rename \u4E8B\u4EF6\uFF0C\u8986\u76D6\u77E5\u8BC6\u5E93\u3001\u5DE5\u4F5C\u65E5\u5FD7\u4E0E\u65E5\u8BB0\u76EE\u5F55\n\n## [0.3.2] - 2026-11-19\n\n### \u4FEE\u590D\n- \u901F\u8BB0\u9762\u677F\u300C\u5168\u90E8\u300D\u9875\u7B7E\u4E0B\u7684\u6C89\u6DC0\u5217\u8868\u6539\u4E3A\u663E\u793A\u5168\u90E8\u7B14\u8BB0\uFF0C\u4E0D\u518D\u53EA\u663E\u793A 5 \u6761\n\n## [0.3.1] - 2026-11-19\n\n### \u65B0\u589E\n- \u901F\u8BB0\u9762\u677F\u300C\u5168\u90E8\u300D\u9875\u7B7E\u4E0B\u65B9\u76F4\u63A5\u663E\u793A\u300C\u77E5\u8BC6\u6C89\u6DC0\u300D\u5C0F\u533A\u5757\uFF0C\u4E0D\u7528\u5207\u9875\u7B7E\u5373\u53EF\u770B\u5230\uFF0C\u5E26\u300C\u5168\u90E8\u300D\u8DF3\u8F6C\u6309\u94AE\n\n## [0.3.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u6C89\u6DC0\u9875\u7B7E\u6309\u5206\u7C7B\u5206\u7EC4\u663E\u793A\uFF08\u6280\u672F / \u65B9\u6CD5 / \u5DE5\u4F5C\u65E5\u5FD7\uFF09\n- \u667A\u80FD\u5206\u7C7B\uFF1AAgent \u4E0D\u4F20 category \u65F6\u6839\u636E\u6807\u9898\u3001\u6807\u7B7E\u3001\u6B63\u6587\u5173\u952E\u8BCD\u81EA\u52A8\u63A8\u65AD\uFF1B\u4E5F\u53EF\u4F20\u4EFB\u610F\u81EA\u5B9A\u4E49\u5206\u7C7B\u540D\n- \u65B0\u589E MCP \u5DE5\u5177 `list_categories`\n\n## [0.2.9] - 2026-11-19\n\n### \u65B0\u589E\n- \u77E5\u8BC6\u5E93\u5206\u7C7B\uFF1A\u9ED8\u8BA4\u300C\u6280\u672F / \u9879\u76EE / \u65B9\u6CD5 / \u7075\u611F / \u590D\u76D8\u300D\uFF0C\u6C89\u6DC0\u65F6\u6309\u5206\u7C7B\u5EFA\u5B50\u76EE\u5F55\n- \u77E5\u8BC6\u7B14\u8BB0\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\u7684\u7248\u5F0F\u7F8E\u5316\uFF1Afrontmatter\u3001\u901F\u89C8 Callout\u3001\u6B63\u6587\u3001\u5173\u8054\u6765\u6E90\u3001\u6C89\u6DC0\u4FE1\u606F\n- \u5DF2\u6709 7 \u7BC7\u7B14\u8BB0\u6309\u5206\u7C7B\u91CD\u65B0\u6392\u7248\u5F52\u4F4D\n\n## [0.2.8] - 2026-11-19\n\n### \u53D8\u66F4\n- \u300C\u77E5\u8BC6\u6C89\u6DC0\u300D\u4ECE\u770B\u677F\u5E95\u90E8\u79FB\u5230\u901F\u8BB0\u9762\u677F\uFF0C\u4F5C\u4E3A\u7B2C\u4E94\u4E2A\u9875\u7B7E\n\n## [0.2.7] - 2026-11-19\n\n### \u65B0\u589E\n- \u770B\u677F\u5E95\u90E8\u5217\u51FA Agent \u5199\u5165\u7684\u77E5\u8BC6\u7B14\u8BB0\u4E0E\u5DE5\u4F5C\u65E5\u5FD7\uFF0C\u53EF\u70B9\u51FB\u6253\u5F00\n\n## [0.2.6] - 2026-11-19\n\n### \u4FEE\u590D\n- Obsidian \u91CD\u542F\u65F6\u4E3A\u5DF2\u6709\u6587\u4EF6\u8865\u53D1 create \u4E8B\u4EF6\uFF0C\u65E7\u7248\u4F1A\u8BEF\u7B97\u6210\u65B0\u5EFA\u7B14\u8BB0\uFF0822 \u7BC7 / 5512 \u5B57 / 121 \u5206\uFF09\n\n## [0.2.5] - 2026-11-19\n\n### \u4FEE\u590D\n- MCP \u6865\u63A5\u7684 GET \u5DE5\u5177\u53C2\u6570\u672A\u62FC\u8FDB URL\uFF0C\u5BFC\u81F4\u641C\u7D22\u65E0\u7ED3\u679C\u3001\u8BFB\u7B14\u8BB0\u62A5\u300C\u8DEF\u5F84\u4E0D\u80FD\u4E3A\u7A7A\u300D\n\n## [0.2.4] - 2026-11-19\n\n### \u4FEE\u590D\n- MCP \u6865\u63A5\u5728 Node 16 \u4E0B\u62A5 `fetch is not defined`\uFF0C\u6539\u7528 node:http\n\n## [0.2.3] - 2026-11-19\n\n### \u65B0\u589E\n- \u5185\u7F6E\u756A\u8304\u949F\uFF0825/5/15 \u5206\u949F\uFF09\uFF0C\u72B6\u6001\u680F\u5012\u8BA1\u65F6\uFF0C\u5B8C\u6210\u8BB0\u5165 focusMinutes\uFF0CAgent \u4E5F\u53EF\u901A\u8FC7 MCP \u63A7\u5236\n- \u65B0\u589E `get_pomodoro` / `control_pomodoro`\n\n### \u4FEE\u590D\n- \u5730\u5E73\u7EBF\u91CD\u505A\u4E3A\u5C71\u810A + \u6E56\u9762\u5012\u5F71 + \u65E5\u6708 + \u5B63\u8282\u6811 + \u4E13\u6CE8\u65F6\u5E06\u8239\n- \u9875\u811A\u7248\u672C\u53F7\u6539\u4E3A\u52A8\u6001\u8BFB\u53D6 manifest\n\n## [0.2.2] - 2026-11-19\n\n### \u4FEE\u590D\n- \u77E5\u8BC6\u590D\u76D8\u4ECE\u539F\u59CB Markdown \u6539\u4E3A\u6E32\u67D3\u9884\u89C8\uFF0C\u5E76\u52A0\u590D\u5236\u6309\u94AE\n\n## [0.2.1] - 2026-11-19\n\n### \u65B0\u589E\n- \u901F\u8BB0\uFF1A\u7C98\u8D34\u56FE\u7247\u81EA\u52A8\u5165\u5E93\u3001\u6BCF\u65E5\u56DE\u987E\uFF08\u53BB\u5E74\u4ECA\u65E5 / \u4E0A\u6708\u4ECA\u65E5\uFF09\u3001\u672C\u5730\u76F8\u4F3C\u5EA6\u6F2B\u6B65\u3001\u6807\u7B7E\u6811\n\n## [0.2.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u6570\u636E\u5206\u6790\u9875\uFF1A\u5199\u4F5C\u67F1\u72B6\u56FE\u3001\u5199\u4F5C\u53D8\u5316\u6298\u7EBF\u3001\u65F6\u95F4\u6295\u5165\u3001\u5199\u4F5C\u6765\u6E90\u3001\u6295\u5165\u53BB\u5411\u3001\u6D3B\u8DC3\u65F6\u6BB5\u3001\u6295\u5165\u8282\u5F8B\u77E9\u9635\n- \u5E74\u5EA6\u753B\u50CF\uFF1A\u5E74\u8F6E\u3001\u77E5\u8BC6\u6307\u7EB9\u3001\u6708\u76F8\u65E5\u5386\u3001\u77E5\u8BC6\u5730\u5C42\u3001\u6708\u62A5\u6D77\u62A5 PNG \u5BFC\u51FA\n- \u4E09\u79CD\u753B\u98CE\uFF08\u50CF\u7D20\u6E56\u9762 / \u6C34\u58A8\u5C71\u6C34 / \u50CF\u7D20\u57CE\u5E02\uFF09\u4E0E\u968F\u65F6\u6BB5\u79FB\u52A8\u7684\u65E5\u6708\u6A2A\u5E45\n\n## [0.1.3] - 2026-11-19\n\n### \u4FEE\u590D\n- \u65E7\u7248\u6B8B\u7559\u5728\u4FA7\u680F\u7684\u770B\u677F\u6807\u7B7E\u88AB\u590D\u7528\u5BFC\u81F4\u4E00\u76F4\u7A84\u5C4F\uFF0C\u6539\u4E3A\u5F3A\u5236\u5728\u4E3B\u533A\u65B0\u5F00\u6807\u7B7E\u9875\n\n## [0.1.2] - 2026-11-19\n\n### \u65B0\u589E\n- \u5B8C\u6574\u4E3B\u89C6\u56FE\uFF1A\u901A\u680F\u6A2A\u5E45\u3001\u4ECA\u5929\u5361\u7247\u3001\u6982\u89C8\u5361 + SVG \u8D8B\u52BF\u300153 \u5468\u70ED\u529B\u56FE\u3001\u5730\u5E73\u7EBF\u3001\u56DB\u4E2A\u9875\u7B7E\n\n## [0.1.1] - 2026-11-19\n\n### \u4FEE\u590D\n- \u770B\u677F\u6539\u5230\u4E3B\u7F16\u8F91\u533A\u6253\u5F00\uFF0C\u901F\u8BB0\u7559\u5728\u53F3\u4FA7\u680F\n\n## [0.1.0] - 2026-11-19\n\n### \u65B0\u589E\n- \u9996\u4E2A\u7248\u672C\uFF1A\u70ED\u529B\u56FE\u770B\u677F\u3001\u5199\u4F5C\u7EDF\u8BA1\u3001flomo \u5F0F\u901F\u8BB0\u3001\u5468\u590D\u76D8\n- \u672C\u5730 HTTP API + MCP \u6865\u63A5\uFF0CAgent \u53EF\u8BFB\u5199\u77E5\u8BC6\u5E93\n- \u5DE5\u4F5C\u65E5\u5FD7\u4E0E\u77E5\u8BC6\u7B14\u8BB0\u6C89\u6DC0\uFF0CAgent \u4EA7\u51FA\u8BA1\u5165\u7EDF\u8BA1\n';
 
 // src/ui/changelog-modal.ts
-var ChangelogModal = class extends import_obsidian31.Modal {
+var ChangelogModal = class extends import_obsidian32.Modal {
   constructor(app) {
     super(app);
-    this.component = new import_obsidian31.Component();
+    this.component = new import_obsidian32.Component();
   }
   onOpen() {
     this.component.load();
@@ -11655,7 +12074,7 @@ var ChangelogModal = class extends import_obsidian31.Modal {
     contentEl.addClass("sd-changelog-modal");
     dialogTitle(this, t("Sediment \u66F4\u65B0\u8BB0\u5F55"));
     const body = contentEl.createDiv({ cls: "sd-changelog-body" });
-    void import_obsidian31.MarkdownRenderer.render(this.app, CHANGELOG, body, "", this.component);
+    void import_obsidian32.MarkdownRenderer.render(this.app, CHANGELOG, body, "", this.component);
   }
   onClose() {
     this.component.unload();
@@ -11670,14 +12089,68 @@ var SEDIMENT_LOGO_SVG = `<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/
 var SEDIMENT_MEMO_ICON_ID = "sediment-memo";
 var SEDIMENT_MEMO_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M5 4.5h14V15l-4.5 4.5H5z"/><path d="M14.5 19.5V15H19"/><path d="M8.5 9.5h7M8.5 13h4.5"/></svg>`;
 
+// src/views/dashboard/sections/task-board-actions.ts
+var import_obsidian33 = require("obsidian");
+function renderTaskActions(view, row, task) {
+  var _a2, _b;
+  if (!task.memoId) return;
+  const state = (_a2 = task.taskState) != null ? _a2 : "queued";
+  const labels = {
+    queued: t("\u5F85\u8BA4\u9886"),
+    running: t("\u6267\u884C\u4E2D"),
+    review: t("\u5F85\u9A8C\u6536"),
+    completed: t("\u5DF2\u5B8C\u6210"),
+    blocked: t("\u5DF2\u963B\u585E"),
+    cancelled: t("\u5DF2\u53D6\u6D88"),
+    uncertain: t("\u5F85\u6838\u67E5")
+  };
+  row.createDiv({ cls: "sd-task-meta", text: [labels[state], task.taskOwner, task.leaseExpired ? t("\u79DF\u7EA6\u5DF2\u8FC7\u671F") : "", `v${(_b = task.taskRevision) != null ? _b : 0}`].filter(Boolean).join(" \xB7 ") });
+  if (task.taskResult) {
+    const link = row.createEl("button", { text: task.taskResult });
+    link.onclick = () => void view.plugin.app.workspace.openLinkText(task.taskResult, "", false);
+  }
+  const actions = row.createDiv({ cls: "sd-task-actions" });
+  const input = actions.createEl("input", { attr: { type: "text", placeholder: t("\u8FFD\u52A0\u8981\u6C42\u6216\u6838\u67E5\u8BF4\u660E") } });
+  const button = (action, title, requireText = false) => {
+    const btn = actions.createEl("button", { text: title });
+    btn.onclick = () => {
+      const text = input.value.trim();
+      if (requireText && !text) {
+        new import_obsidian33.Notice(t("\u8BF7\u5148\u586B\u5199\u8BF4\u660E"));
+        return;
+      }
+      btn.disabled = true;
+      void confirmAction(view.app, title).then(async (ok) => {
+        var _a3;
+        if (!ok) return;
+        const commandId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+        await executeTaskAction(view.plugin.agentApi, action, task.memoId, void 0, true, { taskRaw: { revision: (_a3 = task.taskRevision) != null ? _a3 : 0, commandId, text } });
+        view.render();
+      }).catch((error) => new import_obsidian33.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"))).finally(() => {
+        btn.disabled = false;
+      });
+    };
+  };
+  if (state === "queued") button("claim", t("\u8BA4\u9886"));
+  if (state === "review") button("accept", t("\u9A8C\u6536\u901A\u8FC7"));
+  else if (["queued", "running"].includes(state)) button("accept", t("\u4EBA\u5DE5\u5B8C\u6210"));
+  if (state === "uncertain" || state === "blocked" || task.leaseExpired) button("requeue", t("\u6838\u67E5\u540E\u91CD\u65B0\u6392\u961F"), state === "uncertain");
+  if (!["uncertain", "completed", "cancelled"].includes(state)) {
+    button("append", t("\u8FFD\u52A0\u8981\u6C42"), true);
+    button("steer", t("\u7EA0\u504F\u5E76\u64A4\u56DE\u79DF\u7EA6"), true);
+    button("block", t("\u963B\u585E\u4EFB\u52A1"));
+  }
+  button("cancel", t("\u53D6\u6D88\u4EFB\u52A1"), state === "uncertain");
+}
+
 // src/views/dashboard-view.ts
-var import_obsidian44 = require("obsidian");
+var import_obsidian46 = require("obsidian");
 
 // src/views/dashboard/sections/agent.ts
-var import_obsidian38 = require("obsidian");
+var import_obsidian40 = require("obsidian");
 
 // src/ui/diff-modal.ts
-var import_obsidian32 = require("obsidian");
+var import_obsidian34 = require("obsidian");
 var MAX_DIFF_CELLS = 2e6;
 var MAX_DIFF_DIMENSION = 2e4;
 var CONTEXT_LINES = 40;
@@ -11792,7 +12265,7 @@ function computeDiffResult(before, after) {
 function computeDiff(before, after) {
   return computeDiffResult(before, after).lines;
 }
-var DiffModal = class extends import_obsidian32.Modal {
+var DiffModal = class extends import_obsidian34.Modal {
   constructor(app, titleText, before, after, onRestore, onKeep, labels, meta, truncation) {
     super(app);
     this.titleText = titleText;
@@ -11807,7 +12280,7 @@ var DiffModal = class extends import_obsidian32.Modal {
     this.right = null;
     this.grid = null;
     this.mode = "diff";
-    this.component = new import_obsidian32.Component();
+    this.component = new import_obsidian34.Component();
     this.syncing = false;
     this.diff = null;
     this.busy = false;
@@ -11901,7 +12374,7 @@ var DiffModal = class extends import_obsidian32.Modal {
     } catch (error) {
       button.disabled = false;
       if (original) button.setText(original);
-      new import_obsidian32.Notice(error instanceof Error ? error.message : String(error));
+      new import_obsidian34.Notice(error instanceof Error ? error.message : String(error));
     } finally {
       this.busy = false;
     }
@@ -11923,7 +12396,7 @@ var DiffModal = class extends import_obsidian32.Modal {
         text: t("\u590D\u5236\u5B8C\u6574\u54C8\u5E0C")
       }).onclick = () => {
         var _a2, _b;
-        void navigator.clipboard.writeText((_b = (_a2 = this.meta) == null ? void 0 : _a2.hash) != null ? _b : "").then(() => new import_obsidian32.Notice(t("\u54C8\u5E0C\u5DF2\u590D\u5236"))).catch(() => new import_obsidian32.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C")));
+        void navigator.clipboard.writeText((_b = (_a2 = this.meta) == null ? void 0 : _a2.hash) != null ? _b : "").then(() => new import_obsidian34.Notice(t("\u54C8\u5E0C\u5DF2\u590D\u5236"))).catch(() => new import_obsidian34.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C")));
       };
     }
   }
@@ -11949,7 +12422,7 @@ var DiffModal = class extends import_obsidian32.Modal {
       const body = target.createDiv({ cls: "sd-diff-preview" });
       bodies.push(body);
       if (source.trim()) {
-        void import_obsidian32.MarkdownRenderer.render(this.app, source, body, "", this.component);
+        void import_obsidian34.MarkdownRenderer.render(this.app, source, body, "", this.component);
       } else {
         body.createDiv({ cls: "sd-diff-preview-empty", text: t("\uFF08\u7A7A\uFF0C\u65B0\u5EFA\u6587\u4EF6\uFF09") });
       }
@@ -12082,7 +12555,7 @@ function pendingPage(total, shown, step = 20) {
 }
 
 // src/views/dashboard/sections/today.ts
-var import_obsidian33 = require("obsidian");
+var import_obsidian35 = require("obsidian");
 
 // src/utils/charts.ts
 function escapeAttr(value) {
@@ -12293,7 +12766,7 @@ function renderOnboarding(view, root) {
     t("\u542F\u7528\u672C\u5730 API\uFF08\u4EC5\u76D1\u542C 127.0.0.1\uFF09\uFF0CAgent \u624D\u80FD\u8FDE\u63A5"),
     () => {
       view.plugin.store.settings.agentServerEnabled = true;
-      void view.plugin.saveSettings().then(() => new import_obsidian33.Notice(t("\u672C\u5730 API \u5DF2\u542F\u7528")));
+      void view.plugin.saveSettings().then(() => new import_obsidian35.Notice(t("\u672C\u5730 API \u5DF2\u542F\u7528")));
     },
     t("\u542F\u7528 API")
   );
@@ -12307,7 +12780,7 @@ function renderOnboarding(view, root) {
     3,
     t("\u5B89\u88C5 AGENTS.md \u89C4\u5219\uFF0C\u544A\u8BC9 Agent \u4E00\u5F8B\u8D70 MCP \u5199\u5165"),
     () => {
-      void installAgentsGuide(view.plugin.app.vault).then((result) => new import_obsidian33.Notice(result.status === "created" ? t("\u5DF2\u5728\u5E93\u6839\u521B\u5EFA AGENTS.md") : t("\u5E93\u6839\u5DF2\u6709 AGENTS.md\uFF0C\u672A\u8986\u76D6"))).catch((error) => new import_obsidian33.Notice(`${t("\u5B89\u88C5\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`));
+      void installAgentsGuide(view.plugin.app.vault).then((result) => new import_obsidian35.Notice(result.status === "created" ? t("\u5DF2\u5728\u5E93\u6839\u521B\u5EFA AGENTS.md") : t("\u5E93\u6839\u5DF2\u6709 AGENTS.md\uFF0C\u672A\u8986\u76D6"))).catch((error) => new import_obsidian35.Notice(`${t("\u5B89\u88C5\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`));
     },
     t("\u5B89\u88C5\u89C4\u5219")
   );
@@ -12319,7 +12792,7 @@ function renderOnboarding(view, root) {
 function openSedimentSettings(view) {
   const setting = view.plugin.app.setting;
   if (!setting || typeof setting.open !== "function" || typeof setting.openTabById !== "function") {
-    new import_obsidian33.Notice(t("\u8BF7\u6253\u5F00 \u8BBE\u7F6E \u2192 \u7B2C\u4E09\u65B9\u63D2\u4EF6 \u2192 Sediment"));
+    new import_obsidian35.Notice(t("\u8BF7\u6253\u5F00 \u8BBE\u7F6E \u2192 \u7B2C\u4E09\u65B9\u63D2\u4EF6 \u2192 Sediment"));
     return;
   }
   setting.open();
@@ -12401,7 +12874,7 @@ function renderTodayCard(view, root) {
         agentCalls: calls
       });
     } catch (error) {
-      new import_obsidian33.Notice(`${t("\u5BFC\u51FA\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
+      new import_obsidian35.Notice(`${t("\u5BFC\u51FA\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
   const row = card.createDiv({ cls: "sd-today-row" });
@@ -12560,16 +13033,16 @@ function agentLabel(agent) {
 }
 
 // src/views/dashboard/sections/agent-drafts.ts
-var import_obsidian35 = require("obsidian");
+var import_obsidian37 = require("obsidian");
 
 // src/ui/draft-preview-modal.ts
-var import_obsidian34 = require("obsidian");
-var DraftPreviewModal = class extends import_obsidian34.Modal {
+var import_obsidian36 = require("obsidian");
+var DraftPreviewModal = class extends import_obsidian36.Modal {
   constructor(app, titleText, content) {
     super(app);
     this.titleText = titleText;
     this.content = content;
-    this.component = new import_obsidian34.Component();
+    this.component = new import_obsidian36.Component();
   }
   onOpen() {
     this.component.load();
@@ -12577,7 +13050,7 @@ var DraftPreviewModal = class extends import_obsidian34.Modal {
     contentEl.addClass("sd-draft-preview");
     dialogTitle(this, this.titleText);
     const body = contentEl.createDiv({ cls: "sd-review-preview" });
-    void import_obsidian34.MarkdownRenderer.render(this.app, this.content, body, "", this.component);
+    void import_obsidian36.MarkdownRenderer.render(this.app, this.content, body, "", this.component);
   }
   onClose() {
     this.component.unload();
@@ -12614,20 +13087,20 @@ function renderDrafts(view, root) {
     actions.createEl("button", { text: t("\u67E5\u770B\u539F\u6587") }).onclick = () => {
       void view.plugin.app.vault.read(file).then((content) => {
         new DraftPreviewModal(view.plugin.app, file.basename, content).open();
-      }).catch((error) => new import_obsidian35.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
+      }).catch((error) => new import_obsidian37.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
     };
     actions.createEl("button", { text: t("\u91C7\u7EB3\u5E76\u5F52\u6863") }).onclick = () => {
       void confirmAction(view.plugin.app, t("\u786E\u8BA4\u91C7\u7EB3\u8BE5\u8349\u7A3F\u5E76\u5F52\u6863\uFF1F")).then((ok) => {
         if (!ok) return;
         void view.plugin.agentApi.updateFrontmatter(file.path, { sediment_status: "accepted" }, void 0, true).then(() => {
-          new import_obsidian35.Notice(t("\u5DF2\u91C7\u7EB3"));
+          new import_obsidian37.Notice(t("\u5DF2\u91C7\u7EB3"));
           view.render();
-        }).catch((error) => new import_obsidian35.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
+        }).catch((error) => new import_obsidian37.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
       });
     };
     actions.createEl("button", { text: t("\u5408\u5E76\u5230\u5173\u8054\u7B14\u8BB0") }).onclick = () => {
       void mergeDraft(view, file).catch(
-        (error) => new import_obsidian35.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"))
+        (error) => new import_obsidian37.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"))
       );
     };
     actions.createEl("button", { text: t("\u9A73\u56DE\u5220\u9664") }).onclick = () => {
@@ -12637,9 +13110,9 @@ function renderDrafts(view, root) {
       ).then((ok) => {
         if (!ok) return;
         void view.plugin.app.fileManager.trashFile(file).then(() => {
-          new import_obsidian35.Notice(t("\u5DF2\u9A73\u56DE\u5E76\u79FB\u5165\u56DE\u6536\u7AD9"));
+          new import_obsidian37.Notice(t("\u5DF2\u9A73\u56DE\u5E76\u79FB\u5165\u56DE\u6536\u7AD9"));
           view.render();
-        }).catch((error) => new import_obsidian35.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
+        }).catch((error) => new import_obsidian37.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
       });
     };
   }
@@ -12650,12 +13123,12 @@ async function mergeDraft(view, file) {
   const links = (_a2 = frontmatterOf(cache)) == null ? void 0 : _a2.links;
   const first = Array.isArray(links) && links.length > 0 ? String(links[0]) : "";
   if (!first) {
-    new import_obsidian35.Notice(t("\u8FD9\u5F20\u8349\u7A3F\u6CA1\u6709\u5173\u8054\u7B14\u8BB0\uFF0C\u65E0\u6CD5\u5408\u5E76"));
+    new import_obsidian37.Notice(t("\u8FD9\u5F20\u8349\u7A3F\u6CA1\u6709\u5173\u8054\u7B14\u8BB0\uFF0C\u65E0\u6CD5\u5408\u5E76"));
     return;
   }
   const target = view.plugin.app.vault.getMarkdownFiles().find((item) => item.basename === first || item.path === first);
   if (!target) {
-    new import_obsidian35.Notice(tf("\u627E\u4E0D\u5230\u5173\u8054\u7B14\u8BB0\uFF1A{name}", { name: first }));
+    new import_obsidian37.Notice(tf("\u627E\u4E0D\u5230\u5173\u8054\u7B14\u8BB0\uFF1A{name}", { name: first }));
     return;
   }
   if (!await confirmAction(view.plugin.app, t("\u5408\u5E76\u540E\u8349\u7A3F\u5C06\u79FB\u5165\u56DE\u6536\u7AD9\uFF0C\u662F\u5426\u7EE7\u7EED\uFF1F"))) return;
@@ -12669,16 +13142,16 @@ ${body.trim()}
     await view.plugin.app.fileManager.trashFile(file);
   } catch (error) {
     console.error("[sediment] \u5408\u5E76\u8349\u7A3F\u540E\u79FB\u5165\u56DE\u6536\u7AD9\u5931\u8D25", error);
-    new import_obsidian35.Notice(tf("\u5DF2\u5408\u5E76\u5230 {name}\uFF0C\u4F46\u8349\u7A3F\u672A\u80FD\u79FB\u5165\u56DE\u6536\u7AD9\uFF0C\u8BF7\u624B\u52A8\u5220\u9664\u4EE5\u514D\u91CD\u590D\u5408\u5E76", { name: target.basename }));
+    new import_obsidian37.Notice(tf("\u5DF2\u5408\u5E76\u5230 {name}\uFF0C\u4F46\u8349\u7A3F\u672A\u80FD\u79FB\u5165\u56DE\u6536\u7AD9\uFF0C\u8BF7\u624B\u52A8\u5220\u9664\u4EE5\u514D\u91CD\u590D\u5408\u5E76", { name: target.basename }));
     view.render();
     return;
   }
-  new import_obsidian35.Notice(tf("\u5DF2\u5408\u5E76\u5230 {name}", { name: target.basename }));
+  new import_obsidian37.Notice(tf("\u5DF2\u5408\u5E76\u5230 {name}", { name: target.basename }));
   view.render();
 }
 
 // src/views/dashboard/sections/agent-pending.ts
-var import_obsidian36 = require("obsidian");
+var import_obsidian38 = require("obsidian");
 var failedBatch = /* @__PURE__ */ new WeakMap();
 var activeBatches = /* @__PURE__ */ new WeakSet();
 async function approvePendingBatch(view, ids) {
@@ -12688,12 +13161,12 @@ async function approvePendingBatch(view, ids) {
     const result = await view.plugin.agentApi.approvePendingBatch(ids);
     if (result.failed.length === 0) failedBatch.delete(view);
     else failedBatch.set(view, result.failed.map((item) => item.id));
-    new import_obsidian36.Notice(result.failed.length === 0 ? t("\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u5168\u90E8\u91C7\u7EB3") : tf("\u6279\u91CF\u91C7\u7EB3\u5B8C\u6210\uFF1A{ok} \u6761\u6210\u529F\uFF0C{fail} \u6761\u5931\u8D25\uFF08\u951A\u70B9\u5DF2\u53D8\u5316\uFF0C\u9700\u9A73\u56DE\u91CD\u53D1\uFF09", {
+    new import_obsidian38.Notice(result.failed.length === 0 ? t("\u540C\u6E90\u5F85\u5BA1\u5199\u5165\u5DF2\u5168\u90E8\u91C7\u7EB3") : tf("\u6279\u91CF\u91C7\u7EB3\u5B8C\u6210\uFF1A{ok} \u6761\u6210\u529F\uFF0C{fail} \u6761\u5931\u8D25\uFF08\u951A\u70B9\u5DF2\u53D8\u5316\uFF0C\u9700\u9A73\u56DE\u91CD\u53D1\uFF09", {
       ok: result.approved.length,
       fail: result.failed.length
     }));
   } catch (error) {
-    new import_obsidian36.Notice(error instanceof Error ? error.message : String(error));
+    new import_obsidian38.Notice(error instanceof Error ? error.message : String(error));
   } finally {
     activeBatches.delete(view);
   }
@@ -12712,11 +13185,11 @@ async function rejectPendingBatch(view, ids) {
         failed += 1;
       }
     }
-    new import_obsidian36.Notice(
+    new import_obsidian38.Notice(
       failed > 0 ? tf("\u5DF2\u9A73\u56DE {n} \u6761\uFF0C{failed} \u6761\u672A\u80FD\u9A73\u56DE\uFF08\u53EF\u80FD\u5DF2\u88AB\u5904\u7406\uFF09", { n: ok, failed }) : tf("\u5DF2\u9A73\u56DE {n} \u6761\u540C\u6E90\u5F85\u5BA1\u5199\u5165", { n: ok })
     );
   } catch (error) {
-    new import_obsidian36.Notice(error instanceof Error ? error.message : String(error));
+    new import_obsidian38.Notice(error instanceof Error ? error.message : String(error));
   }
   view.render();
 }
@@ -12842,7 +13315,7 @@ function renderPendingWrites(view, root) {
       actions.createSpan({ cls: "sd-audit-badge is-stale", text: t("\u76EE\u6807\u5DF2\u5220\u9664/\u79FB\u52A8") });
       actions.createEl("button", { text: t("\u91CD\u65B0\u68C0\u67E5") }).onclick = () => {
         void view.plugin.store.revalidatePendingStale(item.id).then((ok) => {
-          new import_obsidian36.Notice(t(ok ? "\u76EE\u6807\u4ECD\u5728\u4E14\u5185\u5BB9\u672A\u53D8\uFF0C\u5DF2\u6062\u590D\u5F85\u5BA1" : "\u76EE\u6807\u4ECD\u4E0D\u53EF\u7528\uFF0C\u65E0\u6CD5\u6062\u590D"));
+          new import_obsidian38.Notice(t(ok ? "\u76EE\u6807\u4ECD\u5728\u4E14\u5185\u5BB9\u672A\u53D8\uFF0C\u5DF2\u6062\u590D\u5F85\u5BA1" : "\u76EE\u6807\u4ECD\u4E0D\u53EF\u7528\uFF0C\u65E0\u6CD5\u6062\u590D"));
           view.render();
         });
       };
@@ -12939,7 +13412,7 @@ async function approvePendingWrite(view, id) {
     const path = (_b = decision == null ? void 0 : decision.path) != null ? _b : result.path;
     const file = path ? view.plugin.app.vault.getAbstractFileByPath(path) : null;
     const snapshotId = decision == null ? void 0 : decision.snapshotId;
-    const revertable = Boolean(snapshotId) && file instanceof import_obsidian36.TFile && readBackupResult(view.plugin, snapshotId).ok;
+    const revertable = Boolean(snapshotId) && file instanceof import_obsidian38.TFile && readBackupResult(view.plugin, snapshotId).ok;
     const fragment = createFragment((el) => {
       el.createSpan({ text: t("\u5DF2\u91C7\u7EB3\uFF0C\u5199\u5165\u5DF2\u843D\u76D8") });
       if (!revertable) {
@@ -12952,15 +13425,15 @@ async function approvePendingWrite(view, id) {
         void (async () => {
           try {
             await restoreBackup(view.plugin, target, name, { tool: "restore_backup", agent: "user", expectedHash: decision == null ? void 0 : decision.afterHash, snapshotHash: decision == null ? void 0 : decision.beforeHash });
-            new import_obsidian36.Notice(t("\u5DF2\u56DE\u9000\u5230\u5199\u5165\u524D\u7684\u7248\u672C"));
+            new import_obsidian38.Notice(t("\u5DF2\u56DE\u9000\u5230\u5199\u5165\u524D\u7684\u7248\u672C"));
           } catch (error) {
-            new import_obsidian36.Notice(`${t("\u56DE\u9000\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
+            new import_obsidian38.Notice(`${t("\u56DE\u9000\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
           }
           view.render();
         })();
       };
     });
-    new import_obsidian36.Notice(fragment);
+    new import_obsidian38.Notice(fragment);
     view.render();
   } catch (error) {
     view.render();
@@ -12970,9 +13443,9 @@ async function approvePendingWrite(view, id) {
 async function rejectPendingWrite(view, id, silent = false) {
   try {
     await view.plugin.agentApi.rejectPendingPersisted(id);
-    if (!silent) new import_obsidian36.Notice(t("\u5DF2\u9A73\u56DE\uFF0C\u672A\u5199\u5165\u4EFB\u4F55\u5185\u5BB9"));
+    if (!silent) new import_obsidian38.Notice(t("\u5DF2\u9A73\u56DE\uFF0C\u672A\u5199\u5165\u4EFB\u4F55\u5185\u5BB9"));
   } catch (error) {
-    if (!silent) new import_obsidian36.Notice(error instanceof Error ? error.message : String(error));
+    if (!silent) new import_obsidian38.Notice(error instanceof Error ? error.message : String(error));
   }
   if (!silent) view.render();
 }
@@ -13000,24 +13473,24 @@ function renderUnregisteredSources(view, root) {
 async function markHumanSource(view, path) {
   var _a2;
   const file = view.plugin.app.vault.getAbstractFileByPath(path);
-  const cache = file instanceof import_obsidian36.TFile ? view.plugin.app.metadataCache.getFileCache(file) : null;
+  const cache = file instanceof import_obsidian38.TFile ? view.plugin.app.metadataCache.getFileCache(file) : null;
   const existing = (_a2 = frontmatterOf(cache)) == null ? void 0 : _a2.source;
   const existingSource = typeof existing === "string" ? existing.trim() : "";
   if (existingSource && existingSource !== "human") {
-    new import_obsidian36.Notice(t("\u8BE5\u7B14\u8BB0\u5DF2\u6709\u6765\u6E90\u4FE1\u606F\uFF0C\u672A\u8986\u76D6"));
+    new import_obsidian38.Notice(t("\u8BE5\u7B14\u8BB0\u5DF2\u6709\u6765\u6E90\u4FE1\u606F\uFF0C\u672A\u8986\u76D6"));
     return;
   }
   try {
     await view.plugin.agentApi.updateFrontmatter(path, { source: "human" }, void 0, true);
-    new import_obsidian36.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u4EBA\u5DE5\u6765\u6E90"));
+    new import_obsidian38.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u4EBA\u5DE5\u6765\u6E90"));
   } catch (error) {
-    new import_obsidian36.Notice(error instanceof Error ? error.message : String(error));
+    new import_obsidian38.Notice(error instanceof Error ? error.message : String(error));
   }
   view.render();
 }
 
 // src/views/dashboard/sections/agent-timeline.ts
-var import_obsidian37 = require("obsidian");
+var import_obsidian39 = require("obsidian");
 var expandedByView = /* @__PURE__ */ new WeakMap();
 function renderWorkLogs(view, root) {
   const logs = view.plugin.store.data.workLogs.slice(0, 10);
@@ -13055,9 +13528,9 @@ function renderChangeTimeline(view, root) {
   exportButton.onclick = () => {
     exportButton.disabled = true;
     void exportData(view.plugin.store, view.plugin.app.vault, { ...DEFAULT_EXPORT_OPTIONS, audit: true }).then((path) => {
-      new import_obsidian37.Notice(tf("\u5DF2\u5BFC\u51FA\u5BA1\u8BA1\u5305\uFF1A{path}", { path }));
+      new import_obsidian39.Notice(tf("\u5DF2\u5BFC\u51FA\u5BA1\u8BA1\u5305\uFF1A{path}", { path }));
       void view.plugin.app.workspace.openLinkText(path, "", false);
-    }).catch((error) => new import_obsidian37.Notice(`${t("\u5BFC\u51FA\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`)).finally(() => {
+    }).catch((error) => new import_obsidian39.Notice(`${t("\u5BFC\u51FA\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`)).finally(() => {
       exportButton.disabled = false;
     });
   };
@@ -13231,14 +13704,14 @@ function openSnapshotDiff(view, event) {
   const snapshotId = (_a2 = event.snapshotId) != null ? _a2 : "";
   const snapshot = readBackupResult(view.plugin, snapshotId);
   if (!snapshot.ok) {
-    new import_obsidian37.Notice(
+    new import_obsidian39.Notice(
       snapshot.reason === "missing" ? t("\u5FEB\u7167\u5DF2\u88AB\u4FDD\u7559\u7B56\u7565\u6E05\u7406\uFF0C\u65E0\u6CD5\u5BF9\u6BD4") : t("\u5FEB\u7167\u8BFB\u53D6\u5931\u8D25\uFF0C\u65E0\u6CD5\u5BF9\u6BD4")
     );
     return;
   }
   const file = view.plugin.app.vault.getAbstractFileByPath(event.path);
-  if (!(file instanceof import_obsidian37.TFile)) {
-    new import_obsidian37.Notice(t("\u76EE\u6807\u7B14\u8BB0\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u65E0\u6CD5\u5BF9\u6BD4"));
+  if (!(file instanceof import_obsidian39.TFile)) {
+    new import_obsidian39.Notice(t("\u76EE\u6807\u7B14\u8BB0\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u65E0\u6CD5\u5BF9\u6BD4"));
     return;
   }
   void view.plugin.app.vault.read(file).then((current) => {
@@ -13257,7 +13730,7 @@ function openSnapshotDiff(view, event) {
         snapshotId
       }
     ).open();
-  }).catch((error) => new import_obsidian37.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
+  }).catch((error) => new import_obsidian39.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
 }
 function timelineRow(parent, event) {
   const cells = timelineCells(event);
@@ -13312,7 +13785,7 @@ function renderAgentHub(view, root) {
 var historyExpanded = /* @__PURE__ */ new WeakMap();
 function renderAgentChanges(view, root) {
   var _a2;
-  const exists = (path) => view.plugin.app.vault.getAbstractFileByPath(path) instanceof import_obsidian38.TFile;
+  const exists = (path) => view.plugin.app.vault.getAbstractFileByPath(path) instanceof import_obsidian40.TFile;
   const calls = view.plugin.store.data.toolCalls;
   const reviewedMap = view.plugin.store.data.reviewedChanges;
   const pendingRows = pendingChangeRows(calls, reviewedMap, exists);
@@ -13367,14 +13840,14 @@ function renderChangeRows(view, list, rows) {
       if (!reviewed) {
         actions.createEl("button", { text: t("\u6807\u8BB0\u5DF2\u5BA1\u67E5") }).onclick = () => {
           view.plugin.store.reviewChange(reviewKeyOf(call), "kept");
-          new import_obsidian38.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u5DF2\u5BA1\u67E5"));
+          new import_obsidian40.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u5DF2\u5BA1\u67E5"));
           view.render();
         };
       }
       continue;
     }
     const file = view.plugin.app.vault.getAbstractFileByPath(call.path);
-    if (!(file instanceof import_obsidian38.TFile)) continue;
+    if (!(file instanceof import_obsidian40.TFile)) continue;
     const backups = (_c = backupsByPath.get(call.path)) != null ? _c : [];
     const type = toolDisplayName(call.tool);
     actions.createSpan({ cls: "sd-audit-badge", text: type });
@@ -13385,7 +13858,7 @@ function renderChangeRows(view, list, rows) {
       if (!reviewed) {
         actions.createEl("button", { text: t("\u6807\u8BB0\u5DF2\u5BA1\u67E5") }).onclick = () => {
           view.plugin.store.reviewChange(reviewKeyOf(call), "kept");
-          new import_obsidian38.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u5DF2\u5BA1\u67E5"));
+          new import_obsidian40.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u5DF2\u5BA1\u67E5"));
           view.render();
         };
       }
@@ -13401,7 +13874,7 @@ function renderChangeRows(view, list, rows) {
       }).onclick = () => {
         const snapshot = readBackupResult(view.plugin, resolved.name);
         if (!snapshot.ok) {
-          new import_obsidian38.Notice(
+          new import_obsidian40.Notice(
             snapshot.reason === "missing" ? t("\u5FEB\u7167\u5DF2\u88AB\u4FDD\u7559\u7B56\u7565\u6E05\u7406\uFF0C\u65E0\u6CD5\u5BF9\u6BD4\uFF1B\u53EF\u76F4\u63A5\u67E5\u770B\u5F53\u524D\u7248\u672C") : t("\u5FEB\u7167\u8BFB\u53D6\u5931\u8D25\uFF0C\u65E0\u6CD5\u5BF9\u6BD4")
           );
           return;
@@ -13418,12 +13891,12 @@ function renderChangeRows(view, list, rows) {
                 agent: "user"
               });
               view.plugin.store.reviewChange(reviewKeyOf(call), "reverted");
-              new import_obsidian38.Notice(revertNotice);
+              new import_obsidian40.Notice(revertNotice);
               view.render();
             },
             () => {
               view.plugin.store.reviewChange(reviewKeyOf(call), "kept");
-              new import_obsidian38.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u4FDD\u7559\u5F53\u524D\u7248\u672C\uFF0C\u672C\u6B21\u53D8\u66F4\u4E0D\u518D\u5F85\u5BA1"));
+              new import_obsidian40.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u4FDD\u7559\u5F53\u524D\u7248\u672C\uFF0C\u672C\u6B21\u53D8\u66F4\u4E0D\u518D\u5F85\u5BA1"));
               view.render();
             },
             void 0,
@@ -13434,7 +13907,7 @@ function renderChangeRows(view, list, rows) {
               snapshotId: resolved.name
             }
           ).open();
-        }).catch((error) => new import_obsidian38.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
+        }).catch((error) => new import_obsidian40.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
       };
       actions.createEl("button", {
         text: t("\u56DE\u9000"),
@@ -13452,17 +13925,17 @@ function renderChangeRows(view, list, rows) {
               agent: "user"
             });
             view.plugin.store.reviewChange(reviewKeyOf(call), "reverted");
-            new import_obsidian38.Notice(revertNotice);
+            new import_obsidian40.Notice(revertNotice);
             view.render();
           } catch (error) {
-            new import_obsidian38.Notice(`${t("\u56DE\u9000\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
+            new import_obsidian40.Notice(`${t("\u56DE\u9000\u5931\u8D25")}: ${error instanceof Error ? error.message : String(error)}`);
           }
         })();
       };
     } else if (!reviewed) {
       actions.createEl("button", { text: t("\u6807\u8BB0\u5DF2\u5BA1\u67E5") }).onclick = () => {
         view.plugin.store.reviewChange(reviewKeyOf(call), "kept");
-        new import_obsidian38.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u5DF2\u5BA1\u67E5"));
+        new import_obsidian40.Notice(t("\u5DF2\u6807\u8BB0\u4E3A\u5DF2\u5BA1\u67E5"));
         view.render();
       };
     }
@@ -13533,10 +14006,10 @@ function renderAgentStatus(view, root) {
 }
 
 // src/ui/review-center.ts
-var import_obsidian40 = require("obsidian");
+var import_obsidian42 = require("obsidian");
 
 // src/features/change-sets.ts
-var import_obsidian39 = require("obsidian");
+var import_obsidian41 = require("obsidian");
 function groupByKey(items, key) {
   var _a2;
   const groups = /* @__PURE__ */ new Map();
@@ -13563,7 +14036,7 @@ async function restoreSet(plugin, rows) {
     try {
       if (!target) throw new Error(t("\u65E0\u53EF\u7528\u5FEB\u7167\u6216\u7248\u672C\u4E0D\u8FDE\u7EED"));
       const file = plugin.app.vault.getAbstractFileByPath(path);
-      if (!(file instanceof import_obsidian39.TFile)) throw new Error(t("\u6587\u4EF6\u4E0D\u5B58\u5728"));
+      if (!(file instanceof import_obsidian41.TFile)) throw new Error(t("\u6587\u4EF6\u4E0D\u5B58\u5728"));
       if (!plugin.store.data.snapshots.some((s) => s.id === target.id && s.path === path)) {
         throw new Error(t("\u65E0\u53EF\u7528\u5FEB\u7167\u6216\u7248\u672C\u4E0D\u8FDE\u7EED"));
       }
@@ -13582,7 +14055,7 @@ async function scanChanges(plugin) {
     if (!latest.afterHash) continue;
     const file = plugin.app.vault.getAbstractFileByPath(latest.path);
     try {
-      if (!(file instanceof import_obsidian39.TFile)) results.push(latest.path + " \xB7 " + t("\u6587\u4EF6\u4E0D\u5B58\u5728"));
+      if (!(file instanceof import_obsidian41.TFile)) results.push(latest.path + " \xB7 " + t("\u6587\u4EF6\u4E0D\u5B58\u5728"));
       else if (contentHash(await plugin.app.vault.read(file)) !== latest.afterHash) {
         results.push(latest.path + " \xB7 " + t("\u6587\u4EF6\u5DF2\u6709\u540E\u7EED\u4FEE\u6539"));
       }
@@ -13717,7 +14190,7 @@ var ReviewCenter = class {
       try {
         await fn();
       } catch (error) {
-        new import_obsidian40.Notice(String(error));
+        new import_obsidian42.Notice(String(error));
       } finally {
         button.disabled = false;
         this.busy = false;
@@ -13833,7 +14306,7 @@ var ReviewCenter = class {
       const decide = async (accept) => {
         const rows = selected().length ? selected() : [current];
         if (accept && (new Set(rows.map((r) => r.path)).size !== rows.length || rows.some((r) => r.stale || r.transactionState === "applying" || r.transactionState === "failed" || r.beforeTruncated || r.afterTruncated))) {
-          new import_obsidian40.Notice(t("\u91CD\u590D\u8DEF\u5F84\u3001\u5931\u6548\u6216\u622A\u65AD\u9879\u8BF7\u5728\u300C\u9010\u6761\u5BA1\u6279\u300D\u4E2D\u5904\u7406\u3002"));
+          new import_obsidian42.Notice(t("\u91CD\u590D\u8DEF\u5F84\u3001\u5931\u6548\u6216\u622A\u65AD\u9879\u8BF7\u5728\u300C\u9010\u6761\u5BA1\u6279\u300D\u4E2D\u5904\u7406\u3002"));
           return;
         }
         const warning = rows.some((r) => reviewRisk(r) === "high") ? t("\u9AD8\u98CE\u9669") + " \xB7 " : "";
@@ -13872,7 +14345,7 @@ var ReviewCenter = class {
           const snapshot = readBackupResult(this.plugin, row.snapshotId);
           if (!snapshot.ok) throw new Error(t("\u65E0\u53EF\u7528\u5FEB\u7167\u6216\u7248\u672C\u4E0D\u8FDE\u7EED"));
           const file = this.app.vault.getAbstractFileByPath(row.path);
-          const now = file instanceof import_obsidian40.TFile ? await this.app.vault.read(file) : "";
+          const now = file instanceof import_obsidian42.TFile ? await this.app.vault.read(file) : "";
           new DiffModal(
             this.app,
             row.path,
@@ -13906,8 +14379,8 @@ var ReviewCenter = class {
 };
 
 // src/ui/poster-modal.ts
-var import_obsidian41 = require("obsidian");
-var PosterModal = class extends import_obsidian41.Modal {
+var import_obsidian43 = require("obsidian");
+var PosterModal = class extends import_obsidian43.Modal {
   constructor(app, store, month) {
     super(app);
     this.store = store;
@@ -14029,7 +14502,7 @@ function startOfWeekFor(date, weekStart) {
 }
 
 // src/views/dashboard/sections/insights.ts
-var import_obsidian43 = require("obsidian");
+var import_obsidian45 = require("obsidian");
 
 // src/utils/overview-stats.ts
 function summarizeContribution(keys, contributionOf) {
@@ -14378,7 +14851,7 @@ function renderHeatmap(view, root) {
 }
 
 // src/features/knowledge-tree.ts
-var import_obsidian42 = require("obsidian");
+var import_obsidian44 = require("obsidian");
 function branch() {
   return { children: /* @__PURE__ */ new Map(), files: [], count: 0 };
 }
@@ -14411,13 +14884,13 @@ async function openKnowledge(app, path, newTab = false) {
   const { workspace, vault } = app;
   const file = vault.getFileByPath(path);
   if (!file) {
-    new import_obsidian42.Notice(t("\u7B14\u8BB0\u4E0D\u5B58\u5728\u6216\u5DF2\u79FB\u52A8"));
+    new import_obsidian44.Notice(t("\u7B14\u8BB0\u4E0D\u5B58\u5728\u6216\u5DF2\u79FB\u52A8"));
     return;
   }
   try {
     await workspace.getLeaf(newTab).openFile(file, { active: true });
   } catch (e) {
-    new import_obsidian42.Notice(t("\u65E0\u6CD5\u6253\u5F00\u77E5\u8BC6\u7B14\u8BB0"));
+    new import_obsidian44.Notice(t("\u65E0\u6CD5\u6253\u5F00\u77E5\u8BC6\u7B14\u8BB0"));
     return;
   }
   try {
@@ -14508,7 +14981,7 @@ function renderInsightsSummary(view, root) {
   const contribution = week.reduce((sum, key) => sum + store.getDay(key).contribution, 0);
   const words = week.reduce((sum, key) => sum + store.getDay(key).wordsAdded, 0);
   const pending = store.data.memos.filter((memo) => !memo.converted && !memo.archived).length;
-  const tasks = store.data.memos.filter(isAgentTodoMemo).length;
+  const tasks = store.data.memos.filter((memo) => taskVisible(getTaskRecord(store.data.agentTasks, memo), memo)).length;
   const grid = card.createDiv({ cls: "sd-status-grid" });
   const item = (label, value) => renderStatusItem(grid, label, value);
   item(t("\u8FD1 7 \u5929\u8D21\u732E"), String(contribution));
@@ -14974,10 +15447,10 @@ function renderReview(view, root) {
   head.createDiv({ cls: "sd-card-title", text: t("\u77E5\u8BC6\u590D\u76D8 \xB7 \u672C\u5468") });
   const markdown = buildWeeklyReview(view.plugin.store, /* @__PURE__ */ new Date());
   head.createEl("button", { text: t("\u590D\u5236 Markdown") }).onclick = () => {
-    void navigator.clipboard.writeText(markdown).then(() => new import_obsidian43.Notice(t("\u5468\u590D\u76D8\u5DF2\u590D\u5236"))).catch(() => new import_obsidian43.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C")));
+    void navigator.clipboard.writeText(markdown).then(() => new import_obsidian45.Notice(t("\u5468\u590D\u76D8\u5DF2\u590D\u5236"))).catch(() => new import_obsidian45.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C")));
   };
   const preview = card.createDiv({ cls: "sd-review-preview" });
-  void import_obsidian43.MarkdownRenderer.render(view.plugin.app, markdown, preview, "", view).catch((error) => {
+  void import_obsidian45.MarkdownRenderer.render(view.plugin.app, markdown, preview, "", view).catch((error) => {
     preview.createDiv({
       cls: "sd-empty",
       text: `${t("\u590D\u76D8\u6E32\u67D3\u5931\u8D25")}\uFF1A${error instanceof Error ? error.message : String(error)}`
@@ -15019,12 +15492,12 @@ function scanAgentState(plugin) {
 var DASHBOARD_VIEW_TYPE = "sediment-dashboard";
 function dedupeTasks(items) {
   var _a2;
-  const unique = /* @__PURE__ */ new Map();
+  const unique2 = /* @__PURE__ */ new Map();
   for (const task of items) {
     const key = task.path ? `${task.path}:${task.line}` : `memo:${(_a2 = task.memoId) != null ? _a2 : task.text}`;
-    if (!unique.has(key)) unique.set(key, task);
+    if (!unique2.has(key)) unique2.set(key, task);
   }
-  return [...unique.values()];
+  return [...unique2.values()];
 }
 function buildArtStyleMenu(plugin, onApplied) {
   const styles = [
@@ -15032,7 +15505,7 @@ function buildArtStyleMenu(plugin, onApplied) {
     { key: "ink", label: t("\u6C34\u58A8\u5C71\u6C34") },
     { key: "city", label: t("\u50CF\u7D20\u57CE\u5E02") }
   ];
-  const menu = new import_obsidian44.Menu();
+  const menu = new import_obsidian46.Menu();
   for (const style of styles) {
     menu.addItem((item) => {
       item.setTitle(style.label).setChecked(plugin.store.settings.artStyle === style.key).onClick(() => {
@@ -15045,7 +15518,7 @@ function buildArtStyleMenu(plugin, onApplied) {
   return menu;
 }
 var dashboardPanelSeq = 0;
-var DashboardView = class extends import_obsidian44.ItemView {
+var DashboardView = class extends import_obsidian46.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -15359,7 +15832,7 @@ var DashboardView = class extends import_obsidian44.ItemView {
         }
       });
       const icon = button.createSpan({ attr: { "aria-hidden": "true" } });
-      (0, import_obsidian44.setIcon)(icon, { agent: "shield-check", clients: "bot", modules: "blocks", today: "layout-dashboard", insights: "layers" }[key]);
+      (0, import_obsidian46.setIcon)(icon, { agent: "shield-check", clients: "bot", modules: "blocks", today: "layout-dashboard", insights: "layers" }[key]);
       button.prepend(icon);
       buttons.push(button);
       if (key === "agent") {
@@ -15397,14 +15870,14 @@ var DashboardView = class extends import_obsidian44.ItemView {
     const port = this.plugin.agentServer.listeningPort;
     actions.createSpan({ cls: port ? "sd-connection is-online" : "sd-connection", text: port ? t("\u5728\u7EBF") : t("\u672A\u8FDE\u63A5") });
     const settings = actions.createEl("button", { cls: "sd-review-launcher", attr: { "aria-label": t("\u8BBE\u7F6E") } });
-    (0, import_obsidian44.setIcon)(settings.createSpan({ attr: { "aria-hidden": "true" } }), "settings");
+    (0, import_obsidian46.setIcon)(settings.createSpan({ attr: { "aria-hidden": "true" } }), "settings");
     settings.createSpan({ text: t("\u8BBE\u7F6E") });
     settings.onclick = () => openSedimentSettings(this);
     const refresh = actions.createEl("button", {
       cls: "sd-refresh",
       attr: { "aria-label": t("\u5237\u65B0\u89C6\u56FE"), title: t("\u91CD\u65B0\u6E32\u67D3\u5F53\u524D\u770B\u677F\uFF08\u6570\u636E\u5DF2\u7531\u540E\u53F0\u81EA\u52A8\u66F4\u65B0\uFF09") }
     });
-    (0, import_obsidian44.setIcon)(refresh, "refresh-cw");
+    (0, import_obsidian46.setIcon)(refresh, "refresh-cw");
     refresh.onclick = () => {
       this.agentScanCache = null;
       this.heatNotesCache = null;
@@ -15448,7 +15921,7 @@ var DashboardView = class extends import_obsidian44.ItemView {
           countEl == null ? void 0 : countEl.setText(countText.replace(String(count), String(Math.max(0, count - 1))));
           void this.plugin.tasks.complete(task.path, task.line, task.text).then((result) => {
             var _a4, _b2, _c2, _d;
-            new import_obsidian44.Notice(t("\u5F85\u529E\u5DF2\u5B8C\u6210"));
+            new import_obsidian46.Notice(t("\u5F85\u529E\u5DF2\u5B8C\u6210"));
             if (result.parentLines.length > 0) {
               const taskList = row.closest(".sd-task-list");
               for (const parentLine of result.parentLines) {
@@ -15465,14 +15938,14 @@ var DashboardView = class extends import_obsidian44.ItemView {
                   parentCount.setText(text.replace(String(value), String(Math.max(0, value - 1))));
                 }
               }
-              new import_obsidian44.Notice(t("\u5B50\u4EFB\u52A1\u5168\u90E8\u5B8C\u6210\uFF0C\u7236\u4EFB\u52A1\u5DF2\u81EA\u52A8\u5B8C\u6210"));
+              new import_obsidian46.Notice(t("\u5B50\u4EFB\u52A1\u5168\u90E8\u5B8C\u6210\uFF0C\u7236\u4EFB\u52A1\u5DF2\u81EA\u52A8\u5B8C\u6210"));
             }
           }).catch((error) => {
             checkbox.disabled = false;
             checkbox.checked = false;
             row.removeClass("is-done");
             if (countEl) countEl.setText(countText);
-            new import_obsidian44.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
+            new import_obsidian46.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
           });
         };
       }
@@ -15489,35 +15962,7 @@ var DashboardView = class extends import_obsidian44.ItemView {
           text: task.path ? `L${task.line}` : task.sourcePath ? `Agent \xB7 ${t("\u539F\u5F85\u529E")} ${task.sourcePath.split("/").pop()}:${(_a2 = task.sourceLine) != null ? _a2 : 1}` : `Agent \xB7 ${task.date}`
         });
       }
-      if (!task.path && task.memoId) {
-        const memoId = task.memoId;
-        const actions = row.createDiv({ cls: "sd-task-actions" });
-        const claimBtn = actions.createEl("button", { text: t("\u8BA4\u9886") });
-        claimBtn.onclick = () => {
-          void this.plugin.agentApi.claimAgentTask(memoId, true).then(() => {
-            new import_obsidian44.Notice(t("\u4EFB\u52A1\u5DF2\u8BA4\u9886"));
-            row.addClass("is-claimed");
-            claimBtn.disabled = true;
-          }).catch((error) => new import_obsidian44.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25")));
-        };
-        const complete = actions.createEl("button", { text: t("\u5B8C\u6210") });
-        complete.onclick = () => {
-          complete.disabled = true;
-          void confirmAction(this.app, t("\u786E\u8BA4\u5B8C\u6210\u6B64 Agent \u5F85\u529E\uFF1F")).then((ok) => {
-            if (!ok) {
-              complete.disabled = false;
-              return;
-            }
-            void this.plugin.agentApi.completeAgentTask(memoId, void 0, true).then(() => {
-              new import_obsidian44.Notice(t("Agent \u5F85\u529E\u5DF2\u5B8C\u6210"));
-              row.addClass("is-done");
-            }).catch((error) => {
-              complete.disabled = false;
-              new import_obsidian44.Notice(error instanceof Error ? error.message : t("\u64CD\u4F5C\u5931\u8D25"));
-            });
-          });
-        };
-      }
+      if (!task.path && task.memoId) renderTaskActions(this, row, task);
     };
     const load = agentOnly ? this.plugin.tasks.listGrouped().then(({ agent }) => filterAgentTasks(agent)) : this.plugin.tasks.listGrouped().then(({ today, overdue, future, unscheduled, agent }) => [
       ...today,
@@ -15722,7 +16167,7 @@ ${celestial}
 };
 
 // src/views/memo-view.ts
-var import_obsidian45 = require("obsidian");
+var import_obsidian47 = require("obsidian");
 var MEMO_VIEW_TYPE = "sediment-memo";
 function memoWalkTokens(text) {
   var _a2, _b;
@@ -15736,7 +16181,7 @@ function memoWalkTokens(text) {
   }
   return [...bigrams, ...(_b = clean.match(/[a-z0-9]+/g)) != null ? _b : []];
 }
-var MemoView = class extends import_obsidian45.ItemView {
+var MemoView = class extends import_obsidian47.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -15911,7 +16356,7 @@ var MemoView = class extends import_obsidian45.ItemView {
     else if (this.tab === "review") this.renderReview(panel);
     else if (this.tab === "walk") this.renderWalk(panel);
     else if (this.tab === "tags") this.renderTags(panel);
-    else if (this.tab === "tasks") void this.renderTaskPanel(panel).catch((error) => new import_obsidian45.Notice(String(error)));
+    else if (this.tab === "tasks") void this.renderTaskPanel(panel).catch((error) => new import_obsidian47.Notice(String(error)));
     else {
       const tools = panel.createDiv({ cls: "sd-library-tools" });
       const input = tools.createEl("input", { type: "search", placeholder: t("\u641C\u7D22\u77E5\u8BC6"), attr: { "aria-label": t("\u641C\u7D22\u77E5\u8BC6") } });
@@ -15969,7 +16414,7 @@ var MemoView = class extends import_obsidian45.ItemView {
             try {
               await this.plugin.tasks.complete(row.path, row.line, row.text);
             } catch (error) {
-              new import_obsidian45.Notice(String(error));
+              new import_obsidian47.Notice(String(error));
             }
             this.render();
           };
@@ -16037,7 +16482,7 @@ ${area.value}`;
         this.renderList(root);
         area.focus();
       }).catch((error) => {
-        new import_obsidian45.Notice(tf("\u901F\u8BB0\u5199\u5165\u5931\u8D25\uFF1A{error}", {
+        new import_obsidian47.Notice(tf("\u901F\u8BB0\u5199\u5165\u5931\u8D25\uFF1A{error}", {
           error: error instanceof Error ? error.message : String(error)
         }));
       });
@@ -16110,11 +16555,11 @@ ${area.value}`;
     };
     const extension = types[file.type.toLowerCase()];
     if (!extension) {
-      new import_obsidian45.Notice(t("\u53EA\u652F\u6301 PNG / JPEG / GIF / WebP \u56FE\u7247"));
+      new import_obsidian47.Notice(t("\u53EA\u652F\u6301 PNG / JPEG / GIF / WebP \u56FE\u7247"));
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      new import_obsidian45.Notice(t("\u56FE\u7247\u8D85\u8FC7 10MB\uFF0C\u672A\u63D2\u5165"));
+      new import_obsidian47.Notice(t("\u56FE\u7247\u8D85\u8FC7 10MB\uFF0C\u672A\u63D2\u5165"));
       return;
     }
     try {
@@ -16130,9 +16575,9 @@ ${area.value}`;
         area.value += ` ![[${name}]]`;
         area.focus();
       }
-      new import_obsidian45.Notice(t("\u56FE\u7247\u5DF2\u63D2\u5165\u901F\u8BB0"));
+      new import_obsidian47.Notice(t("\u56FE\u7247\u5DF2\u63D2\u5165\u901F\u8BB0"));
     } catch (error) {
-      new import_obsidian45.Notice(tf("\u56FE\u7247\u63D2\u5165\u5931\u8D25\uFF1A{error}", {
+      new import_obsidian47.Notice(tf("\u56FE\u7247\u63D2\u5165\u5931\u8D25\uFF1A{error}", {
         error: error instanceof Error ? error.message : String(error)
       }));
     }
@@ -16209,7 +16654,7 @@ ${area.value}`;
     }
     const actions = card.createDiv({ cls: "sd-memo-actions" });
     actions.createEl("button", { text: t("\u590D\u5236") }).onclick = () => {
-      void navigator.clipboard.writeText(memo.text).then(() => new import_obsidian45.Notice(t("\u5DF2\u590D\u5236")));
+      void navigator.clipboard.writeText(memo.text).then(() => new import_obsidian47.Notice(t("\u5DF2\u590D\u5236")));
     };
     actions.createEl("button", { text: t("\u5206\u4EAB\u56FE") }).onclick = () => exportMemoCard(memo, "minimal");
     actions.createEl("button", { text: t("\u7F16\u8F91") }).onclick = () => {
@@ -16225,9 +16670,9 @@ ${area.value}`;
       save.onclick = () => {
         void this.plugin.memos.edit(memo.id, area.value).then((updated) => {
           if (updated) this.render();
-          else new import_obsidian45.Notice(t("\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u672A\u4FDD\u5B58"));
+          else new import_obsidian47.Notice(t("\u5185\u5BB9\u4E3A\u7A7A\uFF0C\u672A\u4FDD\u5B58"));
         }).catch((error) => {
-          new import_obsidian45.Notice(tf("\u901F\u8BB0\u66F4\u65B0\u5931\u8D25\uFF1A{error}", {
+          new import_obsidian47.Notice(tf("\u901F\u8BB0\u66F4\u65B0\u5931\u8D25\uFF1A{error}", {
             error: error instanceof Error ? error.message : String(error)
           }));
         });
@@ -16244,7 +16689,7 @@ ${area.value}`;
     };
     actions.createEl("button", { text: memo.archived ? t("\u53D6\u6D88\u5F52\u6863") : t("\u5F52\u6863") }).onclick = () => {
       this.plugin.memos.setArchived(memo.id, !memo.archived);
-      new import_obsidian45.Notice(memo.archived ? t("\u5DF2\u5F52\u6863\uFF0C\u53EF\u5728\u300C\u542B\u5F52\u6863\u300D\u4E2D\u67E5\u770B") : t("\u5DF2\u53D6\u6D88\u5F52\u6863"));
+      new import_obsidian47.Notice(memo.archived ? t("\u5DF2\u5F52\u6863\uFF0C\u53EF\u5728\u300C\u542B\u5F52\u6863\u300D\u4E2D\u67E5\u770B") : t("\u5DF2\u53D6\u6D88\u5F52\u6863"));
       this.render();
     };
     actions.createEl("button", { cls: "sd-memo-delete", text: t("\u5220\u9664") }).onclick = () => {
@@ -16254,7 +16699,7 @@ ${area.value}`;
       ).then((ok) => {
         if (!ok) return;
         void this.plugin.memos.remove(memo.id).then(() => this.render()).catch((error) => {
-          new import_obsidian45.Notice(tf("\u901F\u8BB0\u5220\u9664\u5931\u8D25\uFF1A{error}", {
+          new import_obsidian47.Notice(tf("\u901F\u8BB0\u5220\u9664\u5931\u8D25\uFF1A{error}", {
             error: error instanceof Error ? error.message : String(error)
           }));
         });
@@ -16264,8 +16709,8 @@ ${area.value}`;
       actions.createEl("button", { text: t("\u8F6C Agent") }).onclick = () => {
         memo.tags.push("to-agent");
         this.plugin.store.scheduleSave();
-        void this.plugin.memos.syncTags(memo).catch(() => new import_obsidian45.Notice(t("\u6807\u7B7E\u540C\u6B65\u5931\u8D25\uFF0C\u65E5\u8BB0\u672A\u66F4\u65B0")));
-        new import_obsidian45.Notice(t("\u5DF2\u52A0\u5165 Agent \u5F85\u529E"));
+        void this.plugin.memos.syncTags(memo).catch(() => new import_obsidian47.Notice(t("\u6807\u7B7E\u540C\u6B65\u5931\u8D25\uFF0C\u65E5\u8BB0\u672A\u66F4\u65B0")));
+        new import_obsidian47.Notice(t("\u5DF2\u52A0\u5165 Agent \u5F85\u529E"));
         this.render();
       };
     }
@@ -16435,12 +16880,12 @@ ${area.value}`;
 // src/main.ts
 function copyEmbedCode(kind) {
   const snippet = kind === "sediment-heatmap" ? "```sediment-heatmap\nmetric: contribution\nweeks: 53\n```" : "```sediment-today\n```";
-  void navigator.clipboard.writeText(snippet).then(() => new import_obsidian46.Notice(tf("\u5DF2\u590D\u5236 {block} \u4EE3\u7801\u5757\uFF0C\u7C98\u8D34\u5230\u7B14\u8BB0\u5373\u53EF", { block: kind }))).catch((error) => {
+  void navigator.clipboard.writeText(snippet).then(() => new import_obsidian48.Notice(tf("\u5DF2\u590D\u5236 {block} \u4EE3\u7801\u5757\uFF0C\u7C98\u8D34\u5230\u7B14\u8BB0\u5373\u53EF", { block: kind }))).catch((error) => {
     console.error("Sediment: \u590D\u5236\u5D4C\u5165\u4EE3\u7801\u5931\u8D25", error);
-    new import_obsidian46.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C"));
+    new import_obsidian48.Notice(t("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C"));
   });
 }
-var SedimentPlugin = class extends import_obsidian46.Plugin {
+var SedimentPlugin = class extends import_obsidian48.Plugin {
   constructor() {
     super(...arguments);
     /** 集中注册全部命令，避免 onload 过长。 */
@@ -16452,14 +16897,14 @@ var SedimentPlugin = class extends import_obsidian46.Plugin {
     this.activatingView = false;
   }
   async onload() {
-    (0, import_obsidian46.addIcon)(SEDIMENT_ICON_ID, SEDIMENT_ICON_SVG);
-    (0, import_obsidian46.addIcon)(SEDIMENT_MEMO_ICON_ID, SEDIMENT_MEMO_ICON_SVG);
+    (0, import_obsidian48.addIcon)(SEDIMENT_ICON_ID, SEDIMENT_ICON_SVG);
+    (0, import_obsidian48.addIcon)(SEDIMENT_MEMO_ICON_ID, SEDIMENT_MEMO_ICON_SVG);
     this.store = new Store(this);
     await this.preloadLocale();
     await this.store.load();
     await this.store.recoverInterruptedWrites();
     if (this.store.migrationWarning) {
-      new import_obsidian46.Notice(
+      new import_obsidian48.Notice(
         this.store.recoveryCopyPath ? `${this.store.migrationWarning}
 ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath })}` : this.store.migrationWarning
       );
@@ -16468,7 +16913,7 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
     if (this.store.settings.lastSeenVersion !== this.manifest.version) {
       this.store.settings.lastSeenVersion = this.manifest.version;
       await this.store.save();
-      new import_obsidian46.Notice(tf("Sediment \u5DF2\u66F4\u65B0\u5230 v{version}\uFF0C\u53EF\u5728\u300C\u67E5\u770B\u66F4\u65B0\u8BB0\u5F55\u300D\u4E2D\u4E86\u89E3\u53D8\u5316", { version: this.manifest.version }));
+      new import_obsidian48.Notice(tf("Sediment \u5DF2\u66F4\u65B0\u5230 v{version}\uFF0C\u53EF\u5728\u300C\u67E5\u770B\u66F4\u65B0\u8BB0\u5F55\u300D\u4E2D\u4E86\u89E3\u53D8\u5316", { version: this.manifest.version }));
     }
     if (!this.store.settings.agentServerToken) {
       this.store.settings.agentServerToken = generateToken();
@@ -16572,15 +17017,15 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
     this.registerCommands();
   }
   registerCommands() {
-    const add = (command) => {
-      const key = COMMAND_FEATURE[command.id];
+    const add = (command2) => {
+      const key = COMMAND_FEATURE[command2.id];
       if (key && !enabled(this.store.settings, key)) {
-        if (this.moduleCommands.delete(command.id)) this.removeCommand(command.id);
+        if (this.moduleCommands.delete(command2.id)) this.removeCommand(command2.id);
         return;
       }
-      if (this.moduleCommands.has(command.id)) return;
-      this.addCommand(command);
-      this.moduleCommands.add(command.id);
+      if (this.moduleCommands.has(command2.id)) return;
+      this.addCommand(command2);
+      this.moduleCommands.add(command2.id);
     };
     add({
       id: "review-center",
@@ -16611,7 +17056,7 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
       name: t("\u751F\u6210\u672C\u5468\u5DE5\u4F5C\u590D\u76D8"),
       callback: () => void this.generateReview().catch((error) => {
         console.error("Sediment: \u751F\u6210\u5468\u590D\u76D8\u5931\u8D25", error);
-        new import_obsidian46.Notice(tf("\u751F\u6210\u5468\u590D\u76D8\u5931\u8D25\uFF1A{error}", { error: error instanceof Error ? error.message : String(error) }));
+        new import_obsidian48.Notice(tf("\u751F\u6210\u5468\u590D\u76D8\u5931\u8D25\uFF1A{error}", { error: error instanceof Error ? error.message : String(error) }));
       })
     });
     add({
@@ -16628,7 +17073,7 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
       id: "snapshot-open-tasks",
       name: t("\u8BB0\u5F55\u4ECA\u65E5\u9057\u7559\u5F85\u529E\u5230\u65E5\u8BB0"),
       callback: () => void this.tasks.snapshot().then((count) => {
-        new import_obsidian46.Notice(count > 0 ? tf("\u5DF2\u8BB0\u5F55 {n} \u6761\u9057\u7559\u5F85\u529E", { n: count }) : t("\u6CA1\u6709\u9057\u7559\u5F85\u529E"));
+        new import_obsidian48.Notice(count > 0 ? tf("\u5DF2\u8BB0\u5F55 {n} \u6761\u9057\u7559\u5F85\u529E", { n: count }) : t("\u6CA1\u6709\u9057\u7559\u5F85\u529E"));
       })
     });
     add({
@@ -16652,10 +17097,10 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
       id: "backup-data",
       name: t("\u5907\u4EFD\u7EDF\u8BA1\u6570\u636E\u5230\u5E93\u5185"),
       callback: () => void this.store.backupData(true).then((count) => {
-        new import_obsidian46.Notice(count > 0 ? t("\u6570\u636E\u5DF2\u5907\u4EFD\u5230\u5E93\u5185") : t("\u5907\u4EFD\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u8BBE\u7F6E\u4E2D\u7684\u5907\u4EFD\u76EE\u5F55"));
+        new import_obsidian48.Notice(count > 0 ? t("\u6570\u636E\u5DF2\u5907\u4EFD\u5230\u5E93\u5185") : t("\u5907\u4EFD\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u8BBE\u7F6E\u4E2D\u7684\u5907\u4EFD\u76EE\u5F55"));
       }).catch((error) => {
         console.error("Sediment: \u5907\u4EFD\u5931\u8D25", error);
-        new import_obsidian46.Notice(t("\u5907\u4EFD\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u8BBE\u7F6E\u4E2D\u7684\u5907\u4EFD\u76EE\u5F55"));
+        new import_obsidian48.Notice(t("\u5907\u4EFD\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u8BBE\u7F6E\u4E2D\u7684\u5907\u4EFD\u76EE\u5F55"));
       })
     });
     add({
@@ -16669,12 +17114,12 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
           notes: result.notes,
           words: result.words
         }) : tf("\u626B\u63CF\u4E86 {scanned} \u7BC7\u7B14\u8BB0\uFF0C\u6CA1\u6709\u9700\u8981\u8865\u9F50\u7684\u7A7A\u65E5\u671F", { scanned: result.scanned });
-        new import_obsidian46.Notice(
+        new import_obsidian48.Notice(
           result.skipped > 0 ? `${base} \xB7 ${tf("\u8DF3\u8FC7 {n} \u7BC7\u8BFB\u53D6\u5931\u8D25\u7684\u7B14\u8BB0", { n: result.skipped })}` : base
         );
       }).catch((error) => {
         console.error("Sediment: \u91CD\u5EFA\u5386\u53F2\u5931\u8D25", error);
-        new import_obsidian46.Notice(tf("\u91CD\u5EFA\u5386\u53F2\u5931\u8D25\uFF1A{error}", { error: error instanceof Error ? error.message : String(error) }));
+        new import_obsidian48.Notice(tf("\u91CD\u5EFA\u5386\u53F2\u5931\u8D25\uFF1A{error}", { error: error instanceof Error ? error.message : String(error) }));
       })
     });
     add({
@@ -16707,7 +17152,7 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
       name: t("\u5207\u6362\u770B\u677F\u753B\u98CE"),
       callback: () => {
         if (!this.store.settings.multiArtStyle) {
-          new import_obsidian46.Notice(t("\u591A\u753B\u98CE\u4E3A\u5B9E\u9A8C\u6027\u529F\u80FD\uFF0C\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u5F00\u542F"));
+          new import_obsidian48.Notice(t("\u591A\u753B\u98CE\u4E3A\u5B9E\u9A8C\u6027\u529F\u80FD\uFF0C\u8BF7\u5728\u8BBE\u7F6E\u4E2D\u5F00\u542F"));
           return;
         }
         buildArtStyleMenu(this, () => this.refreshViews()).showAtPosition({
@@ -16720,7 +17165,7 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
       id: "copy-embed-code",
       name: t("\u590D\u5236\u5D4C\u5165\u4EE3\u7801"),
       callback: () => {
-        const menu = new import_obsidian46.Menu();
+        const menu = new import_obsidian48.Menu();
         menu.addItem((item) => {
           item.setTitle(t("\u70ED\u529B\u56FE\u5D4C\u5165\u4EE3\u7801")).onClick(() => copyEmbedCode("sediment-heatmap"));
         });
@@ -16772,7 +17217,7 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
         await this.memos.add(text, tags);
         if (params.open === "1") await this.activateView(MEMO_VIEW_TYPE);
       } catch (error) {
-        new import_obsidian46.Notice(tf("\u5916\u90E8\u534F\u8BAE\u5199\u5165\u5931\u8D25\uFF1A{error}", {
+        new import_obsidian48.Notice(tf("\u5916\u90E8\u534F\u8BAE\u5199\u5165\u5931\u8D25\uFF1A{error}", {
           error: error instanceof Error ? error.message : String(error)
         }));
       }
@@ -16843,7 +17288,7 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
     var _a2;
     let parent = leaf.parent;
     while (parent) {
-      if (parent instanceof import_obsidian46.WorkspaceSidedock) return true;
+      if (parent instanceof import_obsidian48.WorkspaceSidedock) return true;
       parent = (_a2 = parent.parent) != null ? _a2 : null;
     }
     return false;
@@ -16857,12 +17302,12 @@ ${tf("\u6062\u590D\u526F\u672C\uFF1A{path}", { path: this.store.recoveryCopyPath
     const path = folder ? `${folder}/${name}` : name;
     const existing = this.app.vault.getAbstractFileByPath(path);
     let file;
-    if (existing instanceof import_obsidian46.TFile) {
+    if (existing instanceof import_obsidian48.TFile) {
       const previous = await this.app.vault.read(existing);
       const weekHeading = markdown.split("\n", 1)[0];
       if (previous.includes(weekHeading)) {
         await this.app.workspace.getLeaf(true).openFile(existing);
-        new import_obsidian46.Notice(t("\u672C\u5468\u590D\u76D8\u5DF2\u5B58\u5728"));
+        new import_obsidian48.Notice(t("\u672C\u5468\u590D\u76D8\u5DF2\u5B58\u5728"));
         return;
       }
       await this.app.vault.modify(existing, `${previous.trimEnd()}
@@ -16875,7 +17320,7 @@ ${markdown}`);
       file = await this.app.vault.create(path, markdown);
     }
     await this.app.workspace.getLeaf(true).openFile(file);
-    new import_obsidian46.Notice(t("\u5468\u590D\u76D8\u5DF2\u751F\u6210\u5E76\u6253\u5F00"));
+    new import_obsidian48.Notice(t("\u5468\u590D\u76D8\u5DF2\u751F\u6210\u5E76\u6253\u5F00"));
   }
 };
 var main_default = SedimentPlugin;

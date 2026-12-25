@@ -643,15 +643,19 @@ test("confirm 档：claim/completeAgentTask 挂起不直接改标签；addKnowle
     converted: false,
   };
   ctx.store.data.memos.push(memo);
-  const held = (await ctx.api.claimAgentTask("m1")) as HoldResult;
+  const lease = { runId: "test-run", leaseToken: "ab".repeat(32) };
+  const held = (await ctx.api.claimAgentTask("m1", false, { taskRaw: { ...lease, revision: 0, commandId: "claim" } })) as HoldResult;
   assert.ok(held.pending);
   assert.deepEqual(memo.tags, ["to-agent"], "挂起期间不得直接改标签");
   await ctx.api.approvePendingWrite(pendingIdOf(held));
   assert.ok(memo.tags.includes("agent-in-progress"), "采纳后才改标签");
 
-  const heldDone = (await ctx.api.completeAgentTask("m1")) as HoldResult;
+  ctx.files.set("result.md", "verified result");
+  const heldDone = (await ctx.api.completeAgentTask("m1", "result.md", false, { taskRaw: { ...lease, revision: 1, commandId: "submit" } })) as HoldResult;
   assert.ok(heldDone.pending);
   await ctx.api.approvePendingWrite(pendingIdOf(heldDone));
+  assert.ok(memo.tags.includes("agent-task-review"));
+  await ctx.api.completeAgentTask("m1", undefined, true);
   assert.ok(memo.tags.includes("agent-done"));
 
   await assert.rejects(

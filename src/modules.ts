@@ -51,7 +51,7 @@ export const COMMAND_FEATURE: Record<string, Feature> = {
 const ROUTES: Record<string, Feature> = {
   "/memo": "memo", "/memos": "memo", "/worklog": "logs", "/worklogs": "logs", "/review": "logs",
   "/semantic-search": "semantic", "/tasks": "tasks", "/tasks/complete": "tasks", "/tasks/snapshot": "tasks",
-  "/tasks/delegate": "agentTasks", "/agent-task/claim": "agentTasks", "/agent-task/complete": "agentTasks",
+  "/tasks/delegate": "agentTasks", "/agent-task/claim": "agentTasks", "/agent-task/complete": "agentTasks", "/agent-task/status": "agentTasks", "/agent-task/checkpoint": "agentTasks",
   "/stats": "stats", "/today": "stats", "/pomodoro": "focus", "/backlog": "memo",
 };
 

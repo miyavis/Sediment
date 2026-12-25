@@ -1,3 +1,5 @@
+import { checkTaskGuard, executeTaskAction } from "./task-ledger";
+import type { TaskAction, TaskCommand, TaskArtifact } from "./task-state";
 /** confirm 审核队列：挂起 / 采纳 / 驳回 / 文件桥提案 / 重放分发。
  *  以原型混入方式挂在 AgentApi 上，对外 API 不变；逻辑独立成文件便于审查。 */
 import { Notice, TFile } from "obsidian";
@@ -92,6 +94,7 @@ export const reviewMethods: ReviewMethods = {
       ...(meta.rationale ? { rationale: meta.rationale.slice(0, 500) } : {}),
       path,
       request: { kind, args: storedArgs },
+      ...(meta.taskGuard ? { taskGuard: meta.taskGuard } : {}),
       transactionState: "pending",
       ...(["write_note", "patch_note", "frontmatter", "knowledge"].includes(kind) ? { expectedAfterHash: contentHash(after) } : {}),
       before: previewBefore,
@@ -286,6 +289,7 @@ export const reviewMethods: ReviewMethods = {
       try {
         const expected = record.beforeHash;
         await this.replayPending(record.request, record.agent, record.after, (current, next) => {
+          if (record.taskGuard) checkTaskGuard(this, record.taskGuard);
           if (next !== undefined) {
             const exact = ["write_note", "patch_note", "frontmatter", "knowledge"].includes(record.request.kind)
               || (record.request.kind === "worklog" && record.request.args.logTime);
@@ -406,7 +410,7 @@ export const reviewMethods: ReviewMethods = {
     const failed: Array<{ id: string; error: string }> = [];
     for (const id of new Set(ids)) {
       try {
-        await reviewMethods.approvePendingWrite.call(this, id);
+        await this.approvePendingWrite(id);
         approved.push(id);
       } catch (error) {
         failed.push({ id, error: error instanceof Error ? error.message : String(error) });
@@ -566,11 +570,18 @@ export const reviewMethods: ReviewMethods = {
         await this.snapshotTasks(true, meta);
         return;
       case "claim_agent_task":
-        await this.claimAgentTask(str(args.id), false, meta);
-        return;
       case "complete_agent_task":
-        await this.completeAgentTask(str(args.id), args.resultPath ? str(args.resultPath) : undefined, false, meta);
+        throw new ApiError("STALE_PENDING", "Legacy task proposal must be resubmitted with its revision and lease", 409);
+      case "task_transition": {
+        const action = str(args.action);
+        if (!["claim", "submit", "checkpoint"].includes(action)) throw new ApiError("INVALID_PENDING", "Invalid task action", 400);
+        meta.taskCommand = requireRecord(args.command) as unknown as TaskCommand;
+        meta.taskArtifact = args.artifact as TaskArtifact | undefined;
+        meta.taskGoalHash = str(args.goalHash);
+        meta.taskLockHeld = true;
+        await executeTaskAction(this, action as TaskAction, str(args.id), args.resultPath ? str(args.resultPath) : undefined, false, meta);
         return;
+      }
       case "revert_agent_change":
         await this.revertAgentChange(str(args.id), meta);
         return;

@@ -4,7 +4,7 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v2.0.1-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.2-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
 > **本地可控的 AI 写入审计层 —— 让 Agent 写进你知识库的每一笔都可审批、可追溯；对已有笔记的修改可回滚。**
 
@@ -184,6 +184,10 @@ scripts/             构建同步、测试与发布校验
 mcp-server/          MCP stdio 桥接
 .github/workflows/   CI 与发布
 ```
+
+## Agent 任务协议（2.0.2）
+
+新增任务生命周期、版本与租约、结果摘要验收和任务绑定审批。调用方式与恢复限制见 [Agent 任务协议](docs/AGENT_TASK_PROTOCOL.md)。任务隔离限于单个运行中插件实例及明确绑定任务的写入；普通笔记操作继续遵循现有权限。真实桌面及外部模型恢复尚未验证。
 
 ## 已知限制
 

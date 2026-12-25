@@ -1,3 +1,4 @@
+import { getTaskRecord, taskVisible } from "./task-state";
 import { needsReview } from "./review-policy";
 /** AgentApi 的只读查询/状态方法：混入到 AgentApi 原型，对外 API 不变。
  *  只依赖公开成员（this.plugin / this.vault / 其他委托方法），故可用 this: AgentApi。 */
@@ -209,9 +210,7 @@ export const queryMethods: QueryMethods = {
       notes: this.listNotes("", 10),
       agentTasks: this.plugin.store.data.memos.filter(
         (memo) =>
-          this.isReadableMemo(memo) && memo.tags.includes("to-agent") &&
-          !memo.converted &&
-          !memo.archived &&
+          this.isReadableMemo(memo) && taskVisible(getTaskRecord(this.plugin.store.data.agentTasks, memo), memo) &&
           this.isReadablePath(memo.sourcePath ?? "") &&
           this.isReadablePath(memo.resultPath ?? "")
       ),
