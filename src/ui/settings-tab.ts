@@ -290,6 +290,13 @@ export class SedimentSettingTab extends PluginSettingTab {
       section.toggleClass("sd-hidden-section", !visible);
       if (visible) matchedSections += 1;
     }
+    // 直接同步分组可见性，避免 CSS 关系选择器在整个设置树上反复失效。
+    for (const group of Array.from(containerEl.querySelectorAll<HTMLElement>(".sd-settings-group"))) {
+      const visible = Array.from(group.querySelectorAll<HTMLElement>(".sd-settings-section")).some(
+        (section) => !section.classList.contains("sd-hidden-section")
+      );
+      group.toggleClass("sd-hidden-group", !visible);
+    }
     let empty = containerEl.querySelector<HTMLElement>(".sd-settings-empty");
     if (!empty) {
       empty = containerEl.createDiv({ cls: "sd-settings-empty", text: t("没有匹配的设置项，换个关键词试试。") });

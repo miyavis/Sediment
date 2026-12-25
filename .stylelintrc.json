@@ -2,6 +2,8 @@
   "rules": {
     "block-no-empty": true,
     "declaration-block-no-duplicate-properties": true,
+    "declaration-no-important": true,
+    "selector-pseudo-class-disallowed-list": ["has"],
     "no-descending-specificity": null,
     "no-duplicate-selectors": true,
     "color-no-invalid-hex": true

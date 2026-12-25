@@ -2,6 +2,24 @@
 
 [English release notes](#english) · [中文说明](README.zh-CN.md) · [English guide](README.md)
 
+## [2.0.3] - 2026-12-25
+
+### 中文
+
+- 设置搜索改为显式同步分组可见性，去除 `!important` 和 `:has()` 样式；清空搜索恢复原有简洁/全部模式。
+- Stylelint 增加禁止 `!important` 和 `:has()` 规则，清理未使用的导入。
+- 归档读取错误使用运行时类型收窄；仅在确认文件不存在时新建归档，明确的权限等错误不得导致覆写。
+
+已验证：493 项单元测试、15 项 MCP 烟测、8 项发布测试，构建、类型检查和 Lint 全部通过。真实 Obsidian 界面仍待实机验收。
+
+### English
+
+- Replace settings-search relational selectors and important overrides with explicit group visibility and scoped CSS.
+- Enforce both rules in Stylelint and remove an unused import.
+- Safely narrow archive read errors; only missing files permit creation, and explicit permission errors cannot trigger an overwrite.
+
+Verified: 493 unit tests, 15 MCP smoke checks, 8 release tests, build, type checking and lint. Real Obsidian desktop UI is not yet verified.
+
 ## [2.0.2] - 2026-12-25
 
 ### 中文

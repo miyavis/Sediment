@@ -26,7 +26,7 @@ import { DEFAULT_SETTINGS, type SedimentSettings } from "../../src/types";
 import { getLocale, setLocale } from "../../src/i18n";
 import { STATS_SCOPE_HINT, WORDS_PER_WRITE_CAP_DESC } from "../../src/ui/settings-stats";
 import { renderDataCorruptionCard } from "../../src/ui/settings-backup";
-import { renderDiagnosticsSettings, renderOnboardingCards } from "../../src/ui/settings-tab";
+import { SedimentSettingTab, renderDiagnosticsSettings, renderOnboardingCards } from "../../src/ui/settings-tab";
 import type { SettingsSectionContext } from "../../src/ui/settings-context";
 import {
   shouldShowOnboarding,
@@ -576,4 +576,68 @@ test("data.json 损坏时设置页给出「重置为新库」与「从备份恢�
   } finally {
     setLocale(previous);
   }
+});
+
+// Minimal DOM for the real settings search method, independent of browser layout.
+class FilterElement {
+  readonly children: FilterElement[] = [];
+  readonly classes: Set<string>;
+  readonly classList = { contains: (name: string) => this.classes.has(name) };
+  constructor(cls: string, readonly textContent = "") {
+    this.classes = new Set(cls.split(" ").filter(Boolean));
+  }
+  add(child: FilterElement): FilterElement { this.children.push(child); return child; }
+  toggleClass(name: string, on: boolean): void {
+    if (on) this.classes.add(name); else this.classes.delete(name);
+  }
+  removeClass(name: string): void { this.classes.delete(name); }
+  querySelectorAll(selector: string): FilterElement[] {
+    return this.children.flatMap(child =>
+      [...(child.classes.has(selector.slice(1)) ? [child] : []), ...child.querySelectorAll(selector)]);
+  }
+  querySelector(selector: string): FilterElement | undefined { return this.querySelectorAll(selector)[0]; }
+  createDiv(options: { cls: string; text: string }): FilterElement {
+    return this.add(new FilterElement(options.cls, options.text));
+  }
+}
+
+test("设置搜索显式维护分组隐藏状态，清空搜索时恢复分组", () => {
+  const root = new FilterElement("sd-settings-container is-simple");
+  const a = root.add(new FilterElement("sd-settings-group is-simple"));
+  const a1 = a.add(new FilterElement("sd-settings-section is-simple"));
+  a1.add(new FilterElement("setting-item setting-item-heading", "基础"));
+  const port = a1.add(new FilterElement("setting-item", "端口"));
+  const a2 = a.add(new FilterElement("sd-settings-section"));
+  const theme = a2.add(new FilterElement("setting-item", "主题"));
+  const b = root.add(new FilterElement("sd-settings-group"));
+  const b1 = b.add(new FilterElement("sd-settings-section"));
+  b1.add(new FilterElement("setting-item", "备份"));
+  const tab = Object.create(SedimentSettingTab.prototype) as {
+    settingsQuery: string; applySettingsFilter(el: HTMLElement): void;
+  };
+  const search = (query: string) => {
+    tab.settingsQuery = query;
+    tab.applySettingsFilter(root as unknown as HTMLElement);
+  };
+  search("端口");
+  assert.equal(root.classes.has("is-searching"), true);
+  assert.equal(a.classes.has("sd-hidden-group"), false);
+  assert.equal(b.classes.has("sd-hidden-group"), true);
+  assert.equal(a2.classes.has("sd-hidden-section"), true);
+  assert.equal(port.classes.has("sd-hidden-setting"), false);
+  search("主题");
+  assert.equal(a.classes.has("sd-hidden-group"), false);
+  assert.equal(a1.classes.has("sd-hidden-section"), true);
+  assert.equal(theme.classes.has("sd-hidden-setting"), false);
+  search("不存在");
+  assert.equal(a.classes.has("sd-hidden-group"), true);
+  assert.equal(b.classes.has("sd-hidden-group"), true);
+  assert.equal(root.classes.has("has-no-match"), true);
+  search("");
+  assert.equal(root.classes.has("is-searching"), false);
+  assert.equal(root.classes.has("has-no-match"), false);
+  assert.equal(a.classes.has("sd-hidden-group"), false);
+  assert.equal(b.classes.has("sd-hidden-group"), false);
+  assert.equal(a2.classes.has("sd-hidden-section"), false);
+  assert.equal(theme.classes.has("sd-hidden-setting"), false);
 });

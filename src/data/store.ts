@@ -822,7 +822,9 @@ export class Store {
     let previous = "";
     try { previous = await adapter.read(path); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT" && !/no such file/i.test(String(error))) throw error;
+      // 仅在确认文件不存在时创建归档；显式的其他错误码不可被消息文本覆盖。
+      const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      if (code !== undefined ? code !== "ENOENT" : !/no such file/i.test(String(error))) throw error;
     }
     await adapter.write(path, previous + text);
   }

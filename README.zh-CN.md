@@ -4,7 +4,7 @@
 
 [![Obsidian](https://img.shields.io/badge/Obsidian-v1.8.7%2B-blue.svg)](https://obsidian.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v2.0.2-blue.svg)](https://github.com/miyavis/Sediment/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.3-blue.svg)](https://github.com/miyavis/Sediment/releases)
 
 > **本地可控的 AI 写入审计层 —— 让 Agent 写进你知识库的每一笔都可审批、可追溯；对已有笔记的修改可回滚。**
 

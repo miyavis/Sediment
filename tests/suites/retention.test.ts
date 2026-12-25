@@ -180,3 +180,32 @@ test("自动归档关闭时不写盘，记录仍按上限清理", async () => {
   await store.flush();
   assert.equal(written.length, 0);
 });
+
+test("归档：明确非 ENOENT 错误即使描述含 no such file 仍不覆写", async () => {
+  const { vault, written } = fakeVault();
+  vault.adapter.read = async () => { throw Object.assign(new Error("no such file during permission check"), { code: "EACCES" }); };
+  const { plugin } = fakePluginWith(vault, null);
+  const store = new Store(plugin);
+  Object.assign(store.settings, { retentionCalls: 1, backupEnabled: false, auditAutoArchive: true });
+  for (const p of ["old", "new"]) {
+    store.logToolCall({ time: "2026-12-02T00:00:00Z", agent: "test", tool: "read", path: p });
+  }
+  await store.flush();
+  assert.equal(written.length, 0);
+  assert.deepEqual(store.data.toolCalls.map(c => c.path), ["new", "old"]);
+});
+
+test("归档：明确 ENOENT 错误允许创建新归档", async () => {
+  const { vault, written } = fakeVault();
+  vault.adapter.read = async () => { throw Object.assign(new Error("missing archive"), { code: "ENOENT" }); };
+  const { plugin } = fakePluginWith(vault, null);
+  const store = new Store(plugin);
+  Object.assign(store.settings, { retentionCalls: 1, backupEnabled: false, auditAutoArchive: true });
+  for (const p of ["old", "new"]) {
+    store.logToolCall({ time: "2026-12-02T00:00:00Z", agent: "test", tool: "read", path: p });
+  }
+  await store.flush();
+  assert.equal(written.length, 1);
+  assert.equal(JSON.parse(written[0][1]).path, "old");
+  assert.deepEqual(store.data.toolCalls.map(c => c.path), ["new"]);
+});

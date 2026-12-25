@@ -6,7 +6,6 @@ import { ReviewCenter } from "../ui/review-center";
 import type { SedimentPlugin } from "../main";
 import { ChangelogModal } from "../ui/changelog-modal";
 import { PosterModal } from "../ui/poster-modal";
-import { confirmAction } from "../ui/confirm-modal";
 import { addDays, dateKey, lastNDays, parseKey } from "../utils/dates";
 import { METRICS, isActiveDay, type MetricKey } from "../types";
 import { currentActiveStreak, longestActiveStreak } from "../features/streak";

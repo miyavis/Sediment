@@ -27,7 +27,7 @@
 .sd-dashboard .sd-note-results button.sd-note-link:hover { background: var(--background-modifier-hover); }
 .sd-note-browser > button[hidden] { display: none; }
 .sd-settings-container.is-simple:not(.is-searching) .sd-settings-group:not(.is-simple),
-.sd-settings-group:not(:has(.sd-settings-section:not(.sd-hidden-section))) { display: none; }
+.sd-settings-container .sd-settings-group.sd-hidden-group { display: none; }
 .sd-settings-group { scroll-margin-top: var(--sd-panel-gap); }
 .sd-settings-group:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
 .sd-settings-container .sd-settings-group .setting-item-heading { font-size: var(--sd-heading-size); }

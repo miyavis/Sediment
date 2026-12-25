@@ -2962,7 +2962,7 @@ button.sd-task-open:not(.clickable-icon):hover {
 .sd-settings-container.is-simple .sd-settings-section:not(.is-simple) { display: none; }
 /* 搜索时临时展开所有分区，零命中分区整块隐藏，末尾给无结果提示 */
 .sd-settings-container.is-searching .sd-settings-section:not(.is-simple) { display: block; }
-.sd-hidden-section { display: none !important; }
+.sd-settings-container.is-searching .sd-settings-section.sd-hidden-section { display: none; }
 .sd-settings-empty { display: none; color: var(--text-muted); padding: 12px 0; }
 .sd-settings-container.has-no-match .sd-settings-empty { display: block; }
 
@@ -3271,7 +3271,7 @@ button.sd-task-open:not(.clickable-icon):hover {
 .sd-dashboard .sd-note-results button.sd-note-link:hover { background: var(--background-modifier-hover); }
 .sd-note-browser > button[hidden] { display: none; }
 .sd-settings-container.is-simple:not(.is-searching) .sd-settings-group:not(.is-simple),
-.sd-settings-group:not(:has(.sd-settings-section:not(.sd-hidden-section))) { display: none; }
+.sd-settings-container .sd-settings-group.sd-hidden-group { display: none; }
 .sd-settings-group { scroll-margin-top: var(--sd-panel-gap); }
 .sd-settings-group:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
 .sd-settings-container .sd-settings-group .setting-item-heading { font-size: var(--sd-heading-size); }
