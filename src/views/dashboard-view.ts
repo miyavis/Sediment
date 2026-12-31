@@ -1,3 +1,5 @@
+import { sourceLineForHash } from "../agent/task-state";
+import { contentHash } from "../utils/hash";
 import { renderTaskActions } from "./dashboard/sections/task-board-actions";
 import { ItemView, Menu, Notice, setIcon, type WorkspaceLeaf } from "obsidian";
 import { enabled } from "../modules";
@@ -537,7 +539,7 @@ export class DashboardView extends ItemView {
         attr: { title: task.path || t("Agent 任务") },
       });
       if (task.path) button.onclick = () => void this.plugin.app.workspace.openLinkText(task.path, "", false);
-      else if (task.sourcePath) button.onclick = () => void this.openTaskSource(task.sourcePath, task.sourceLine);
+      else if (task.sourcePath) button.onclick = () => void this.openTaskSource(task.sourcePath!, task.text);
 
       // 日期已在分组标题上；父项右侧只留行号，子项不再重复，Agent 任务保留来源说明。
       if (!task.path || task.depth === 0) {
@@ -546,7 +548,7 @@ export class DashboardView extends ItemView {
           text: task.path
             ? `L${task.line}`
             : task.sourcePath
-              ? `Agent · ${t("原待办")} ${task.sourcePath.split("/").pop()}:${task.sourceLine ?? 1}`
+              ? `Agent · ${t("原待办")} ${task.sourcePath.split("/").pop()}`
               : `Agent · ${task.date}`,
         });
       }
@@ -640,13 +642,16 @@ export class DashboardView extends ItemView {
     });
   }
 
-  async openTaskSource(path?: string, line?: number): Promise<void> {
-    if (!path) return;
-    await this.plugin.app.workspace.openLinkText(path, "", false);
-    if (line) {
-      const editor = this.plugin.app.workspace.activeEditor?.editor;
-      editor?.setCursor({ line: Math.max(0, line - 1), ch: 0 });
-    }
+  async openTaskSource(path: string, sourceText: string): Promise<void> {
+    const { vault, workspace } = this.plugin.app;
+    const file = vault.getFileByPath(path);
+    if (!file) { new Notice(t("笔记不存在或已移动")); return; }
+    await workspace.getLeaf(false).openFile(file, { active: true });
+    const active = workspace.activeEditor;
+    if (!active?.editor || active.file?.path !== path) return;
+    // Use the opened buffer so moved checkboxes resolve without jumping to a stale line.
+    const line = sourceLineForHash(active.editor.getValue(), contentHash(sourceText.trim()));
+    if (line !== undefined) active.editor.setCursor({ line: line - 1, ch: 0 });
   }
 
   renderFooter(root: HTMLElement): HTMLElement {

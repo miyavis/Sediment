@@ -2,6 +2,26 @@
 
 [English release notes](#english) · [中文说明](README.zh-CN.md) · [English guide](README.md)
 
+## [2.1.0] - 2026-12-31
+
+### 中文
+
+- 知识沉淀增加五类场景模板及库内自定义 Markdown 模板；MCP、HTTP 和文件桥沿用原有审批和权限，拒绝不符合冻结预览的写入。
+- 在知识视图中按需委派明确的待验证事项，关联 Agent 任务状态及来源/产物；复用原有任务协议和人工验收，不自动勾选原笔记。
+- 旧版待审批委派在来源内容或权限改变后重新核验并拒绝过期写入；来源行按当前唯一内容定位，重复、代码围栏及 YAML 示例不作为真实验证待办。
+- 增强模板拒绝错误类型的元数据与危险 URI，保留普通研究文字和旧默认模板行为。模板变更及撤销读取权限不允许旧审批重放。
+
+云端验收：523 项单元测试、15 项 MCP 烟测、8 项发布回归通过，构建、类型检查和 Lint 通过；独立专项 25/25 通过。真实 Obsidian 桌面及外部 Agent 恢复尚未实机验收。
+
+### English
+
+- Add five knowledge-note templates and vault-local custom Markdown templates across MCP, HTTP and the file bridge, preserving existing permissions and frozen-preview approval.
+- Delegate explicit verification checklist entries from knowledge notes, display linked task states and source/result references, and keep the existing owner-acceptance flow without automatically checking off the source note.
+- Revalidate legacy pending delegations against source changes and permission revocation. Resolve the actual unique checkbox rather than an outdated line; skip ambiguous entries, YAML and fenced examples.
+- Reject malformed enhanced-template metadata and active URI targets without blocking ordinary research prose. Preserve the default template behavior; changed template digests and revoked read access invalidate old approvals.
+
+Cloud verification: 523 unit tests, 15 MCP smoke checks, 8 release regression tests, build, types and lint; independent targeted review passed 25/25. Real Obsidian desktop and external Agent recovery remain unverified.
+
 ## [2.0.4] - 2026-12-25
 
 ### 中文

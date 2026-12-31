@@ -1,4 +1,7 @@
+import { ApiError } from "../agent/errors";
 import { getTaskRecord, taskVisible, type TaskState } from "../agent/task-state";
+import { taskMarkdownLines } from "./task-markdown";
+import { verificationItems, type KnowledgeCheck } from "./knowledge-task-links";
 import { TFile } from "obsidian";
 import { t } from "../i18n";
 import type { SedimentPlugin } from "../main";
@@ -314,14 +317,58 @@ export class TaskManager {
     return { parentLines };
   }
 
+  private knowledgeSource(path: string): boolean {
+    const base = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
+    return !!base && path.startsWith(base + "/") && path.toLowerCase().endsWith(".md") && !TEMPLATE_FOLDER.test(path);
+  }
+
+  /** Only read the deliberately opened note. Never mix knowledge headings into list()/today. */
+  async knowledgeChecks(path: string): Promise<KnowledgeCheck[]> {
+    if (!this.knowledgeSource(path)) return [];
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    return file instanceof TFile ? verificationItems(await this.plugin.app.vault.read(file)) : [];
+  }
+
+  async delegationTarget(path: string, line: number, verificationOnly = false): Promise<KnowledgeCheck | undefined> {
+    const file = this.plugin.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile) || TEMPLATE_FOLDER.test(path)) return undefined;
+    // Never use the list cache for a write target: cached line numbers/text may be stale.
+    const content = await this.plugin.app.vault.read(file);
+    const knowledgeCheck = this.knowledgeSource(path) && verificationItems(content).find(item => item.line === line);
+    if (verificationOnly && !knowledgeCheck) return undefined;
+    const lines = [...taskMarkdownLines(content)];
+    const daily = normalizeFolder(this.plugin.store.settings.dailyNoteFolder);
+    if (!knowledgeCheck && !inFolder(path, daily) && !lines.some(item => TASK_TAG.test(item.line))) return undefined;
+    const boxes = lines.flatMap(item => {
+      const match = item.line.match(CHECKBOX);
+      return match ? [{ line: item.number, text: match[3].trim(), checked: match[2] !== " " }] : [];
+    });
+    const target = boxes.find(item => item.line === line && !item.checked);
+    if (!target || !target.text || boxes.some(other => other.line !== line && other.text === target.text)) return undefined;
+    return target;
+  }
+
+  assertUndelegated(path: string, text: string, pendingId?: string): void {
+    const { memos, agentTasks, pendingWrites } = this.plugin.store.data;
+    const exists = memos.some(memo => {
+      if (memo.archived || memo.sourcePath !== path || memo.text !== text) return false;
+      const record = getTaskRecord(agentTasks, memo);
+      return !!record && record.state !== "cancelled";
+    });
+    const held = pendingWrites.some(p => p.tool === "delegate_task" && p.id !== pendingId && !p.stale
+      && p.request.args.sourcePath === path && p.request.args.text === text);
+    if (exists || held) throw new ApiError("TASK_CONFLICT", t("已委派 Agent"), 409);
+  }
+
   /** 把一条待办委派成 Agent 任务（写入当天日记的速记段落）。
    *  date 为挂起时固化的日期键（YYYY-MM-DD）：跨零点采纳仍写回挂起那天的日记。 */
-  async delegate(path: string, line: number, date?: string, options?: { path?: string; beforeWrite?: (current: string | null, next: string) => void }): Promise<string> {
-    const tasks = await this.list("all");
-    const task = tasks.find((item) => item.path === path && item.line === line);
+  async delegate(path: string, line: number, date?: string, options?: { path?: string; expectedText?: string; beforeWrite?: (current: string | null, next: string) => void }): Promise<string> {
+    const task = await this.delegationTarget(path, line, options?.expectedText !== undefined);
     if (!task) throw new Error(`找不到待办：${path}:${line}`);
+    if (options?.expectedText !== undefined && task.text !== options.expectedText) throw new Error(t("列表已变化，请刷新后重试"));
+    this.assertUndelegated(path, task.text);
     const memo = await this.plugin.memos.add(task.text, ["to-agent"], {
-      path: task.path,
+      path,
       line: task.line,
     }, date || options ? { date, ...options } : undefined);
     if (!memo) throw new Error("创建 Agent 任务失败");

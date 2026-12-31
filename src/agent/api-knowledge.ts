@@ -2,6 +2,8 @@
  *  混入到 AgentApi 原型，对外 API 不变；confirm 挂起与门禁复用类的公开委托方法。 */
 
 import { TFile } from "obsidian";
+import { contentHash } from "../utils/hash";
+import { KnowledgeTemplateError, MAX_TEMPLATE_BYTES, parseKnowledgeTemplateOptions, renderKnowledgeSections, knowledgeProvenance, assertPassiveKnowledge } from "./knowledge-templates";
 import { needsReview } from "./review-policy";
 import { t, tf } from "../i18n";
 import { countWords } from "../tracker";
@@ -100,6 +102,23 @@ export const knowledgeMethods: KnowledgeMethods = {
   },
 
   async addKnowledge(this: AgentApi, input: KnowledgeInput, bypassConfirm = false, meta?: WriteMeta) {
+    let options: ReturnType<typeof parseKnowledgeTemplateOptions>;
+    try { options = parseKnowledgeTemplateOptions({ ...input }); }
+    catch (error) {
+      if (error instanceof KnowledgeTemplateError) throw new ApiError("INVALID_INPUT", error.message, 400);
+      throw error;
+    }
+    const enhanced = options.template !== undefined && options.template !== "default";
+    if (enhanced) {
+      const inline = (v: unknown, max: number): boolean => typeof v === "string" && v.length <= max &&
+        // eslint-disable-next-line no-control-regex -- restrict frontmatter/inline fields to a single printable line
+        !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(v);
+      if (!inline(input.title, 200) || !input.title.trim() || typeof input.content !== "string" || !input.content.trim() || input.content.length > 128 * 1024 ||
+          ![input.agent, input.source, input.category].every((v) => v === undefined || inline(v, 2048)) ||
+          ![input.tags, input.links].every((vs) => vs === undefined || (Array.isArray(vs) && vs.length <= 64 && vs.every((v) => inline(v, 256))))) {
+        throw new ApiError("INVALID_INPUT", "Invalid or oversized knowledge content or metadata", 400);
+      }
+    }
     const title = String(input.title || t("未命名笔记")).trim();
     const safeTitle = title.replace(/[\\/:*?"<>|#[\]]/g, "-").slice(0, 80) || t("未命名笔记");
     const base = normalizeFolder(this.plugin.store.settings.knowledgeFolder);
@@ -152,7 +171,27 @@ export const knowledgeMethods: KnowledgeMethods = {
     this.assertPathAllowed(safePath, "create");
     path = safePath;
 
-    const frontmatter = [
+    let pattern: string | undefined;
+    if (options.templatePath) {
+      const tp = safeAgentPath(options.templatePath, this.vault.configDir ?? "");
+      if (tp !== options.templatePath) throw new ApiError("FORBIDDEN", "Non-canonical template path", 403);
+      this.assertPathAllowed(tp, "read");
+      const templateFile = this.vault.getAbstractFileByPath(tp);
+      if (!(templateFile instanceof TFile)) throw new ApiError("NOT_FOUND", "Markdown template not found", 404);
+      if (templateFile.stat?.size > MAX_TEMPLATE_BYTES) throw new ApiError("INVALID_INPUT", "Template exceeds 64 KiB", 400);
+      pattern = await this.vault.read(templateFile);
+      if (pattern.length > MAX_TEMPLATE_BYTES || new TextEncoder().encode(pattern).length > MAX_TEMPLATE_BYTES) throw new ApiError("INVALID_INPUT", "Template exceeds 64 KiB", 400);
+    }
+    const frontmatter = enhanced ? [
+      "---", `date: ${today}`, "type: knowledge", "source: agent", "sediment_status: draft",
+      `sediment_template: ${options.template}`, "sediment_confidence: unverified",
+      ...(options.templatePath && pattern !== undefined ? [
+        `sediment_template_path: ${JSON.stringify(options.templatePath)}`, `sediment_template_sha256: ${contentHash(pattern)}`,
+      ] : []),
+      `category: ${JSON.stringify(category)}`, `agent: ${JSON.stringify(agent)}`,
+      ...(input.source ? [`origin: ${JSON.stringify(input.source)}`] : []),
+      `tags: ${JSON.stringify(tags)}`, `links: ${JSON.stringify(links)}`, "---",
+    ].join("\n") : [
       "---", `date: ${today}`, "type: knowledge", "source: agent", "sediment_status: draft",
       `category: ${fmScalar(category)}`, `agent: ${fmScalar(agent)}`,
       ...(input.source ? [`origin: ${fmScalar(String(input.source).replace(/[:#]/g, "-"))}`] : []),
@@ -164,7 +203,22 @@ export const knowledgeMethods: KnowledgeMethods = {
     const body = String(input.content || "").trim();
     const firstLine = body.split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
     const summary = firstLine.replace(/^[#>\-*0-9.\s]+/, "").slice(0, 120) || "—";
-    const doc = [
+    let structuredDoc = "";
+    if (enhanced) {
+      try {
+        if (links.some((link) => /[[\]|]/.test(link))) throw new KnowledgeTemplateError("Invalid internal link target");
+        const structured = renderKnowledgeSections(options, title, body, input.source ?? "", pattern);
+        structuredDoc = [frontmatter, "", `# ${title}`, "", structured, "",
+          ...(links.length ? [`## ${t("关联与来源")}`, ...links.map((link) => `- [[${link}]]`), ""] : []),
+          knowledgeProvenance(input.source ?? ""), ""].join("\n");
+        assertPassiveKnowledge(structuredDoc);
+      }
+      catch (error) {
+        if (error instanceof KnowledgeTemplateError) throw new ApiError("INVALID_INPUT", error.message, 400);
+        throw error;
+      }
+    }
+    const doc = enhanced ? structuredDoc : [
       frontmatter, "", `# ${title}`, "", `> [!abstract] ${t("速览")}`, `> ${summary}`, "",
       `## ${t("正文")}`, "", body || "—", "",
       `## ${t("关联与来源")}`,
@@ -175,14 +229,19 @@ export const knowledgeMethods: KnowledgeMethods = {
       `> ${tf("由 {agent} 于 {date} 写入 · Sediment", { agent: `**${agent}**`, date: today })}`, "",
     ].join("\n");
 
+    if (options.templatePath) this.assertPathAllowed(options.templatePath, "read");
     this.assertPathAllowed(path, "create");
     if (!bypassConfirm && needsReview(this.plugin.store.settings, path, meta)) {
       // 固化路径与日期：跨零点采纳必须写回挂起时算好的文件名，不能按当前时间重算。
       return { ...this.holdForConfirm("add_knowledge", path, "knowledge", { input, path, date: today }, "", doc, meta), path };
     }
-    await ensureFolder(this.vault, folder);
-    this.plugin.tracker.markAgentWrite(path);
+    // Reject drift before creating folders, then recheck the task evidence/permissions after the async folder operation.
     meta?.checkBase?.(null, doc);
+    await ensureFolder(this.vault, folder);
+    if (options.templatePath) this.assertPathAllowed(options.templatePath, "read");
+    this.assertPathAllowed(path, "create");
+    meta?.checkBase?.(null, doc);
+    this.plugin.tracker.markAgentWrite(path);
     await this.vault.create(path, doc);
     this.plugin.store.updateDay(today, (day) => { day.aiWordsAdded += countWords(doc); });
     return {

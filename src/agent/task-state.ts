@@ -1,4 +1,5 @@
 /** Local task protocol. Task records, not Markdown tags, are authoritative after migration. */
+import { taskMarkdownLines } from "../features/task-markdown";
 import { contentHash } from "../utils/hash";
 import type { MemoRecord } from "../types";
 
@@ -93,12 +94,19 @@ export function taskVisible(task: AgentTaskRecord | undefined, memo: MemoRecord)
 
 /** Source line is only a display hint. A moved unique matching checkbox is still the same
  * task; no operation in this protocol auto-toggles the source checkbox. */
-export function sourceMatches(text: string, hash: string): boolean {
-  const matches = text.split("\n").filter(line => {
+export function sourceLineForHash(text: string, hash: string): number | undefined {
+  let found: number | undefined;
+  for (const {line, number} of taskMarkdownLines(text)) {
     const match = line.match(/^\s*[-*+]\s+\[[ xX]\]\s+(.*)$/);
-    return match && contentHash(match[1].trim()) === hash;
-  });
-  return matches.length === 1;
+    if (!match || contentHash(match[1].trim()) !== hash) continue;
+    if (found !== undefined) return undefined;
+    found = number;
+  }
+  return found;
+}
+
+export function sourceMatches(text: string, hash: string): boolean {
+  return sourceLineForHash(text, hash) !== undefined;
 }
 
 export function validateTaskRecord(task: unknown): task is AgentTaskRecord {

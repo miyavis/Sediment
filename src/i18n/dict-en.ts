@@ -1,5 +1,9 @@
 /** 中文源串 → 英文词典；由 i18n.ts 的 t()/tf() 使用。 */
 export const EN: Record<string, string> = {
+  "验证与关联任务": "Verification and linked tasks",
+  "委派验证": "Delegate verification",
+  "历史状态（未经本次验收）": "Historical status (not independently accepted)",
+  "没有待验证项或关联任务": "No verification items or linked tasks",
   "请通过 Agent 任务看板修改任务": "Modify this task from the Agent task board",
   "取消任务": "Cancel task",
   "阻塞任务": "Block task",

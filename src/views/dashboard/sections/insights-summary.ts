@@ -1,5 +1,6 @@
 /** 知识地层页签的摘要、知识库现状与看板概览。 */
 import { getTaskRecord, taskVisible } from "../../../agent/task-state";
+import { renderKnowledgeTasks } from "./knowledge-tasks";
 import { openKnowledge } from "../../../features/knowledge-tree";
 import { knowledgeCategory } from "../../../features/knowledge-state";
 import { dateKey, lastNDays } from "../../../utils/dates";
@@ -112,6 +113,7 @@ export function renderKnowledgeState(view: DashboardView, root: HTMLElement): vo
         link.createSpan({ text: file.path.slice(prefix.length).replace(/\.md$/i, "") });
         link.createEl("time", { text: dateKey(new Date(file.mtime)) });
         link.onclick = () => { void openKnowledge(plugin.app, file.path, true); };
+        renderKnowledgeTasks(view, list, file.path);
         cursor++;
       }
       more.hidden = cursor >= matches.length;

@@ -6,7 +6,7 @@ import { needsReview } from "./review-policy";
 import { t, tf } from "../i18n";
 import { dateKey, dailyNotePath, isValidDateKey, parseKey } from "../utils/dates";
 import { toggleCheckboxLine } from "../features/tasks";
-import { executeTaskAction } from "./task-ledger";
+import { executeTaskAction, withTaskLock } from "./task-ledger";
 import type { MemoRecord } from "../types";
 import { ApiError, safeAgentPath } from "./api";
 import type { AgentApi, WithPending, AgentPendingResult, WriteMeta } from "./api";
@@ -14,7 +14,7 @@ import type { AgentApi, WithPending, AgentPendingResult, WriteMeta } from "./api
 export interface TaskMethods {
   listTasks(scope?: string): Promise<Array<{ path: string; line: number; text: string; date: string; checked: boolean }>>;
   completeTask(path: string, line: number, bypassConfirm?: boolean, meta?: WriteMeta): Promise<WithPending<{ ok: true }>>;
-  delegateTask(path: string, line: number, bypassConfirm?: boolean, meta?: WriteMeta): Promise<WithPending<{ id: string }>>;
+  delegateTask(path: string, line: number, bypassConfirm?: boolean, meta?: WriteMeta, expectedText?: string): Promise<WithPending<{ id: string }>>;
   snapshotTasks(bypassConfirm?: boolean, meta?: WriteMeta): Promise<WithPending<{ count: number }>>;
   claimAgentTask(id: string, bypassAccess?: boolean, meta?: WriteMeta): Promise<MemoRecord | AgentPendingResult>;
   completeAgentTask(id: string, resultPath?: string, bypassAccess?: boolean, meta?: WriteMeta): Promise<MemoRecord | AgentPendingResult>;
@@ -24,6 +24,24 @@ function assertLine(line: number): void {
   if (!Number.isInteger(line) || line < 1) {
     throw new ApiError("INVALID_LINE", t("行号必须为正整数"), 400);
   }
+}
+
+/** Revalidate the selected source at approval; the preview freezes the daily note, not the source note. */
+export async function replayDelegatedSource(api: AgentApi, args: Record<string, unknown>, meta: WriteMeta): Promise<void> {
+  if (typeof args.sourcePath !== "string" || typeof args.sourceLine !== "number" || typeof args.text !== "string") {
+    throw new ApiError("INVALID_PENDING", t("待审写入参数损坏，请驳回后让 Agent 重发"), 400);
+  }
+  const safe = safeAgentPath(args.sourcePath, api.vault.configDir);
+  api.assertPathAllowed(safe, "read");
+  const line = args.sourceLine, text = args.text;
+  assertLine(line);
+  await withTaskLock(api, "delegate:" + safe, async () => {
+    const target = await api.plugin.tasks.delegationTarget(safe, line, args.verificationOnly === true);
+    if (!target || target.text !== text) throw new ApiError("CONFLICT", t("列表已变化，请刷新后重试"), 409);
+    api.plugin.tasks.assertUndelegated(safe, text, meta.id);
+    const memo = await api.addMemo(text, ["to-agent"], safe, line, true, meta);
+    if (!memo) throw new ApiError("WRITE_FAILED", t("速记写入日记失败，已保留输入，请重试"), 500);
+  });
 }
 
 export const taskMethods: TaskMethods = {
@@ -53,33 +71,36 @@ export const taskMethods: TaskMethods = {
     return { ok: true as const };
   },
 
-  async delegateTask(this: AgentApi, path: string, line: number, bypassConfirm = false, meta?: WriteMeta) {
+  async delegateTask(this: AgentApi, path: string, line: number, bypassConfirm = false, meta?: WriteMeta, expectedText?: string) {
     assertLine(line);
     const safe = safeAgentPath(path, this.vault.configDir);
     this.assertPathAllowed(safe, "read");
-    // 重放用挂起时固化的日期与路径：跨零点采纳必须写回挂起那天的日记。
-    const today = meta?.date && isValidDateKey(meta.date) ? meta.date : dateKey(new Date());
-    const daily = meta?.path ?? dailyNotePath(this.plugin.store.settings, parseKey(today));
-    const dailyAbstract = this.vault.getAbstractFileByPath(daily);
-    const dailyExists = dailyAbstract instanceof TFile;
-    this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
-    if (!bypassConfirm && needsReview(this.plugin.store.settings, daily, meta)) {
-      const tasks = await this.plugin.tasks.list("all");
-      const task = tasks.find((item) => item.path === safe && item.line === line);
-      if (!task) throw new ApiError("NOT_FOUND", tf("找不到待办：{path}:{line}", { path: safe, line }), 404);
-      const before = dailyExists ? await this.vault.read(dailyAbstract) : "";
-      return this.holdForConfirm(
-        "delegate_task", daily, "memo",
-        { text: task.text, tags: ["to-agent"], sourcePath: safe, sourceLine: line, path: daily, date: today },
-        before,
-        tf("记一条速记到 {path}", { path: daily }) + `\n${task.text}\n标签：#to-agent`, meta
-      );
-    }
-    // 委派会往日记追加速记：落盘前给已存在的日记建快照。
-    return { id: await this.plugin.tasks.delegate(safe, line, today, { path: daily, beforeWrite: (current, next) => {
-      meta?.checkBase?.(current, next);
-      if (current !== null) this.backupNote(daily, current, meta);
-    } }) };
+    return withTaskLock(this, "delegate:" + safe, async () => {
+      // 重放用挂起时固化的日期与路径：跨零点采纳必须写回挂起那天的日记。
+      const today = meta?.date && isValidDateKey(meta.date) ? meta.date : dateKey(new Date());
+      const daily = meta?.path ?? dailyNotePath(this.plugin.store.settings, parseKey(today));
+      const dailyAbstract = this.vault.getAbstractFileByPath(daily);
+      const dailyExists = dailyAbstract instanceof TFile;
+      this.assertPathAllowed(daily, dailyExists ? "patch" : "create");
+      if (!bypassConfirm && needsReview(this.plugin.store.settings, daily, meta)) {
+        const task = await this.plugin.tasks.delegationTarget(safe, line, expectedText !== undefined);
+        if (!task) throw new ApiError("NOT_FOUND", tf("找不到待办：{path}:{line}", { path: safe, line }), 404);
+        if (expectedText !== undefined && expectedText !== task.text) throw new ApiError("CONFLICT", t("列表已变化，请刷新后重试"), 409);
+        this.plugin.tasks.assertUndelegated(safe, task.text);
+        const before = dailyExists ? await this.vault.read(dailyAbstract) : "";
+        return this.holdForConfirm(
+          "delegate_task", daily, "memo",
+          { delegated: true, verificationOnly: expectedText !== undefined, text: task.text, tags: ["to-agent"], sourcePath: safe, sourceLine: line, path: daily, date: today },
+          before,
+          tf("记一条速记到 {path}", { path: daily }) + `\n${task.text}\n标签：#to-agent`, meta
+        );
+      }
+      // 委派会往日记追加速记：落盘前给已存在的日记建快照。
+      return { id: await this.plugin.tasks.delegate(safe, line, today, { path: daily, expectedText, beforeWrite: (current, next) => {
+        meta?.checkBase?.(current, next);
+        if (current !== null) this.backupNote(daily, current, meta);
+      } }) };
+    });
   },
 
   async snapshotTasks(this: AgentApi, bypassConfirm = false, meta?: WriteMeta) {

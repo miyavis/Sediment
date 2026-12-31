@@ -133,7 +133,7 @@ const TOOLS = [
   },
   {
     name: "add_knowledge",
-    description: "沉淀知识笔记、分类、标签和关联来源。",
+    description: "沉淀知识笔记、选择场景模板、分类、标签和关联来源。",
     inputSchema: {
       type: "object",
       properties: {
@@ -145,6 +145,13 @@ const TOOLS = [
         agent: { type: "string" },
         source: { type: "string" },
         links: { type: "array", items: { type: "string" } },
+        template: { type: "string", enum: ["default", "concept", "research", "guide", "decision", "project", "custom"],
+          description: "省略时沿用原知识笔记样式；模板选择不影响分类。" },
+        templatePath: { type: "string", minLength: 1, maxLength: 512,
+          description: "仅 custom 使用，必填。库内可读取的 Markdown 模板路径。" },
+        sections: { type: "object", maxProperties: 12, propertyNames: { pattern: "^[A-Za-z][A-Za-z0-9_]{0,31}$" },
+          additionalProperties: { type: "string", maxLength: 8192 },
+          description: "可选场景字段（总长度≤32768），按模板使用，如 research 的 question、findings、evidence、openQuestions。" },
         changeSetId: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Unique task ID shared by related edits for human review" },
         rationale: { type: "string", maxLength: 500, description: "Why this edit is needed, including source notes" },
         idempotencyKey: {
@@ -380,7 +387,43 @@ function validateArgs(tool, args) {
   if (tool.name === "manage_changes" && args.action === "revert" && (typeof args.snapshotId !== "string" || args.snapshotId === "")) {
     throw new Error("manage_changes.revert 需要 snapshotId");
   }
+  if (tool.name === "add_knowledge") validateKnowledgeArgs(args, tool.inputSchema.properties);
   assertSafePathArgs(tool.name, args);
+}
+
+/** Standalone MCP checks request shapes; the plugin validates template-specific rules and Vault access. */
+function validateKnowledgeArgs(args, properties) {
+  if (typeof args.title !== "string" || !args.title.trim() || typeof args.content !== "string") {
+    throw new Error("add_knowledge 需要非空的 title 字符串和 content 字符串");
+  }
+  const templatePath = args.templatePath;
+  if (args.template === "custom") {
+    if (typeof templatePath !== "string" || !templatePath.trim() || templatePath.length > properties.templatePath.maxLength) {
+      throw new Error("add_knowledge.custom 需要合法的 templatePath");
+    }
+  } else if (templatePath !== undefined) {
+    throw new Error("templatePath 只适用于 custom 模板");
+  }
+  const sections = args.sections;
+  if (sections === undefined) return;
+  if (!sections || typeof sections !== "object" || Array.isArray(sections)) {
+    throw new Error("sections 必须是对象");
+  }
+  const schema = properties.sections;
+  const entries = Object.entries(sections);
+  if (entries.length > schema.maxProperties || entries.length > 0 && (args.template === undefined || args.template === "default")) {
+    throw new Error("sections 数量超限或模板不支持场景字段");
+  }
+  const sectionKey = new RegExp(schema.propertyNames.pattern);
+  let total = 0;
+  for (const [key, value] of entries) {
+    if (!sectionKey.test(key) || key === "constructor" || key === "prototype" ||
+        typeof value !== "string" || value.length > schema.additionalProperties.maxLength) {
+      throw new Error("sections 含非法字段名、类型或长度");
+    }
+    total += value.length;
+  }
+  if (total > 32768) throw new Error("sections 总长度超过32768");
 }
 
 /** 路径类参数在桥接侧先挡明显越界写法（后端仍做权威校验，这里是纵深防御）。
@@ -390,6 +433,7 @@ function assertSafePathArgs(toolName, args) {
   const keys = toolName === "get_change_timeline"
     ? ["sourcePath", "resultPath"]
     : ["path", "folder", "snapshotId", "sourcePath", "resultPath"];
+  if (toolName === "add_knowledge") keys.push("templatePath");
   for (const key of keys) {
     const value = args[key];
     if (typeof value !== "string" || value === "") continue;
@@ -508,6 +552,9 @@ async function dispatch(name, args) {
         agent: args.agent ?? "",
         source: args.source ?? "",
         links: args.links ?? [],
+        template: args.template,
+        templatePath: args.templatePath,
+        sections: args.sections,
       }, "POST", idemHeaders);
     case "record_work_log":
       return call("/worklog", { ...review,
@@ -613,7 +660,7 @@ async function handle(message) {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "sediment", version: "2.0.4" },
+          serverInfo: { name: "sediment", version: "2.1.0" },
         },
       });
       break;

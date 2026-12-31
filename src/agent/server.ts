@@ -13,6 +13,7 @@ import {
   type NodeHttpServer,
 } from "../utils/node";
 import { AGENT_API_VERSION, ApiError, type AgentApi } from "./api";
+import { KnowledgeTemplateError, parseKnowledgeTemplateOptions } from "./knowledge-templates";
 import { idempotencyKey, redactAuditPath, IdempotencyStore } from "./security";
 import { t, tf } from "../i18n";
 import { logError } from "../utils/log-error";
@@ -443,20 +444,47 @@ export class AgentServer {
           return;
         }
         case "POST /knowledge": {
+          if (typeof body.title !== "string" || !body.title.trim() || typeof body.content !== "string") {
+            throw new ApiError("INVALID_INPUT", "Knowledge title and content must be strings, with a non-empty title", 400);
+          }
+          let templateOptions: ReturnType<typeof parseKnowledgeTemplateOptions>;
+          try {
+            templateOptions = parseKnowledgeTemplateOptions(body);
+          } catch (error) {
+            if (!(error instanceof KnowledgeTemplateError)) throw error;
+            throw new ApiError("INVALID_INPUT", error.message, 400);
+          }
+          // Structured templates are strict: do not normalize malformed raw metadata into
+          // plausible values before the core validates it. Preserve legacy coercion for
+          // the default template and for callers that predate template support.
+          if (templateOptions.template && templateOptions.template !== "default") {
+            for (const field of ["category", "folder", "agent", "source"]) {
+              if (body[field] !== undefined && typeof body[field] !== "string") {
+                throw new ApiError("INVALID_INPUT", `Knowledge ${field} must be a string`, 400);
+              }
+            }
+            for (const field of ["tags", "links"]) {
+              const value = body[field];
+              if (value !== undefined && (!Array.isArray(value) || !value.every(item => typeof item === "string"))) {
+                throw new ApiError("INVALID_INPUT", `Knowledge ${field} must be an array of strings`, 400);
+              }
+            }
+          }
           const tags = Array.isArray(body.tags) ? (body.tags as unknown[]).map(String) : [];
           const links = Array.isArray(body.links) ? (body.links as unknown[]).map(String) : [];
           this.json(
             response,
             200,
             await api.addKnowledge({
-              title: str(body.title as string),
-              content: str(body.content as string),
+              title: body.title,
+              content: body.content,
               category: str(body.category as string),
               folder: str(body.folder as string),
               agent: str(body.agent as string),
               source: str(body.source as string),
               tags,
               links,
+              ...templateOptions,
             }, false, writeMeta)
           );
           return;

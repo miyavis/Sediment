@@ -1,3 +1,4 @@
+import { replayDelegatedSource } from "./api-tasks";
 import { checkTaskGuard, executeTaskAction } from "./task-ledger";
 import type { TaskAction, TaskCommand, TaskArtifact } from "./task-state";
 /** confirm 审核队列：挂起 / 采纳 / 驳回 / 文件桥提案 / 重放分发。
@@ -267,6 +268,10 @@ export const reviewMethods: ReviewMethods = {
           tf("待审写入已失效（目标被删除或移动）：{path}，请驳回后让 Agent 重发", { path: record.path }),
           409
         );
+      }
+      if (record.request.kind === "knowledge" && record.afterTruncated && !record.expectedAfterHash) {
+        // No trustworthy complete preview survives on this historical entry; require a fresh request.
+        throw new ApiError("CONTENT_CHANGED", t("预览已变化，请重新打开"), 409);
       }
       await this.assertPendingUnchanged(record);
       if (record.transactionState === "failed" || record.transactionState === "applying") throw new ApiError("STALE_PENDING", "Interrupted transaction requires review", 409);
@@ -548,6 +553,10 @@ export const reviewMethods: ReviewMethods = {
         await this.addKnowledge(requireRecord(args.input) as unknown as KnowledgeInput, true, meta);
         return;
       case "memo": {
+        if (args.delegated === true || (pendingId && this.getPendingWrite(pendingId)?.tool === "delegate_task")) {
+          await replayDelegatedSource(this, args, meta);
+          return;
+        }
         const memo = await this.addMemo(
           str(args.text),
           Array.isArray(args.tags) ? args.tags.map(String) : [],

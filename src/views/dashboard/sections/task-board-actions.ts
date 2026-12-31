@@ -6,14 +6,18 @@ import type { TaskAction, TaskState } from "../../../agent/task-state";
 import { confirmAction } from "../../../ui/confirm-modal";
 import { t } from "../../../i18n";
 
-export function renderTaskActions(view: DashboardView, row: HTMLElement, task: TaskItem): void {
-  if (!task.memoId) return;
-  const state = task.taskState ?? "queued";
+export function taskStateLabel(state: TaskState): string {
   const labels: Record<TaskState, string> = {
     queued: t("待认领"), running: t("执行中"), review: t("待验收"), completed: t("已完成"),
     blocked: t("已阻塞"), cancelled: t("已取消"), uncertain: t("待核查"),
   };
-  row.createDiv({ cls: "sd-task-meta", text: [labels[state], task.taskOwner, task.leaseExpired ? t("租约已过期") : "", `v${task.taskRevision ?? 0}`].filter(Boolean).join(" · ") });
+  return labels[state];
+}
+
+export function renderTaskActions(view: DashboardView, row: HTMLElement, task: TaskItem): void {
+  if (!task.memoId) return;
+  const state = task.taskState ?? "queued";
+  row.createDiv({ cls: "sd-task-meta", text: [taskStateLabel(state), task.taskOwner, task.leaseExpired ? t("租约已过期") : "", `v${task.taskRevision ?? 0}`].filter(Boolean).join(" · ") });
   if (task.taskResult) {
     const link = row.createEl("button", { text: task.taskResult });
     link.onclick = () => void view.plugin.app.workspace.openLinkText(task.taskResult!, "", false);

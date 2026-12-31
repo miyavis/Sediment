@@ -1,4 +1,5 @@
 import type { KnowledgeInput } from "./api";
+import { KnowledgeTemplateError, parseKnowledgeTemplateOptions } from "./knowledge-templates";
 
 export const BRIDGE_VERSION = 1;
 export const BRIDGE_PROPOSAL_MAX_BYTES = 256 * 1024;
@@ -294,7 +295,14 @@ export function parseBridgeProposal(id: string, raw: unknown): BridgeParseResult
   if (source === null) return fail("invalid_schema", "add_knowledge.source 必须是 ≤200 字符的字符串");
   const inputAgent = optionalString(inputRaw.agent, BRIDGE_MAX_FIELD_LENGTH);
   if (inputAgent === null) return fail("invalid_schema", "add_knowledge.agent 必须是 ≤200 字符的字符串");
-  const input: KnowledgeInput = { title: title.trim(), content: inputRaw.content };
+  let templateOptions: ReturnType<typeof parseKnowledgeTemplateOptions>;
+  try {
+    templateOptions = parseKnowledgeTemplateOptions(inputRaw);
+  } catch (error) {
+    if (!(error instanceof KnowledgeTemplateError)) throw error;
+    return fail("invalid_schema", error.message);
+  }
+  const input: KnowledgeInput = { title: title.trim(), content: inputRaw.content, ...templateOptions };
   if (tags.length) input.tags = tags;
   if (links.length) input.links = links;
   if (category !== undefined) input.category = category;

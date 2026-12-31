@@ -1,3 +1,4 @@
+import type { KnowledgeTemplateOptions } from "./knowledge-templates";
 import { withTaskLock, checkTaskGuard } from "./task-ledger";
 import type { TaskGuard, TaskCommand, TaskArtifact } from "./task-state";
 import { normalizePath, TFile } from "obsidian";
@@ -72,7 +73,7 @@ export interface WorkLogInput {
   tags?: string[];
 }
 
-export interface KnowledgeInput {
+export interface KnowledgeInput extends KnowledgeTemplateOptions {
   title: string;
   content: string;
   /** 知识库分类，会作为 knowledge 下的子目录 */
@@ -599,8 +600,8 @@ export class AgentApi {
     return taskMethods.completeTask.call(this, path, line, bypassConfirm, meta);
   }
 
-  async delegateTask(path: string, line: number, bypassConfirm = false, meta?: WriteMeta): Promise<WithPending<{ id: string }>> {
-    return taskMethods.delegateTask.call(this, path, line, bypassConfirm, meta);
+  async delegateTask(path: string, line: number, bypassConfirm = false, meta?: WriteMeta, expectedText?: string): Promise<WithPending<{ id: string }>> {
+    return taskMethods.delegateTask.call(this, path, line, bypassConfirm, meta, expectedText);
   }
 
   async snapshotTasks(bypassConfirm = false, meta?: WriteMeta): Promise<WithPending<{ count: number }>> {

@@ -10,3 +10,6 @@ import "./suites/pending-status.test";
 import "./suites/onload.test";
 
 import "./suites/agent-tasks-v21.test";
+import "./suites/knowledge-templates.test";
+import "./suites/knowledge-transport.test";
+import "./suites/knowledge-task-links.test";

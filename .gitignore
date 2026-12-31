@@ -18,4 +18,5 @@ sediment-*-安装.zip
 .impeccable/
 docs/*
 !docs/AGENT_TASK_PROTOCOL.md
+!docs/KNOWLEDGE_TEMPLATES.md
 vibe_images/
